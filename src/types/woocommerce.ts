@@ -1,0 +1,583 @@
+import type { DashboardRangeKey, MetricSource, MetricTone } from "./index";
+
+export type OrderMetricKey = "total" | "pending" | "confirmed" | "cancelled";
+
+export interface OrderMetric {
+  key: OrderMetricKey;
+  label: string;
+  tone: MetricTone;
+  source: MetricSource;
+  value: number | null;
+  note: string;
+}
+
+export interface FinancialMetric {
+  label: "Revenue" | "Gross Profit";
+  amount: number | null;
+  subtitle: string;
+  note: string;
+  source: MetricSource;
+  partial?: boolean;
+}
+
+export interface SalesPoint {
+  label: string;
+  amount: number;
+}
+
+export type SalesPeriod = "daily" | "weekly" | "monthly";
+
+export interface TopProduct {
+  id: number;
+  name: string;
+  quantity: number;
+  revenue: number;
+}
+
+export interface RecentOrder {
+  id: number;
+  number: string;
+  customer: string;
+  status: string;
+  total: number;
+  date: string;
+  dateLabel: string;
+}
+
+export interface TopCustomer {
+  key: string;
+  name: string;
+  orders: number;
+  spend: number;
+}
+
+export interface StockHealth {
+  totalProducts: number;
+  lowStock: number;
+  outOfStock: number;
+}
+
+export interface OrderStatusTotal {
+  slug: string;
+  name: string;
+  total: number;
+}
+
+export interface SalesReport {
+  totalSales: number;
+  totalOrders: number;
+  totals: Record<string, { sales: number; orders: number }>;
+}
+
+export interface WooOrderMeta {
+  key: string;
+  value: unknown;
+}
+
+export interface WooOrderLineItem {
+  product_id: number;
+  variation_id?: number;
+  name?: string;
+  quantity: number;
+  total: string;
+  meta_data?: WooOrderMeta[];
+}
+
+export type WooProductType = "simple" | "variable" | "grouped" | "external";
+export type WooProductStatus = "draft" | "pending" | "private" | "publish";
+
+export interface WooProductAttribute {
+  id?: number;
+  name: string;
+  position?: number;
+  visible?: boolean;
+  variation?: boolean;
+  options: string[];
+}
+
+export interface WooProductVariationAttribute {
+  id?: number;
+  name: string;
+  option: string;
+}
+
+export interface WooProduct {
+  id: number;
+  name?: string;
+  sku?: string;
+  type?: WooProductType;
+  status?: WooProductStatus;
+  description?: string;
+  short_description?: string;
+  price?: string;
+  regular_price?: string;
+  sale_price?: string;
+  stock_status?: string;
+  stock_quantity?: number | null;
+  manage_stock?: boolean;
+  low_stock_amount?: number | null;
+  date_created?: string;
+  parent_id?: number;
+  attributes?: WooProductAttribute[];
+  categories?: Array<{ id: number; name?: string }>;
+  variations?: number[];
+  images?: Array<{ id?: number; src: string; name?: string; alt?: string }>;
+  meta_data?: WooOrderMeta[];
+  cost_of_goods_sold?: {
+    values?: Array<{ defined_value?: number | string }>;
+  };
+}
+
+export interface WooProductVariation {
+  id: number;
+  parent_id: number;
+  sku?: string;
+  status?: WooProductStatus;
+  price?: string;
+  regular_price?: string;
+  sale_price?: string;
+  manage_stock?: boolean;
+  stock_quantity?: number | null;
+  stock_status?: string;
+  attributes: WooProductVariationAttribute[];
+}
+
+export type ProductStockFilter = "all" | "low" | "outofstock" | "instock";
+export type ProductTypeFilter = "all" | "simple" | "variable";
+export type ProductSortKey =
+  | "date-desc"
+  | "date-asc"
+  | "name-asc"
+  | "name-desc"
+  | "price-asc"
+  | "price-desc";
+
+export interface ProductListFilters {
+  q: string;
+  page: number;
+  stock: ProductStockFilter;
+  type: ProductTypeFilter;
+  sort: ProductSortKey;
+}
+
+export interface ProductListItem {
+  id: number;
+  name: string;
+  sku: string;
+  type: WooProductType;
+  status: WooProductStatus;
+  price: number;
+  stockQuantity: number | null;
+  stockStatus: string;
+  manageStock: boolean;
+  lowStockAmount: number | null;
+  attributes: string[];
+  variationCount: number;
+  image: string;
+  dateCreated: string;
+}
+
+export interface WooProductCategory {
+  id: number;
+  name: string;
+  slug: string;
+  parent: number;
+  description: string;
+  count: number;
+  image?: { src: string } | null;
+}
+
+export interface ProductCategoryCreateInput {
+  name: string;
+  parent?: number;
+  description?: string;
+  imageUrl?: string;
+}
+
+export interface ProductCategoryUpdateInput {
+  name?: string;
+  parent?: number;
+  description?: string;
+  imageUrl?: string;
+}
+
+export interface ProductDetail extends ProductListItem {
+  description: string;
+  regularPrice: number;
+  salePrice: number;
+  categories: string[];
+  categoryIds: number[];
+  attributeOptions: Array<{ name: string; options: string[] }>;
+  variations: WooProductVariation[];
+}
+
+export interface ProductVariationInput {
+  attributes?: WooProductVariationAttribute[];
+  sku?: string;
+  status?: WooProductStatus;
+  regularPrice?: string;
+  salePrice?: string;
+  manageStock?: boolean;
+  stockQuantity?: number;
+  lowStockAmount?: number;
+}
+
+export interface ProductStats {
+  total: number;
+  inStock: number;
+  outOfStock: number;
+  variable: number;
+}
+
+export interface ProductsPageData {
+  products: ProductListItem[];
+  filters: ProductListFilters;
+  page: number;
+  perPage: number;
+  totalPages: number;
+  totalResults: number;
+  stats: ProductStats;
+  currencySymbol: string;
+  warnings: string[];
+}
+
+export interface ProductVariantCreateInput {
+  attributes: WooProductVariationAttribute[];
+  regularPrice?: string;
+  salePrice?: string;
+  stockQuantity: number;
+}
+
+export interface ProductCreateInput {
+  name: string;
+  sku?: string;
+  type: "simple" | "variable";
+  status: WooProductStatus;
+  regularPrice: string;
+  salePrice?: string;
+  manageStock: boolean;
+  stockQuantity?: number;
+  lowStockAmount?: number;
+  description?: string;
+  imageUrl?: string;
+  categoryIds?: number[];
+  attributes?: WooProductAttribute[];
+  variants?: ProductVariantCreateInput[];
+}
+
+export interface ProductUpdateInput {
+  name?: string;
+  sku?: string;
+  type?: "simple" | "variable";
+  status?: WooProductStatus;
+  regularPrice?: string;
+  salePrice?: string;
+  manageStock?: boolean;
+  stockQuantity?: number;
+  lowStockAmount?: number;
+  description?: string;
+  imageUrl?: string;
+  categoryIds?: number[];
+  attributes?: WooProductAttribute[];
+}
+
+export interface ProductBulkStockInput {
+  ids: number[];
+  action: "set" | "add" | "remove";
+  quantity: number;
+}
+
+export interface ProductBulkStatusInput {
+  ids: number[];
+  status: WooProductStatus;
+}
+
+export type CustomerFilterKey = "all" | "repeat" | "cancelled" | "single";
+
+export type CustomerSortKey =
+  | "recent"
+  | "orders-desc"
+  | "spent-desc"
+  | "cancelled-desc";
+
+export interface CustomerListFilters {
+  q: string;
+  page: number;
+  filter: CustomerFilterKey;
+  sort: CustomerSortKey;
+}
+
+export interface CustomerListItem {
+  id: string;
+  name: string;
+  phone: string;
+  email: string;
+  city: string;
+  address: string;
+  ordersCount: number;
+  cancelledCount: number;
+  totalSpent: number;
+  lastOrderDate: string;
+  lastOrderId: number | null;
+}
+
+export interface CustomerStats {
+  totalCustomers: number;
+  repeatCustomers: number;
+  totalOrders: number;
+  customersWithCancellations: number;
+}
+
+export interface CustomersPageData {
+  customers: CustomerListItem[];
+  filters: CustomerListFilters;
+  page: number;
+  perPage: number;
+  totalPages: number;
+  totalResults: number;
+  stats: CustomerStats;
+  currencySymbol: string;
+  warnings: string[];
+}
+
+export interface CustomerOrderSummary {
+  id: number;
+  number: string;
+  status: string;
+  dateCreated: string;
+  total: number;
+  itemsCount: number;
+  paymentMethod: string;
+}
+
+export interface CustomerFraudScore {
+  deliveryRatio: number | null;
+  cancellationRatio: number | null;
+  totalReports: number;
+  volumeBand?: string;
+}
+
+export interface CustomerDetail {
+  customer: CustomerListItem;
+  orders: CustomerOrderSummary[];
+  cancelledOrders: CustomerOrderSummary[];
+  fraudScore: CustomerFraudScore | null;
+  currencySymbol: string;
+}
+
+export interface ProductBulkStatusResult {
+  updated: number[];
+  failed: Array<{ id: number; error: string }>;
+}
+
+export interface ProductStockAdjustmentInput {
+  direction: "in" | "out";
+  quantity: number;
+  variationId?: number;
+}
+
+export interface ProductCreateResult {
+  product: WooProduct;
+  variationsCreated: number;
+  warnings: string[];
+}
+
+export interface WooOrderBilling {
+  first_name?: string;
+  last_name?: string;
+  email?: string;
+  company?: string;
+  phone?: string;
+  address_1?: string;
+  address_2?: string;
+  city?: string;
+  state?: string;
+  postcode?: string;
+  country?: string;
+}
+
+export interface WooOrder {
+  id: number;
+  number?: string;
+  status: string;
+  date_created: string;
+  total: string;
+  subtotal?: string;
+  discount_total?: string;
+  shipping_total?: string;
+  payment_method?: string;
+  payment_method_title?: string;
+  customer_note?: string;
+  currency?: string;
+  billing?: WooOrderBilling;
+  shipping?: WooOrderBilling;
+  meta_data?: WooOrderMeta[];
+  line_items?: WooOrderLineItem[];
+}
+
+export interface WooOrderNote {
+  id: number;
+  note: string;
+  date_created: string;
+  customer_note: boolean;
+}
+
+export type WooOrderStatus =
+  | "pending"
+  | "processing"
+  | "on-hold"
+  | "completed"
+  | "cancelled"
+  | "refunded"
+  | "failed"
+  | "trash";
+
+export interface OrderListItem {
+  id: number;
+  number: string;
+  customer: string;
+  email: string;
+  phone: string;
+  status: string;
+  total: number;
+  items: number;
+  date: string;
+  dateLabel: string;
+  paymentMethod: string;
+  city: string;
+}
+
+export interface OrderLineItemView {
+  id: number;
+  name: string;
+  quantity: number;
+  total: number;
+}
+
+export interface OrderNoteView {
+  id: number;
+  note: string;
+  dateLabel: string;
+  customerNote: boolean;
+}
+
+export interface OrderDetail {
+  id: number;
+  number: string;
+  status: string;
+  total: number;
+  subtotal: number;
+  shippingTotal: number;
+  discountTotal: number;
+  currencySymbol: string;
+  dateLabel: string;
+  customerName: string;
+  firstName: string;
+  lastName: string;
+  email: string;
+  phone: string;
+  company: string;
+  address: string;
+  address1: string;
+  city: string;
+  state: string;
+  postcode: string;
+  country: string;
+  paymentMethod: string;
+  customerNote: string;
+  items: OrderLineItemView[];
+  notes: OrderNoteView[];
+}
+
+export interface OrderStats {
+  totalOrders: number;
+  totalRevenue: number;
+  averageOrderValue: number;
+  statusTotals: OrderStatusTotal[];
+  rangeLabel: string;
+  startDate: string;
+  endDate: string;
+  updatedAt: string;
+}
+
+export interface OrderProductOption {
+  id: number;
+  name: string;
+  price: number;
+}
+
+export type OrderSortKey =
+  | "date-desc"
+  | "date-asc"
+  | "id-desc"
+  | "id-asc"
+  | "modified-desc";
+
+export interface OrderListFilters {
+  status: string;
+  search: string;
+  page: number;
+  range: DashboardRangeKey;
+  sort: OrderSortKey;
+}
+
+export interface OrderListPageData {
+  orders: OrderListItem[];
+  page: number;
+  perPage: number;
+  hasMore: boolean;
+  totalPages: number;
+  totalResults: number;
+  stats: OrderStats;
+  currencySymbol: string;
+  filters: OrderListFilters;
+  warnings: string[];
+}
+
+export interface OrderCreateInput {
+  firstName: string;
+  lastName?: string;
+  email?: string;
+  phone?: string;
+  address: string;
+  city?: string;
+  state?: string;
+  postcode?: string;
+  country?: string;
+  productId: number;
+  quantity: number;
+  status?: WooOrderStatus;
+  customerNote?: string;
+  paymentMethod?: string;
+}
+
+export interface OrderUpdateInput {
+  status?: WooOrderStatus;
+  firstName?: string;
+  lastName?: string;
+  email?: string;
+  phone?: string;
+  address?: string;
+  city?: string;
+  state?: string;
+  postcode?: string;
+  country?: string;
+  customerNote?: string;
+}
+
+export interface OrderNoteInput {
+  note: string;
+  customerNote?: boolean;
+}
+
+export interface OrderBulkUpdateInput {
+  ids: number[];
+  status: WooOrderStatus;
+}
+
+export interface OrderBulkResult {
+  updated: number[];
+  failed: Array<{ id: number; error: string }>;
+  booked: number[];
+  bookingErrors: Array<{ id: number; error: string }>;
+}
