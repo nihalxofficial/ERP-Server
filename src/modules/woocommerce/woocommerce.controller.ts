@@ -14,7 +14,7 @@ import type {
   ProductUpdateInput,
   ProductVariationInput,
 } from "../../types";
-import { woocommerceService as service } from "./woocommerce.service";
+import * as service from "./woocommerce.service";
 
 const id = (req: Request, key = "id") => {
   const value = Number(req.params[key]);

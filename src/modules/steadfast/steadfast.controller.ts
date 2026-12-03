@@ -1,7 +1,7 @@
 import { Request, Response } from "express";
 import { success } from "../../utils/apiResponse";
 import type { SteadfastParcelStateKey } from "../../types";
-import { steadfastService as service } from "./steadfast.service";
+import * as service from "./steadfast.service";
 
 export const balance = async (_req: Request, res: Response) => {
   success(res, await service.getSteadfastBalance());
