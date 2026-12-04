@@ -11,7 +11,11 @@ export function validateBody(schema: ZodSchema) {
 export function validateQuery(schema: ZodSchema) {
   return (req: Request, _res: Response, next: NextFunction) => {
     const parsed = schema.parse(req.query);
-    Object.assign(req.query, parsed);
+    Object.defineProperty(req, "query", {
+      value: parsed,
+      writable: true,
+      configurable: true,
+    });
     next();
   };
 }

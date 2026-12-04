@@ -1,0 +1,60 @@
+import { z } from "zod";
+
+export const courierBookingsQuerySchema = z.object({
+  filter: z
+    .enum([
+      "all",
+      "in_review",
+      "delivery_processing",
+      "cod_processing",
+      "return_requests",
+    ])
+    .optional()
+    .default("all"),
+  page: z.coerce.number().int().min(1).max(999).optional().default(1),
+});
+
+export const courierTrackQuerySchema = z.object({
+  mode: z.enum(["cid", "invoice", "tracking"]).optional().default("cid"),
+  q: z.string().trim().min(1, "Tracking query is required."),
+});
+
+export const courierReturnsQuerySchema = z.object({
+  page: z.coerce.number().int().min(1).max(999).optional().default(1),
+});
+
+const singleBookSchema = z.object({
+  invoice: z.string().trim().min(1, "Invoice is required."),
+  recipientName: z.string().trim().min(1, "Recipient name is required."),
+  recipientPhone: z.string().trim().min(1, "Recipient phone is required."),
+  recipientAddress: z.string().trim().min(1, "Recipient address is required."),
+  codAmount: z.coerce.number().min(0, "COD amount must be zero or more."),
+  note: z.string().optional(),
+});
+
+export const courierBookBodySchema = z.union([
+  z.object({
+    items: z
+      .array(singleBookSchema)
+      .min(1, "Provide at least 1 parcel.")
+      .max(500, "Provide at most 500 parcels."),
+  }),
+  singleBookSchema,
+]);
+
+export const courierReturnBodySchema = z
+  .object({
+    consignmentId: z.string().trim().optional(),
+    invoice: z.string().trim().optional(),
+    trackingCode: z.string().trim().optional(),
+    reason: z.string().trim().optional(),
+  })
+  .refine(
+    (data) => Boolean(data.consignmentId || data.invoice || data.trackingCode),
+    { message: "Consignment ID, invoice, or tracking code is required." },
+  );
+
+export const courierPickupBodySchema = z.object({
+  address: z.string().trim().min(1, "Pickup address is required."),
+  note: z.string().trim().optional(),
+});

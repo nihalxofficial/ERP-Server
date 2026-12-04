@@ -1,0 +1,300 @@
+import { getCurrencyDisplay, getSteadfastConfig } from "../../config/env";
+import { createAppError } from "../../middlewares/errorHandler";
+import { serverFetch } from "../../utils/http";
+import { getOrdersPage } from "../../utils/woocommerce";
+import type {
+  CustomerDetail,
+  CustomerListFilters,
+  CustomerListItem,
+  CustomerOrderSummary,
+  CustomerStats,
+  CustomersPageData,
+  WooOrder,
+} from "../../types";
+
+const PER_PAGE = 20;
+const SCAN_PAGES = 5;
+const SCAN_PER_PAGE = 100;
+
+function normalizePhone(phone?: string): string {
+  const digits = (phone ?? "").replace(/\D/g, "");
+  if (digits.startsWith("880") && digits.length >= 13) {
+    return `0${digits.slice(3)}`;
+  }
+  return digits;
+}
+
+function customerKey(order: WooOrder): string {
+  const phone = normalizePhone(order.billing?.phone);
+  if (phone) return phone;
+
+  const email = (order.billing?.email ?? "").trim().toLowerCase();
+  if (email) return email;
+
+  return `order-${order.id}`;
+}
+
+function fullName(order: WooOrder): string {
+  const name = [order.billing?.first_name, order.billing?.last_name]
+    .filter(Boolean)
+    .join(" ")
+    .trim();
+  return name || "Guest Customer";
+}
+
+function formatAddress(order: WooOrder): string {
+  return [
+    order.billing?.address_1,
+    order.billing?.address_2,
+    order.billing?.city,
+    order.billing?.state,
+  ]
+    .filter(Boolean)
+    .join(", ");
+}
+
+function mapOrderSummary(order: WooOrder): CustomerOrderSummary {
+  const itemsCount = (order.line_items ?? []).reduce(
+    (sum, item) => sum + (Number(item.quantity) || 0),
+    0,
+  );
+
+  return {
+    id: order.id,
+    number: order.number || String(order.id),
+    status: order.status,
+    dateCreated: order.date_created,
+    total: Number(order.total) || 0,
+    itemsCount,
+    paymentMethod: order.payment_method_title || order.payment_method || "—",
+  };
+}
+
+async function loadAllRecentOrders(): Promise<{
+  orders: WooOrder[];
+  truncated: boolean;
+}> {
+  const orders: WooOrder[] = [];
+  let truncated = false;
+
+  for (let page = 1; page <= SCAN_PAGES; page += 1) {
+    const result = await getOrdersPage({
+      page,
+      perPage: SCAN_PER_PAGE,
+      status: "any",
+    });
+
+    orders.push(...result.orders);
+
+    if (result.orders.length < SCAN_PER_PAGE) {
+      break;
+    }
+
+    if (page === SCAN_PAGES && result.total > SCAN_PAGES * SCAN_PER_PAGE) {
+      truncated = true;
+    }
+  }
+
+  return { orders, truncated };
+}
+
+function buildCustomers(orders: WooOrder[]): Array<{
+  customer: CustomerListItem;
+  orders: CustomerOrderSummary[];
+}> {
+  const groups = new Map<
+    string,
+    { customer: CustomerListItem; orders: CustomerOrderSummary[] }
+  >();
+
+  for (const order of orders) {
+    const key = customerKey(order);
+    const summary = mapOrderSummary(order);
+    const isCancelled = order.status === "cancelled";
+    const orderTotal = Number(order.total) || 0;
+    const existing = groups.get(key);
+
+    if (!existing) {
+      groups.set(key, {
+        customer: {
+          id: key,
+          name: fullName(order),
+          phone: (order.billing?.phone ?? "").trim(),
+          email: (order.billing?.email ?? "").trim(),
+          city: (order.billing?.city ?? "").trim(),
+          address: formatAddress(order),
+          ordersCount: 1,
+          cancelledCount: isCancelled ? 1 : 0,
+          totalSpent: isCancelled ? 0 : orderTotal,
+          lastOrderDate: order.date_created,
+          lastOrderId: order.id,
+        },
+        orders: [summary],
+      });
+      continue;
+    }
+
+    existing.orders.push(summary);
+    existing.customer.ordersCount += 1;
+    if (isCancelled) {
+      existing.customer.cancelledCount += 1;
+    } else {
+      existing.customer.totalSpent += orderTotal;
+    }
+    if (order.date_created > existing.customer.lastOrderDate) {
+      existing.customer.lastOrderDate = order.date_created;
+      existing.customer.lastOrderId = order.id;
+      if (fullName(order) !== "Guest Customer") {
+        existing.customer.name = fullName(order);
+      }
+      if (!existing.customer.phone && order.billing?.phone) {
+        existing.customer.phone = order.billing.phone.trim();
+      }
+      if (!existing.customer.email && order.billing?.email) {
+        existing.customer.email = order.billing.email.trim();
+      }
+      if (!existing.customer.address && formatAddress(order)) {
+        existing.customer.address = formatAddress(order);
+      }
+    }
+  }
+
+  return Array.from(groups.values());
+}
+
+export async function getCustomersPageData(
+  filters: CustomerListFilters,
+): Promise<CustomersPageData> {
+  const { currencySymbol } = getCurrencyDisplay();
+  const { orders, truncated } = await loadAllRecentOrders();
+  const grouped = buildCustomers(orders).map((entry) => entry.customer);
+  const warnings: string[] = [];
+
+  if (truncated) {
+    warnings.push(
+      `Customers are built from the latest ${SCAN_PAGES * SCAN_PER_PAGE} WooCommerce orders.`,
+    );
+  }
+
+  const stats: CustomerStats = {
+    totalCustomers: grouped.length,
+    repeatCustomers: grouped.filter((item) => item.ordersCount > 1).length,
+    totalOrders: orders.length,
+    customersWithCancellations: grouped.filter(
+      (item) => item.cancelledCount > 0,
+    ).length,
+  };
+
+  const q = (filters.q ?? "").toLowerCase();
+  const filtered = grouped.filter((item) => {
+    if (filters.filter === "repeat" && item.ordersCount <= 1) return false;
+    if (filters.filter === "cancelled" && item.cancelledCount <= 0) {
+      return false;
+    }
+    if (filters.filter === "single" && item.ordersCount !== 1) return false;
+
+    if (!q) return true;
+    return (
+      item.name.toLowerCase().includes(q) ||
+      item.phone.toLowerCase().includes(q) ||
+      item.email.toLowerCase().includes(q) ||
+      item.city.toLowerCase().includes(q)
+    );
+  });
+
+  filtered.sort((a, b) => {
+    if (filters.sort === "orders-desc") return b.ordersCount - a.ordersCount;
+    if (filters.sort === "spent-desc") return b.totalSpent - a.totalSpent;
+    if (filters.sort === "cancelled-desc") {
+      return b.cancelledCount - a.cancelledCount;
+    }
+    return (
+      new Date(b.lastOrderDate).getTime() - new Date(a.lastOrderDate).getTime()
+    );
+  });
+
+  const totalResults = filtered.length;
+  const totalPages = Math.max(1, Math.ceil(totalResults / PER_PAGE));
+  const page = Math.min(filters.page, totalPages);
+  const start = (page - 1) * PER_PAGE;
+
+  return {
+    customers: filtered.slice(start, start + PER_PAGE),
+    filters: { ...filters, page },
+    page,
+    perPage: PER_PAGE,
+    totalPages,
+    totalResults,
+    stats,
+    currencySymbol,
+    warnings,
+  };
+}
+
+async function fetchSteadfastFraudScore(phone: string) {
+  const digits = normalizePhone(phone);
+  if (digits.length < 10) return null;
+
+  try {
+    const config = getSteadfastConfig();
+    const data = await serverFetch<{
+      delivery_ratio?: number | null;
+      cancellation_ratio?: number | null;
+      total_reports?: number;
+      volume_band?: string;
+    }>(`${config.baseUrl}/fraud_check/score/${encodeURIComponent(digits)}`, {
+      headers: {
+        "Api-Key": config.apiKey,
+        "Secret-Key": config.secretKey,
+        Accept: "application/json",
+      },
+    });
+
+    return {
+      deliveryRatio:
+        typeof data.delivery_ratio === "number" ? data.delivery_ratio : null,
+      cancellationRatio:
+        typeof data.cancellation_ratio === "number"
+          ? data.cancellation_ratio
+          : null,
+      totalReports: Number(data.total_reports) || 0,
+      volumeBand: data.volume_band,
+    };
+  } catch {
+    return null;
+  }
+}
+
+export async function getCustomerDetail(
+  rawId: string,
+): Promise<CustomerDetail> {
+  const id = decodeURIComponent(rawId);
+  const { currencySymbol } = getCurrencyDisplay();
+  const { orders } = await loadAllRecentOrders();
+  const match = buildCustomers(orders).find(
+    (entry) => entry.customer.id === id,
+  );
+
+  if (!match) {
+    throw createAppError("Customer not found.", 404);
+  }
+
+  const sortedOrders = [...match.orders].sort(
+    (a, b) =>
+      new Date(b.dateCreated).getTime() - new Date(a.dateCreated).getTime(),
+  );
+  const cancelledOrders = sortedOrders.filter(
+    (order) => order.status === "cancelled",
+  );
+  const fraudScore = match.customer.phone
+    ? await fetchSteadfastFraudScore(match.customer.phone)
+    : null;
+
+  return {
+    customer: match.customer,
+    orders: sortedOrders,
+    cancelledOrders,
+    fraudScore,
+    currencySymbol,
+  };
+}

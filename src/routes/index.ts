@@ -1,14 +1,38 @@
 import { Router } from "express";
-import steadfastRoutes from "../modules/steadfast/steadfast.route";
-import woocommerceRoutes from "../modules/woocommerce/woocommerce.route";
+import accountsRoutes from "../modules/accounts/accounts.routes";
+import activityRoutes from "../modules/activity/activity.routes";
+import courierRoutes from "../modules/courier/courier.routes";
+import customersRoutes from "../modules/customers/customers.routes";
+import dashboardRoutes from "../modules/dashboard/dashboard.routes";
+import expensesRoutes from "../modules/expenses/expenses.routes";
+import inventoryRoutes from "../modules/inventory/inventory.routes";
+import ordersRoutes from "../modules/orders/orders.routes";
+import productsRoutes from "../modules/products/products.routes";
+import remindersRoutes from "../modules/reminders/reminders.routes";
+import reportsRoutes from "../modules/reports/reports.routes";
+import settingsRoutes from "../modules/settings/settings.routes";
+import webhooksRoutes from "../modules/webhooks/webhooks.routes";
 
-const routes = Router();
+const router = Router();
 
-routes.get("/health", (_req, res) => {
-  res.json({ success: true, status: "ok" });
+router.get("/health", (_req, res) => {
+  res.json({ success: true, message: "OK" });
 });
 
-routes.use("/woocommerce", woocommerceRoutes);
-routes.use("/steadfast", steadfastRoutes);
+router.use("/dashboard", dashboardRoutes);
+router.use("/orders", ordersRoutes);
+router.use("/products", productsRoutes);
+router.use("/customers", customersRoutes);
+router.use("/courier", courierRoutes);
+router.use("/accounts", accountsRoutes);
+router.use("/reports", reportsRoutes);
+router.use("/webhooks", webhooksRoutes);
 
-export default routes;
+// PostgreSQL-backed modules (ready for DB connection)
+router.use("/expenses", expensesRoutes);
+router.use("/inventory", inventoryRoutes);
+router.use("/reminders", remindersRoutes);
+router.use("/settings", settingsRoutes);
+router.use("/activity", activityRoutes);
+
+export default router;

@@ -1,0 +1,65 @@
+import { createAppError } from "../../middlewares/errorHandler";
+import asyncHandler from "../../utils/asyncHandler";
+import { success } from "../../utils/apiResponse";
+import * as ordersService from "./orders.service";
+import type { OrderListFilters } from "../../types";
+
+function parseId(raw: string): number {
+  const id = Number(raw);
+  if (!Number.isInteger(id) || id <= 0) {
+    throw createAppError("Invalid order id.", 400);
+  }
+  return id;
+}
+
+export const getOrders = asyncHandler(async (req, res) => {
+  const q = req.query as Record<string, unknown>;
+  const filters: OrderListFilters = {
+    status: (q.status as OrderListFilters["status"]) ?? "any",
+    search: String(q.q ?? ""),
+    page: Number(q.page) || 1,
+    range: (q.range as OrderListFilters["range"]) ?? "30days",
+    sort: (q.sort as OrderListFilters["sort"]) ?? "date-desc",
+  };
+  const data = await ordersService.getOrdersPageData(filters);
+  success(res, data);
+});
+
+export const getOrderProducts = asyncHandler(async (_req, res) => {
+  const data = await ordersService.getOrderProducts();
+  success(res, data);
+});
+
+export const createOrder = asyncHandler(async (req, res) => {
+  const data = await ordersService.createOrder(req.body);
+  success(res, data, 201);
+});
+
+export const bulkUpdate = asyncHandler(async (req, res) => {
+  const data = await ordersService.bulkUpdateOrders(req.body);
+  success(res, data);
+});
+
+export const getOrder = asyncHandler(async (req, res) => {
+  const id = parseId(String(req.params.id));
+  const data = await ordersService.getOrderDetail(id);
+  success(res, data);
+});
+
+export const updateOrder = asyncHandler(async (req, res) => {
+  const id = parseId(String(req.params.id));
+  const data = await ordersService.updateOrder(id, req.body);
+  success(res, data);
+});
+
+export const deleteOrder = asyncHandler(async (req, res) => {
+  const id = parseId(String(req.params.id));
+  const data = await ordersService.deleteOrder(id);
+  success(res, data);
+});
+
+export const createOrderNote = asyncHandler(async (req, res) => {
+  const id = parseId(String(req.params.id));
+  const data = await ordersService.createOrderNote(id, req.body);
+  success(res, data, 201);
+});

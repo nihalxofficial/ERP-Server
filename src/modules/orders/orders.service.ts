@@ -1,0 +1,480 @@
+import { getCurrencyDisplay, getStoreTimeZone } from "../../config/env";
+import { bookSteadfastForOrder } from "../courier/courier.service";
+import {
+  getOrderById,
+  getOrderNotes,
+  getOrdersPage,
+  getOrderStatusTotals,
+  getProducts,
+  getSalesReport,
+  wooWrite,
+} from "../../utils/woocommerce";
+import type {
+  DashboardRangeKey,
+  OrderBulkResult,
+  OrderBulkUpdateInput,
+  OrderCreateInput,
+  OrderDetail,
+  OrderLineItemView,
+  OrderListFilters,
+  OrderListItem,
+  OrderListPageData,
+  OrderNoteInput,
+  OrderNoteView,
+  OrderProductOption,
+  OrderSortKey,
+  OrderStats,
+  OrderStatusTotal,
+  OrderUpdateInput,
+  WooOrder,
+  WooOrderNote,
+} from "../../types";
+
+const PER_PAGE = 20;
+
+const RANGE_LABELS: Record<DashboardRangeKey, string> = {
+  today: "Today",
+  "7days": "Last 7 days",
+  "30days": "Last 30 days",
+  "6months": "Last 6 months",
+  "1year": "Last 12 months",
+  all: "All time",
+};
+
+const SORT_OPTIONS: Record<
+  OrderSortKey,
+  { orderby: string; order: "asc" | "desc" }
+> = {
+  "date-desc": { orderby: "date", order: "desc" },
+  "date-asc": { orderby: "date", order: "asc" },
+  "id-desc": { orderby: "id", order: "desc" },
+  "id-asc": { orderby: "id", order: "asc" },
+  "modified-desc": { orderby: "modified", order: "desc" },
+};
+
+function dateKeyInTimeZone(timeZone: string, date = new Date()): string {
+  const parts = new Intl.DateTimeFormat("en-US", {
+    timeZone,
+    year: "numeric",
+    month: "2-digit",
+    day: "2-digit",
+  }).formatToParts(date);
+  const part = (type: string) =>
+    parts.find((item) => item.type === type)?.value ?? "";
+  return `${part("year")}-${part("month")}-${part("day")}`;
+}
+
+function addDays(dateKey: string, days: number): string {
+  const date = new Date(`${dateKey}T00:00:00.000Z`);
+  date.setUTCDate(date.getUTCDate() + days);
+  return date.toISOString().slice(0, 10);
+}
+
+function firstDayMonthsAgo(todayKey: string, monthsAgo: number): string {
+  const [year, month] = todayKey.split("-").map(Number);
+  return new Date(Date.UTC(year, month - 1 - monthsAgo, 1))
+    .toISOString()
+    .slice(0, 10);
+}
+
+function resolveOrderRange(key: DashboardRangeKey, todayKey: string) {
+  const startDate =
+    key === "today"
+      ? todayKey
+      : key === "7days"
+        ? addDays(todayKey, -6)
+        : key === "30days"
+          ? addDays(todayKey, -29)
+          : key === "6months"
+            ? firstDayMonthsAgo(todayKey, 5)
+            : key === "1year"
+              ? addDays(todayKey, -364)
+              : "2020-01-01";
+
+  return {
+    key,
+    startDate,
+    endDate: todayKey,
+    label: RANGE_LABELS[key],
+  };
+}
+
+function formatOrderDate(value: string, timeZone: string): string {
+  const date = new Date(value);
+  if (Number.isNaN(date.getTime())) return value.slice(0, 10);
+
+  try {
+    return new Intl.DateTimeFormat("en-US", {
+      timeZone,
+      day: "2-digit",
+      month: "short",
+      year: "numeric",
+      hour: "2-digit",
+      minute: "2-digit",
+    }).format(date);
+  } catch {
+    return value.slice(0, 10);
+  }
+}
+
+function formatUpdatedAt(iso: string, timeZone: string): string {
+  try {
+    return new Intl.DateTimeFormat("en-US", {
+      timeZone,
+      month: "short",
+      day: "2-digit",
+      year: "numeric",
+      hour: "2-digit",
+      minute: "2-digit",
+      timeZoneName: "short",
+    }).format(new Date(iso));
+  } catch {
+    return new Date(iso).toISOString();
+  }
+}
+
+function toNumber(value: unknown): number {
+  const parsed = Number(value);
+  return Number.isFinite(parsed) ? parsed : 0;
+}
+
+function customerName(order: WooOrder): string {
+  const billing = order.billing;
+  const name = [billing?.first_name, billing?.last_name]
+    .filter(Boolean)
+    .join(" ")
+    .trim();
+  return name || billing?.email || "Guest";
+}
+
+function mapOrderListItem(order: WooOrder, timeZone: string): OrderListItem {
+  const billing = order.billing;
+  const items = (order.line_items ?? []).reduce(
+    (sum, item) => sum + (item.quantity ?? 0),
+    0,
+  );
+
+  return {
+    id: order.id,
+    number: order.number ?? String(order.id),
+    customer: customerName(order),
+    email: billing?.email ?? "",
+    phone: billing?.phone ?? "",
+    status: order.status,
+    total: toNumber(order.total),
+    items,
+    date: order.date_created,
+    dateLabel: formatOrderDate(order.date_created, timeZone),
+    paymentMethod: order.payment_method_title ?? order.payment_method ?? "—",
+    city: billing?.city ?? "",
+  };
+}
+
+function mapOrderDetail(
+  order: WooOrder,
+  notes: WooOrderNote[],
+  currencySymbol: string,
+  timeZone: string,
+): OrderDetail {
+  const billing = order.billing ?? {};
+  const shipping = order.shipping ?? billing;
+  const address = [
+    shipping.address_1,
+    shipping.address_2,
+    shipping.city,
+    shipping.state,
+    shipping.postcode,
+    shipping.country,
+  ]
+    .filter(Boolean)
+    .join(", ");
+
+  const items: OrderLineItemView[] = (order.line_items ?? []).map(
+    (item, index) => ({
+      id: index,
+      name: item.name ?? `Product #${item.product_id}`,
+      quantity: item.quantity ?? 0,
+      total: toNumber(item.total),
+    }),
+  );
+
+  const noteItems: OrderNoteView[] = [...notes]
+    .sort(
+      (a, b) =>
+        new Date(b.date_created).getTime() -
+        new Date(a.date_created).getTime(),
+    )
+    .map((note) => ({
+      id: note.id,
+      note: note.note,
+      dateLabel: formatOrderDate(note.date_created, timeZone),
+      customerNote: Boolean(note.customer_note),
+    }));
+
+  return {
+    id: order.id,
+    number: order.number ?? String(order.id),
+    status: order.status,
+    total: toNumber(order.total),
+    subtotal: toNumber(order.subtotal),
+    shippingTotal: toNumber(order.shipping_total),
+    discountTotal: toNumber(order.discount_total),
+    currencySymbol,
+    dateLabel: formatOrderDate(order.date_created, timeZone),
+    customerName: customerName(order),
+    firstName: billing.first_name ?? "",
+    lastName: billing.last_name ?? "",
+    email: billing.email ?? "",
+    phone: billing.phone ?? "",
+    company: billing.company ?? "",
+    address: address || "—",
+    address1: shipping.address_1 ?? "",
+    city: shipping.city ?? "",
+    state: shipping.state ?? "",
+    postcode: shipping.postcode ?? "",
+    country: shipping.country ?? "",
+    paymentMethod:
+      order.payment_method_title ?? order.payment_method ?? "—",
+    customerNote: order.customer_note ?? "",
+    items,
+    notes: noteItems,
+  };
+}
+
+function errorMessage(error: unknown): string {
+  return error instanceof Error ? error.message : String(error);
+}
+
+export async function getOrdersPageData(
+  filters: OrderListFilters,
+): Promise<OrderListPageData> {
+  const { currencySymbol } = getCurrencyDisplay();
+  const timeZone = getStoreTimeZone();
+  const todayKey = dateKeyInTimeZone(timeZone);
+  const range = resolveOrderRange(filters.range, todayKey);
+  const warnings: string[] = [];
+
+  const [reportResult, statusResult, ordersResult] = await Promise.allSettled([
+    getSalesReport(range.startDate, range.endDate),
+    getOrderStatusTotals(),
+    getOrdersPage({
+      page: filters.page,
+      perPage: PER_PAGE,
+      status: filters.status,
+      search: filters.search,
+      after: `${range.startDate}T00:00:00`,
+      before: `${range.endDate}T23:59:59`,
+      orderby: SORT_OPTIONS[filters.sort].orderby,
+      order: SORT_OPTIONS[filters.sort].order,
+    }),
+  ]);
+
+  if (reportResult.status === "rejected") {
+    warnings.push(`Woo sales report: ${errorMessage(reportResult.reason)}`);
+  }
+  if (statusResult.status === "rejected") {
+    warnings.push(`Woo order totals: ${errorMessage(statusResult.reason)}`);
+  }
+  if (ordersResult.status === "rejected") {
+    warnings.push(`Woo orders: ${errorMessage(ordersResult.reason)}`);
+  }
+
+  const report =
+    reportResult.status === "fulfilled" ? reportResult.value : null;
+  const statusTotals: OrderStatusTotal[] =
+    statusResult.status === "fulfilled" ? statusResult.value : [];
+  const orders =
+    ordersResult.status === "fulfilled" ? ordersResult.value.orders : [];
+  const hasMore =
+    ordersResult.status === "fulfilled" ? ordersResult.value.hasMore : false;
+  const totalResults =
+    ordersResult.status === "fulfilled" ? ordersResult.value.total : 0;
+  const totalPages =
+    ordersResult.status === "fulfilled" ? ordersResult.value.totalPages : 0;
+
+  const totalOrders = report?.totalOrders ?? 0;
+  const totalRevenue = report?.totalSales ?? 0;
+
+  const stats: OrderStats = {
+    totalOrders,
+    totalRevenue,
+    averageOrderValue: totalOrders > 0 ? totalRevenue / totalOrders : 0,
+    statusTotals,
+    rangeLabel: range.label,
+    startDate: range.startDate,
+    endDate: range.endDate,
+    updatedAt: formatUpdatedAt(new Date().toISOString(), timeZone),
+  };
+
+  return {
+    orders: orders.map((order) => mapOrderListItem(order, timeZone)),
+    page: filters.page,
+    perPage: PER_PAGE,
+    hasMore,
+    totalPages,
+    totalResults,
+    stats,
+    currencySymbol,
+    filters,
+    warnings,
+  };
+}
+
+export async function getOrderDetail(id: number): Promise<OrderDetail> {
+  const { currencySymbol } = getCurrencyDisplay();
+  const timeZone = getStoreTimeZone();
+  const [order, notes] = await Promise.all([
+    getOrderById(id),
+    getOrderNotes(id).catch(() => [] as WooOrderNote[]),
+  ]);
+
+  return mapOrderDetail(order, notes, currencySymbol, timeZone);
+}
+
+export async function getOrderProducts(): Promise<OrderProductOption[]> {
+  const products = await getProducts(1);
+
+  return products
+    .map((product) => ({
+      id: product.id,
+      name: product.name ?? `Product #${product.id}`,
+      price: toNumber(product.price),
+    }))
+    .filter((product) => product.id > 0);
+}
+
+function billingPayload(
+  input: OrderCreateInput | OrderUpdateInput,
+): Record<string, string> {
+  const billing: Record<string, string> = {};
+  const set = (key: string, value: string | undefined) => {
+    if (value !== undefined) billing[key] = value;
+  };
+
+  set("first_name", input.firstName);
+  set("last_name", input.lastName);
+  set("email", input.email);
+  set("phone", input.phone);
+  set("address_1", input.address);
+  set("city", input.city);
+  set("state", input.state);
+  set("postcode", input.postcode);
+  set("country", input.country);
+
+  return billing;
+}
+
+export async function createOrder(input: OrderCreateInput) {
+  const billing = billingPayload(input);
+  const paymentMethod = input.paymentMethod ?? "cod";
+
+  const order = await wooWrite<WooOrder>("/orders", "POST", {
+    status: input.status ?? "pending",
+    payment_method: paymentMethod,
+    payment_method_title:
+      paymentMethod === "cod" ? "Cash on delivery" : "Online payment",
+    set_paid: false,
+    billing,
+    shipping: billing,
+    line_items: [{ product_id: input.productId, quantity: input.quantity }],
+    customer_note: input.customerNote ?? "",
+  });
+
+  return { id: order.id, number: order.number ?? String(order.id) };
+}
+
+export async function updateOrder(id: number, input: OrderUpdateInput) {
+  const payload: Record<string, unknown> = {};
+  if (input.status) payload.status = input.status;
+
+  const billing = billingPayload(input);
+  if (Object.keys(billing).length > 0) payload.billing = billing;
+  if (input.customerNote !== undefined) payload.customer_note = input.customerNote;
+
+  await wooWrite<WooOrder>(`/orders/${id}`, "PUT", payload);
+
+  let steadfastBooking:
+    | { booked: boolean; consignmentId?: string; reason?: string }
+    | undefined;
+
+  if (input.status === "processing") {
+    try {
+      steadfastBooking = await bookSteadfastForOrder(id);
+    } catch (bookingError) {
+      steadfastBooking = {
+        booked: false,
+        reason:
+          bookingError instanceof Error
+            ? bookingError.message
+            : "SteadFast booking failed.",
+      };
+    }
+  }
+
+  return {
+    ...(await getOrderDetail(id)),
+    steadfastBooking,
+  };
+}
+
+export async function bulkUpdateOrders(
+  input: OrderBulkUpdateInput,
+): Promise<OrderBulkResult> {
+  const ids = Array.from(new Set(input.ids));
+  const result: OrderBulkResult = {
+    updated: [],
+    failed: [],
+    booked: [],
+    bookingErrors: [],
+  };
+
+  await Promise.all(
+    ids.map(async (id) => {
+      try {
+        await wooWrite<WooOrder>(`/orders/${id}`, "PUT", {
+          status: input.status,
+        });
+        result.updated.push(id);
+
+        if (input.status === "processing") {
+          try {
+            const booking = await bookSteadfastForOrder(id);
+            if (booking.booked) {
+              result.booked.push(id);
+            }
+          } catch (error) {
+            result.bookingErrors.push({
+              id,
+              error:
+                error instanceof Error
+                  ? error.message
+                  : "SteadFast booking failed.",
+            });
+          }
+        }
+      } catch (error) {
+        result.failed.push({
+          id,
+          error:
+            error instanceof Error
+              ? error.message
+              : "Order could not be updated.",
+        });
+      }
+    }),
+  );
+
+  return result;
+}
+
+export async function deleteOrder(id: number) {
+  await wooWrite<WooOrder>(`/orders/${id}?force=true`, "DELETE");
+  return { deleted: true, id };
+}
+
+export async function createOrderNote(id: number, input: OrderNoteInput) {
+  return wooWrite<WooOrderNote>(`/orders/${id}/notes`, "POST", {
+    note: input.note,
+    customer_note: input.customerNote ?? false,
+  });
+}
