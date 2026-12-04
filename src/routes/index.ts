@@ -11,6 +11,7 @@ import productsRoutes from "../modules/products/products.routes";
 import remindersRoutes from "../modules/reminders/reminders.routes";
 import reportsRoutes from "../modules/reports/reports.routes";
 import settingsRoutes from "../modules/settings/settings.routes";
+import uploadsRoutes from "../modules/uploads/uploads.routes";
 
 import webhooksRoutes from "../modules/webhooks/webhooks.routes";
 
@@ -34,6 +35,7 @@ router.use("/expenses", expensesRoutes);
 router.use("/inventory", inventoryRoutes);
 router.use("/reminders", remindersRoutes);
 router.use("/settings", settingsRoutes);
+router.use("/uploads", uploadsRoutes);
 
 router.use("/activity", activityRoutes);
 
