@@ -16,33 +16,36 @@ model Store {
 }
 
 model WooCommerceStore {
-  id        Int      @id @default(autoincrement())
-  storeId   Int?
-  name      String
-  domain    String
-  status    String   @default("disconnected")
-  createdAt DateTime @default(now())
-  updatedAt DateTime @updatedAt
+  id           Int       @id @default(autoincrement())
+  storeId      Int?
+  name         String
+  domain       String
+  status       String    @default("disconnected")
+  lastSyncedAt DateTime?
+  createdAt    DateTime  @default(now())
+  updatedAt    DateTime  @updatedAt
 }
 
 model SteadFastStore {
-  id        Int      @id @default(autoincrement())
-  storeId   Int?
-  name      String
-  status    String   @default("disconnected")
-  createdAt DateTime @default(now())
-  updatedAt DateTime @updatedAt
+  id           Int       @id @default(autoincrement())
+  storeId      Int?
+  name         String
+  status       String    @default("disconnected")
+  lastSyncedAt DateTime?
+  createdAt    DateTime  @default(now())
+  updatedAt    DateTime  @updatedAt
 }
 
 model ShopifyStore {
-  id          Int      @id @default(autoincrement())
-  storeId     Int?
-  name        String
-  domain      String
-  status      String   @default("disconnected")
-  accessToken String?
-  createdAt   DateTime @default(now())
-  updatedAt   DateTime @updatedAt
+  id           Int       @id @default(autoincrement())
+  storeId      Int?
+  name         String
+  domain       String
+  status       String    @default("disconnected")
+  accessToken  String?
+  lastSyncedAt DateTime?
+  createdAt    DateTime  @default(now())
+  updatedAt    DateTime  @updatedAt
 }
 
 model Role {
