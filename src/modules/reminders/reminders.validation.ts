@@ -1,12 +1,10 @@
 import { z } from "zod";
 
 export const createReminderSchema = z.object({
-  consignmentId: z.string().trim().optional(),
-  orderId: z.coerce.number().int().positive().optional(),
-  customerName: z.string().trim().min(1, "Customer name is required."),
-  phone: z.string().trim().optional(),
-  message: z.string().trim().min(1, "Reminder message is required."),
-  remindAt: z.string().trim().min(1, "Reminder time is required."),
+  type: z.string().trim().min(1, "Reminder type is required."),
+  referenceId: z.string().trim().optional(),
+  dueAt: z.string().trim().min(1, "Reminder time is required."),
+  note: z.string().trim().optional(),
 });
 
 export const updateReminderSchema = z.object({
