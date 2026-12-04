@@ -10,6 +10,7 @@ import ordersRoutes from "../modules/orders/orders.routes";
 import productsRoutes from "../modules/products/products.routes";
 import remindersRoutes from "../modules/reminders/reminders.routes";
 import reportsRoutes from "../modules/reports/reports.routes";
+import permissionsRoutes from "../modules/permissions/permissions.routes";
 import settingsRoutes from "../modules/settings/settings.routes";
 import uploadsRoutes from "../modules/uploads/uploads.routes";
 
@@ -35,6 +36,7 @@ router.use("/expenses", expensesRoutes);
 router.use("/inventory", inventoryRoutes);
 router.use("/reminders", remindersRoutes);
 router.use("/settings", settingsRoutes);
+router.use("/permissions", permissionsRoutes);
 router.use("/uploads", uploadsRoutes);
 
 router.use("/activity", activityRoutes);

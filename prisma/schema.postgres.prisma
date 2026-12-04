@@ -221,3 +221,38 @@ model Jwks {
   alg        String?
   crv        String?
 }
+model RolePermission {
+  id               Int      @id @default(autoincrement())
+  role             String   @unique
+  viewDashboard    Boolean  @default(false)
+  viewOrders       Boolean  @default(false)
+  addOrder         Boolean  @default(false)
+  editOrder        Boolean  @default(false)
+  deleteOrder      Boolean  @default(false)
+  bulkOrders       Boolean  @default(false)
+  viewProducts     Boolean  @default(false)
+  addProduct       Boolean  @default(false)
+  editProduct      Boolean  @default(false)
+  deleteProduct    Boolean  @default(false)
+  adjustStock      Boolean  @default(false)
+  returnStock      Boolean  @default(false)
+  manageVariations Boolean  @default(false)
+  manageCategories Boolean  @default(false)
+  viewCustomers    Boolean  @default(false)
+  viewCourier      Boolean  @default(false)
+  bookParcel       Boolean  @default(false)
+  trackParcel      Boolean  @default(false)
+  manageReturns    Boolean  @default(false)
+  managePickups    Boolean  @default(false)
+  manageReminders  Boolean  @default(false)
+  scanReceive      Boolean  @default(false)
+  viewAccounts     Boolean  @default(false)
+  addExpense       Boolean  @default(false)
+  editExpense      Boolean  @default(false)
+  deleteExpense    Boolean  @default(false)
+  viewReports      Boolean  @default(false)
+  manageEmployees  Boolean  @default(false)
+  manageSettings   Boolean  @default(false)
+  createdAt        DateTime @default(now())
+  updatedAt        DateTime @updatedAt
+}
