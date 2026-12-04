@@ -8,13 +8,24 @@ datasource db {
 }
 
 model Store {
-  id               Int      @id @default(autoincrement())
-  name             String
-  domain           String?
-  wooStatus        String   @default("unknown")
-  steadfastStatus  String   @default("unknown")
-  createdAt        DateTime @default(now())
-  updatedAt        DateTime @updatedAt
+  id              Int      @id @default(autoincrement())
+  name            String
+  domain          String?
+  wooStatus       String   @default("unknown")
+  steadfastStatus String   @default("unknown")
+  shopifyStatus   String   @default("unknown")
+  createdAt       DateTime @default(now())
+  updatedAt       DateTime @updatedAt
+}
+
+model ShopifyStore {
+  id          Int      @id @default(autoincrement())
+  name        String
+  domain      String
+  status      String   @default("disconnected")
+  accessToken String?
+  createdAt   DateTime @default(now())
+  updatedAt   DateTime @updatedAt
 }
 
 model Role {
@@ -43,6 +54,7 @@ model Attendance {
   checkIn    DateTime?
   checkOut   DateTime?
   status     String    @default("present")
+  note       String?
   createdAt  DateTime  @default(now())
 }
 
@@ -67,11 +79,12 @@ model ProductCost {
 }
 
 model ReturnCharge {
-  id        Int      @id @default(autoincrement())
-  orderId   Int
-  amount    Float
-  reason    String?
-  createdAt DateTime @default(now())
+  id              Int      @id @default(autoincrement())
+  orderId         Int
+  returnRequestId String?
+  amount          Float
+  reason          String?
+  createdAt       DateTime @default(now())
 }
 
 model Reminder {
@@ -85,32 +98,23 @@ model Reminder {
   updatedAt   DateTime @updatedAt
 }
 
-model ResendLink {
-  id                Int      @id @default(autoincrement())
-  orderId           Int
-  oldConsignmentId  String?
-  newConsignmentId  String?
-  reason            String?
-  status            String   @default("pending")
-  createdAt         DateTime @default(now())
-}
-
-model ChangeRequest {
+model OrderNote {
   id        Int      @id @default(autoincrement())
-  type      String
-  orderId   Int?
-  status    String   @default("pending")
-  note      String?
+  orderId   Int
+  note      String
+  createdBy String?
   createdAt DateTime @default(now())
 }
 
-model ReceiveScan {
-  id             Int      @id @default(autoincrement())
-  orderId        Int?
-  consignmentId  String?
-  scannedBy      String?
-  status         String   @default("received")
-  createdAt      DateTime @default(now())
+model StockLog {
+  id          Int      @id @default(autoincrement())
+  productId   Int
+  variationId Int?
+  type        String
+  quantity    Int
+  orderId     Int?
+  note        String?
+  createdAt   DateTime @default(now())
 }
 
 model ActivityLog {
@@ -131,9 +135,10 @@ model BackupLog {
 }
 
 model Notification {
-  id        Int      @id @default(autoincrement())
-  channel   String
-  target    String?
-  status    String   @default("pending")
-  createdAt DateTime @default(now())
+  id          Int      @id @default(autoincrement())
+  channel     String
+  target      String?
+  referenceId String?
+  status      String   @default("pending")
+  createdAt   DateTime @default(now())
 }
