@@ -134,3 +134,9 @@ export const restockBodySchema = z.object({
     )
     .min(1, "Select at least 1 item to restock."),
 });
+
+
+export const costBodySchema = z.object({
+  cost: z.coerce.number().min(0),
+  note: z.string().optional(),
+});

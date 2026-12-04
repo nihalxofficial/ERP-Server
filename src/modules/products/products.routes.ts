@@ -6,6 +6,7 @@ import {
   bulkStockBodySchema,
   categoryCreateBodySchema,
   categoryUpdateBodySchema,
+  costBodySchema,
   createProductBodySchema,
   productsQuerySchema,
   restockBodySchema,
@@ -55,6 +56,13 @@ router.post(
   "/restock",
   validateBody(restockBodySchema),
   productsController.restockItems,
+);
+
+router.get("/:id/cost", productsController.getProductCost);
+router.put(
+  "/:id/cost",
+  validateBody(costBodySchema),
+  productsController.updateProductCost,
 );
 
 router.get("/:id", productsController.getProduct);

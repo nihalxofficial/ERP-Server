@@ -131,3 +131,19 @@ export const deleteVariation = asyncHandler(async (req, res) => {
   const data = await productsService.deleteProductVariation(id, variationId);
   success(res, data);
 });
+
+export const getProductCost = asyncHandler(async (req, res) => {
+  const id = parseId(String(req.params.id), "product id");
+  const data = await productsService.getProductCost(id);
+  success(res, data);
+});
+
+export const updateProductCost = asyncHandler(async (req, res) => {
+  const id = parseId(String(req.params.id), "product id");
+  const cost = Number(req.body.cost);
+  if (!Number.isFinite(cost) || cost < 0) {
+    throw createAppError("Invalid cost.", 422);
+  }
+  const data = await productsService.saveProductCost(id, cost, req.body.note);
+  success(res, data);
+});

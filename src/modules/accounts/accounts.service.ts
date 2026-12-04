@@ -1,4 +1,5 @@
 import { getCurrencyDisplay, getStoreTimeZone } from "../../config/env";
+import { prisma } from "../../prisma";
 import {
   getSteadfastBalance,
   getSteadfastParcelStates,
@@ -166,6 +167,7 @@ export async function getAccountsData(
     balanceResult,
     paymentsResult,
     statesResult,
+    dbCostsResult,
   ] = await Promise.allSettled([
     getSalesReport(range.startDate, range.endDate),
     loadOrders(range.startDate, range.endDate),
@@ -173,6 +175,7 @@ export async function getAccountsData(
     getSteadfastBalance(),
     getSteadfastPayments(),
     getSteadfastParcelStates(),
+    prisma.productCost.findMany(),
   ]);
 
   if (reportResult.status === "rejected") {
@@ -207,6 +210,12 @@ export async function getAccountsData(
     paymentsResult.status === "fulfilled" ? paymentsResult.value : [];
   const states =
     statesResult.status === "fulfilled" ? statesResult.value : null;
+  const dbCosts = new Map<number, number>();
+  if (dbCostsResult.status === "fulfilled") {
+    for (const row of dbCostsResult.value) {
+      dbCosts.set(row.productId, row.cost);
+    }
+  }
 
   const productsById = new Map(products.map((product) => [product.id, product]));
   const productRows = new Map<number, ProductProfitRow>();
@@ -233,7 +242,7 @@ export async function getAccountsData(
       const quantity = toNumber(item.quantity);
       const revenue = toNumber(item.total);
       const product = productsById.get(item.product_id);
-      const unitCost = productCost(product);
+      const unitCost = productCost(product) ?? dbCosts.get(item.product_id) ?? null;
       const known = unitCost !== null;
       const cost = known ? unitCost * quantity : 0;
 

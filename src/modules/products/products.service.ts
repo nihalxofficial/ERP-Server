@@ -1,4 +1,5 @@
 import { getCurrencyDisplay } from "../../config/env";
+import { prisma } from "../../prisma";
 import { createAppError } from "../../middlewares/errorHandler";
 import { LOW_STOCK_FALLBACK } from "../../utils/product-options";
 import {
@@ -680,4 +681,23 @@ export async function restoreProductStocks(
   }
 
   return { succeeded, failed, errors };
+}
+
+export async function getProductCost(productId: number) {
+  return prisma.productCost.findUnique({
+    where: { productId },
+    select: { cost: true, note: true, source: true },
+  });
+}
+
+export async function saveProductCost(
+  productId: number,
+  cost: number,
+  note?: string,
+) {
+  return prisma.productCost.upsert({
+    where: { productId },
+    update: { cost, note: note ?? null, source: "manual" },
+    create: { productId, cost, note: note ?? null, source: "manual" },
+  });
 }
