@@ -6,6 +6,7 @@ import { updateSettingsSchema } from "./settings.validation";
 const router = Router();
 
 router.get("/", settingsController.getSettings);
+router.get("/currency", settingsController.getCurrency);
 router.patch(
   "/",
   validateBody(updateSettingsSchema),

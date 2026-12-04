@@ -11,3 +11,10 @@ export const updateSettings = asyncHandler(async (req, res) => {
   const data = await settingsService.updateSettings(req.body.settings);
   success(res, data);
 });
+
+import { getCurrencyDisplay } from "../../config/env";
+
+export const getCurrency = asyncHandler(async (_req, res) => {
+  const { currency, currencySymbol } = getCurrencyDisplay();
+  success(res, { currency, currencySymbol });
+});
