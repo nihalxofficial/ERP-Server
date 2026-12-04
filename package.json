@@ -8,6 +8,7 @@
     "build": "tsc",
     "start": "node dist/server.js",
     "db:migrate": "node scripts/db.mjs migrate dev",
+    "db:deploy": "node scripts/db.mjs migrate deploy",
     "db:push": "node scripts/db.mjs db push",
     "db:generate": "node scripts/db.mjs generate",
     "db:studio": "node scripts/db.mjs studio"
