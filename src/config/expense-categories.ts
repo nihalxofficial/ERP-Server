@@ -1,0 +1,25 @@
+export const EXPENSE_CATEGORIES = [
+  "Rent",
+  "Salary",
+  "Utilities",
+  "Internet",
+  "Transport",
+  "Fuel",
+  "Packaging",
+  "Marketing",
+  "Software",
+  "Domain",
+  "Hosting",
+  "SSL",
+  "Email",
+  "SMS",
+  "SteadFast",
+  "Courier",
+  "Return",
+  "Bank Charge",
+  "Tax",
+  "Maintenance",
+  "Misc",
+] as const;
+
+export type ExpenseCategory = (typeof EXPENSE_CATEGORIES)[number];
