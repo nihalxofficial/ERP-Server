@@ -14,7 +14,9 @@ export const PERMISSIONS = [
   { key: "adjustStock", label: "Adjust Stock" },
   { key: "returnStock", label: "Return Stock" },
   { key: "manageVariations", label: "Manage Variations" },
+  { key: "deleteVariation", label: "Delete Variation" },
   { key: "manageCategories", label: "Manage Categories" },
+  { key: "deleteCategory", label: "Delete Category" },
   { key: "viewCustomers", label: "View Customers" },
   { key: "viewCourier", label: "View Courier" },
   { key: "bookParcel", label: "Book Parcel" },
@@ -45,22 +47,8 @@ function defaults(role: string): Record<string, boolean> {
     return values;
   }
 
-  for (const key of [
-    "viewDashboard",
-    "viewOrders",
-    "editOrder",
-    "viewProducts",
-    "adjustStock",
-    "returnStock",
-    "viewCustomers",
-    "viewCourier",
-    "trackParcel",
-    "manageReminders",
-    "viewAccounts",
-    "addExpense",
-    "viewReports",
-  ]) {
-    values[key] = true;
+  for (const key of KEYS) {
+    values[key] = !key.startsWith("delete");
   }
 
   return values;
