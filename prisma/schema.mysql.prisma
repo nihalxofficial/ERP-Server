@@ -97,17 +97,6 @@ model ProductCost {
   updatedAt DateTime @updatedAt
 }
 
-model ReturnCharge {
-  id              Int      @id @default(autoincrement())
-  orderId         Int
-  returnRequestId String?
-  deliveryCharge  Float    @default(0)
-  handlingFee     Float?
-  amount          Float
-  reason          String?
-  createdAt       DateTime @default(now())
-}
-
 model Reminder {
   id          Int      @id @default(autoincrement())
   type        String
