@@ -76,13 +76,15 @@ model Attendance {
 }
 
 model Expense {
-  id        Int      @id @default(autoincrement())
-  date      DateTime
-  category  String
-  amount    Float
-  note      String?
-  createdBy String?
-  createdAt DateTime @default(now())
+  id            Int      @id @default(autoincrement())
+  date          DateTime
+  category      String
+  amount        Float
+  paymentMethod String?
+  referenceId   String?
+  note          String?
+  createdBy     String?
+  createdAt     DateTime @default(now())
 }
 
 model ProductCost {
