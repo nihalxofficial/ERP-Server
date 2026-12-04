@@ -48,6 +48,7 @@ export const uploadImage = asyncHandler(
       });
 
       const payload = (await response.json()) as {
+        id?: number;
         source_url?: string;
         message?: string;
       };
@@ -56,7 +57,7 @@ export const uploadImage = asyncHandler(
         throw new Error(payload.message ?? "WordPress upload failed.");
       }
 
-      success(res, { url: payload.source_url });
+      success(res, { url: payload.source_url, id: payload.id ?? null });
     } catch (error) {
       return res.status(502).json({
         error:
