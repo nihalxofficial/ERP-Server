@@ -1,4 +1,5 @@
 import type { Prisma } from "../../generated/prisma/client";
+import { createAppError } from "../../middlewares/errorHandler";
 import { prisma } from "../../prisma";
 
 const ROLES = ["user", "employee", "admin"];
@@ -182,10 +183,12 @@ function todayKey(): string {
 export async function listAttendance(query: Record<string, unknown>) {
   const q = first(query.q).trim().slice(0, 100);
   const status = first(query.status);
+  const userId = first(query.userId);
   const dateKey = first(query.dateKey) || todayKey();
   const items = await prisma.userAttendance.findMany({
     where: {
       dateKey,
+      ...(userId ? { userId } : {}),
       ...(status && status !== "all" ? { status } : {}),
       ...(q
         ? {
@@ -252,7 +255,7 @@ export async function checkOut(userId: string) {
   const existing = await prisma.userAttendance.findUnique({
     where: { userId_dateKey: { userId, dateKey } },
   });
-  if (!existing) throw new Error("Check in first.");
+  if (!existing) throw createAppError("Check in first.", 400);
   const record = await prisma.userAttendance.update({
     where: { id: existing.id },
     data: { checkOut: new Date() },
@@ -312,10 +315,24 @@ export async function createTask(input: {
   return task;
 }
 
-export async function updateTaskStatus(id: number, status: string) {
+export async function updateTaskStatus(
+  id: number,
+  status: string,
+  actor?: { id: string; role: string },
+) {
   if (!["todo", "in_progress", "done", "cancelled"].includes(status)) {
     throw new Error("Invalid task status.");
   }
+
+  const existing = await prisma.employeeTask.findUnique({ where: { id } });
+  if (!existing) {
+    throw createAppError("Task not found.", 404);
+  }
+
+  if (actor && actor.role !== "admin" && existing.userId !== actor.id) {
+    throw createAppError("You can only update your own tasks.", 403);
+  }
+
   const task = await prisma.employeeTask.update({
     where: { id },
     data: { status },

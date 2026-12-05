@@ -41,5 +41,14 @@ export const createTask = asyncHandler(async (req, res) => {
 });
 
 export const updateTask = asyncHandler(async (req, res) => {
-  success(res, await usersService.updateTaskStatus(Number(req.params.id), req.body.status));
+  const actor = (req as import("../../middlewares/auth").AuthenticatedRequest)
+    .user;
+  success(
+    res,
+    await usersService.updateTaskStatus(
+      Number(req.params.id),
+      req.body.status,
+      actor,
+    ),
+  );
 });
