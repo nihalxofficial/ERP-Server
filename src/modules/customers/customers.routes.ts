@@ -11,5 +11,8 @@ router.get(
   customersController.getCustomers,
 );
 router.get("/:id", customersController.getCustomer);
+router.get("/:id/notes", customersController.getNotes);
+router.post("/:id/notes", customersController.createNote);
+router.delete("/:id/notes/:noteId", customersController.deleteNote);
 
 export default router;

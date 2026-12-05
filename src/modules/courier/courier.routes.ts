@@ -45,3 +45,11 @@ router.post(
 );
 
 export default router;
+router.get("/cancel-requests", courierController.getCancelRequests);
+router.post("/cancel-requests", courierController.createCancelRequest);
+router.patch("/cancel-requests/:id", courierController.updateCancelRequest);
+router.get("/changes", courierController.getChanges);
+router.post("/changes", courierController.createChange);
+router.get("/received", courierController.getReceived);
+router.post("/received", courierController.createReceived);
+router.get("/history", courierController.getHistory);

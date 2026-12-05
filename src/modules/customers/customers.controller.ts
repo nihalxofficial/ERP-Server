@@ -13,3 +13,23 @@ export const getCustomer = asyncHandler(async (req, res) => {
   const data = await customersService.getCustomerDetail(String(req.params.id));
   success(res, data);
 });
+
+export const getNotes = asyncHandler(async (req, res) => {
+  success(res, await customersService.listCustomerNotes(String(req.params.id)));
+});
+
+export const createNote = asyncHandler(async (req, res) => {
+  success(
+    res,
+    await customersService.createCustomerNote(String(req.params.id), req.body),
+    201,
+  );
+});
+
+export const deleteNote = asyncHandler(async (req, res) => {
+  const noteId = Number(req.params.noteId);
+  success(
+    res,
+    await customersService.deleteCustomerNote(String(req.params.id), noteId),
+  );
+});

@@ -1,6 +1,10 @@
 import { getCurrencyDisplay } from "../../config/env";
 import { prisma } from "../../prisma";
 import { createAppError } from "../../middlewares/errorHandler";
+import {
+  recordStockMovement,
+  syncLowStock,
+} from "../inventory/inventory.service";
 import { LOW_STOCK_FALLBACK } from "../../utils/product-options";
 import {
   getOrdersPage,
@@ -428,7 +432,29 @@ export async function updateProductStock(
     throw createAppError("Stock out quantity cannot exceed available stock.", 422);
   }
 
-  return updateProduct(id, { manageStock: true, stockQuantity: quantity });
+  const updated = await updateProduct(id, {
+    manageStock: true,
+    stockQuantity: quantity,
+  });
+
+  await recordStockMovement({
+    productId: id,
+    productName: product.name ?? "",
+    direction: input.direction,
+    quantity: input.quantity,
+    beforeQty: current,
+    afterQty: quantity,
+    note: input.note,
+  });
+  await syncLowStock({
+    productId: id,
+    productName: product.name ?? "",
+    sku: product.sku ?? null,
+    stock: quantity,
+    threshold: Number(product.low_stock_amount ?? LOW_STOCK_FALLBACK),
+  });
+
+  return updated;
 }
 
 export async function deleteProduct(id: number) {
@@ -488,11 +514,33 @@ export async function updateProductVariationStock(
     throw createAppError("Stock out quantity cannot exceed available stock.", 422);
   }
 
-  return wooWrite<WooProductVariation>(
+  const updated = await wooWrite<WooProductVariation>(
     `/products/${productId}/variations/${variationId}`,
     "PUT",
     { manage_stock: true, stock_quantity: next },
   );
+  const product = await getProductById(productId);
+
+  await recordStockMovement({
+    productId,
+    variationId,
+    productName: product.name ?? "",
+    direction: input.direction,
+    quantity: input.quantity,
+    beforeQty: current,
+    afterQty: next,
+    note: input.note,
+  });
+  await syncLowStock({
+    productId,
+    variationId,
+    productName: product.name ?? "",
+    sku: variation.sku ?? null,
+    stock: next,
+    threshold: Number(product.low_stock_amount ?? LOW_STOCK_FALLBACK),
+  });
+
+  return updated;
 }
 
 export async function deleteProductVariation(
@@ -522,6 +570,27 @@ export async function bulkUpdateProductStock(input: ProductBulkStockInput) {
               : current - input.quantity;
         if (next < 0) throw new Error("Stock cannot become negative.");
         await updateProduct(id, { manageStock: true, stockQuantity: next });
+        await recordStockMovement({
+          productId: id,
+          productName: product.name ?? "",
+          direction:
+            input.action === "remove"
+              ? "out"
+              : input.action === "add"
+                ? "in"
+                : "adjust",
+          quantity: input.quantity,
+          beforeQty: current,
+          afterQty: next,
+          note: "Bulk stock update",
+        });
+        await syncLowStock({
+          productId: id,
+          productName: product.name ?? "",
+          sku: product.sku ?? null,
+          stock: next,
+          threshold: Number(product.low_stock_amount ?? LOW_STOCK_FALLBACK),
+        });
         return { id };
       } catch (error) {
         return {
@@ -658,15 +727,10 @@ export async function restoreProductStocks(
 
     try {
       if (item.variationId && Number(item.variationId) > 0) {
-        const variation = await getProductVariationById(
+        await updateProductVariationStock(
           productId,
           Number(item.variationId),
-        );
-        const current = Number(variation.stock_quantity ?? 0);
-        await wooWrite<WooProductVariation>(
-          `/products/${productId}/variations/${Number(item.variationId)}`,
-          "PUT",
-          { manage_stock: true, stock_quantity: current + quantity },
+          { direction: "in", quantity },
         );
       } else {
         await updateProductStock(productId, { direction: "in", quantity });

@@ -35,5 +35,16 @@ router.post(
   validateBody(orderNoteBodySchema),
   ordersController.createOrderNote,
 );
+router.get("/:id/assignments", ordersController.getAssignments);
+router.post("/:id/assignments", ordersController.createAssignment);
+router.patch(
+  "/:id/assignments/:assignmentId",
+  ordersController.updateAssignment,
+);
+router.delete(
+  "/:id/assignments/:assignmentId",
+  ordersController.deleteAssignment,
+);
+router.get("/:id/activity", ordersController.getActivity);
 
 export default router;

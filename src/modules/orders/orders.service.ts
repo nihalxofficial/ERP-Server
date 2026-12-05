@@ -1,4 +1,5 @@
 import { getCurrencyDisplay, getStoreTimeZone } from "../../config/env";
+import { prisma } from "../../prisma";
 import { bookSteadfastForOrder } from "../courier/courier.service";
 import {
   getOrderById,
@@ -473,8 +474,125 @@ export async function deleteOrder(id: number) {
 }
 
 export async function createOrderNote(id: number, input: OrderNoteInput) {
-  return wooWrite<WooOrderNote>(`/orders/${id}/notes`, "POST", {
+  const note = await wooWrite<WooOrderNote>(`/orders/${id}/notes`, "POST", {
     note: input.note,
     customer_note: input.customerNote ?? false,
+  });
+  await recordOrderActivity(id, {
+    action: "note_added",
+    detail: input.note,
+  });
+  return note;
+}
+
+export async function listOrderAssignments(orderId: number) {
+  return prisma.orderAssignment.findMany({
+    where: { orderId },
+    orderBy: { createdAt: "desc" },
+  });
+}
+
+export async function createOrderAssignment(
+  orderId: number,
+  input: {
+    assigneeId: string;
+    assigneeName?: string;
+    note?: string;
+    actorId?: string;
+    actorName?: string;
+  },
+) {
+  const assigneeId = String(input.assigneeId ?? "").trim();
+  if (!assigneeId) {
+    throw new Error("Assignee is required.");
+  }
+
+  const assignment = await prisma.orderAssignment.create({
+    data: {
+      orderId,
+      assigneeId,
+      assigneeName: input.assigneeName?.trim() || null,
+      note: input.note?.trim() || null,
+      createdBy: input.actorName?.trim() || null,
+    },
+  });
+
+  await recordOrderActivity(orderId, {
+    action: "assignment_added",
+    detail: `Assigned to ${assignment.assigneeName || assignment.assigneeId}.`,
+    actorId: input.actorId,
+    actorName: input.actorName,
+  });
+
+  return assignment;
+}
+
+export async function updateOrderAssignment(
+  orderId: number,
+  assignmentId: number,
+  input: { status: string; actorId?: string; actorName?: string },
+) {
+  const status = String(input.status ?? "").trim();
+  if (!["assigned", "in_progress", "completed", "cancelled"].includes(status)) {
+    throw new Error("Invalid assignment status.");
+  }
+
+  const assignment = await prisma.orderAssignment.update({
+    where: { id: assignmentId },
+    data: { status },
+  });
+
+  await recordOrderActivity(orderId, {
+    action: "assignment_updated",
+    detail: `Assignment marked ${status}.`,
+    actorId: input.actorId,
+    actorName: input.actorName,
+  });
+
+  return assignment;
+}
+
+export async function deleteOrderAssignment(
+  orderId: number,
+  assignmentId: number,
+  actor?: { actorId?: string; actorName?: string },
+) {
+  const assignment = await prisma.orderAssignment.delete({
+    where: { id: assignmentId },
+  });
+  await recordOrderActivity(orderId, {
+    action: "assignment_removed",
+    detail: `Assignment for ${assignment.assigneeName || assignment.assigneeId} removed.`,
+    actorId: actor?.actorId,
+    actorName: actor?.actorName,
+  });
+  return { deleted: true, id: assignmentId };
+}
+
+export async function listOrderActivity(orderId: number) {
+  return prisma.orderActivity.findMany({
+    where: { orderId },
+    orderBy: { createdAt: "desc" },
+    take: 100,
+  });
+}
+
+export async function recordOrderActivity(
+  orderId: number,
+  input: {
+    action: string;
+    detail?: string;
+    actorId?: string;
+    actorName?: string;
+  },
+) {
+  return prisma.orderActivity.create({
+    data: {
+      orderId,
+      action: input.action,
+      detail: input.detail?.trim() || null,
+      actorId: input.actorId?.trim() || null,
+      actorName: input.actorName?.trim() || null,
+    },
   });
 }

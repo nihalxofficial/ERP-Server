@@ -9,6 +9,7 @@ import {
   getSteadfastStats,
 } from "../../utils/steadfast";
 import { getSalesReport } from "../../utils/woocommerce";
+import { prisma } from "../../prisma";
 import type { ReportRangeKey } from "./reports.validation";
 
 export interface ReportsData {
@@ -28,6 +29,20 @@ export interface ReportsData {
     cancelRate: number | null;
     returnRequestsCount: number;
   };
+  operationStats: {
+    resendCount: number;
+    exchangeCount: number;
+    rescheduleCount: number;
+    cancelRequestCount: number;
+    receivedCount: number;
+    returnChargeTotal: number;
+    barcodeReturnRatio: number | null;
+  };
+  employeePerformance: Array<{
+    name: string;
+    assigned: number;
+    completed: number;
+  }>;
   warnings: string[];
 }
 
@@ -64,10 +79,48 @@ export async function getReportsData(
   const wooOk = getWooCommerceStatus().configured;
   const sfOk = getSteadfastStatus().configured;
 
-  const [salesRes, sfStatsRes, sfReturnsRes] = await Promise.allSettled([
+  const start = new Date(`${from}T00:00:00.000Z`);
+  const end = new Date(`${to}T23:59:59.999Z`);
+  const [
+    salesRes,
+    sfStatsRes,
+    sfReturnsRes,
+    exchangeRes,
+    rescheduleRes,
+    resendRes,
+    cancelRes,
+    receivedRes,
+    assignRes,
+    taskRes,
+  ] = await Promise.allSettled([
     wooOk ? getSalesReport(from, to) : Promise.resolve(null),
     sfOk ? getSteadfastStats(from, to) : Promise.resolve(null),
     sfOk ? getSteadfastReturnRequests(1) : Promise.resolve([]),
+    prisma.reminder.count({
+      where: { type: "Exchange", dueAt: { gte: start, lte: end } },
+    }),
+    prisma.reminder.count({
+      where: { type: "Reschedule", dueAt: { gte: start, lte: end } },
+    }),
+    prisma.courierChangeLog.count({
+      where: { type: "resend", createdAt: { gte: start, lte: end } },
+    }),
+    prisma.cancelRequest.count({
+      where: { createdAt: { gte: start, lte: end } },
+    }),
+    prisma.receivedLog.aggregate({
+      where: { receivedAt: { gte: start, lte: end } },
+      _count: { _all: true },
+      _sum: { returnCharge: true },
+    }),
+    prisma.orderAssignment.groupBy({
+      by: ["assigneeName", "status"],
+      _count: { _all: true },
+    }),
+    prisma.employeeTask.groupBy({
+      by: ["createdBy", "status"],
+      _count: { _all: true },
+    }),
   ]);
 
   if (salesRes.status === "rejected") {
@@ -101,6 +154,58 @@ export async function getReportsData(
   const pending = sfStats?.pending.count ?? 0;
   const totalSf = sfStats?.total.count ?? 0;
   const resolved = delivered + partial + cancelled;
+  const exchangeCount = exchangeRes.status === "fulfilled" ? exchangeRes.value : 0;
+  const rescheduleCount =
+    rescheduleRes.status === "fulfilled" ? rescheduleRes.value : 0;
+  const resendCount = resendRes.status === "fulfilled" ? resendRes.value : 0;
+  const cancelRequestCount =
+    cancelRes.status === "fulfilled" ? cancelRes.value : 0;
+  const received =
+    receivedRes.status === "fulfilled"
+      ? receivedRes.value
+      : { _count: { _all: 0 }, _sum: { returnCharge: 0 } };
+  const receivedCount = received._count._all;
+  const returnChargeTotal = received._sum.returnCharge ?? 0;
+  const receivedWithCharge =
+    receivedCount > 0
+      ? await prisma.receivedLog.count({
+          where: {
+            receivedAt: { gte: start, lte: end },
+            returnCharge: { gt: 0 },
+          },
+        })
+      : 0;
+
+  const performance = new Map<
+    string,
+    { name: string; assigned: number; completed: number }
+  >();
+  if (assignRes.status === "fulfilled") {
+    for (const row of assignRes.value) {
+      const name = row.assigneeName || "Unassigned";
+      const entry = performance.get(name) ?? {
+        name,
+        assigned: 0,
+        completed: 0,
+      };
+      entry.assigned += row._count._all;
+      if (row.status === "completed") entry.completed += row._count._all;
+      performance.set(name, entry);
+    }
+  }
+  if (taskRes.status === "fulfilled") {
+    for (const row of taskRes.value) {
+      const name = row.createdBy || "Admin";
+      const entry = performance.get(name) ?? {
+        name,
+        assigned: 0,
+        completed: 0,
+      };
+      entry.assigned += row._count._all;
+      if (row.status === "done") entry.completed += row._count._all;
+      performance.set(name, entry);
+    }
+  }
 
   return {
     rangeKey,
@@ -121,6 +226,21 @@ export async function getReportsData(
         resolved > 0 ? Math.round((cancelled / resolved) * 1000) / 10 : null,
       returnRequestsCount: sfReturns.length,
     },
+    operationStats: {
+      resendCount,
+      exchangeCount,
+      rescheduleCount,
+      cancelRequestCount,
+      receivedCount,
+      returnChargeTotal,
+      barcodeReturnRatio:
+        receivedCount > 0
+          ? Math.round((receivedWithCharge / receivedCount) * 1000) / 10
+          : null,
+    },
+    employeePerformance: [...performance.values()]
+      .sort((a, b) => b.completed - a.completed || b.assigned - a.assigned)
+      .slice(0, 20),
     warnings,
   };
 }

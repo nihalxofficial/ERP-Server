@@ -1,5 +1,6 @@
 import { getCurrencyDisplay, getSteadfastConfig } from "../../config/env";
 import { createAppError } from "../../middlewares/errorHandler";
+import { prisma } from "../../prisma";
 import { serverFetch } from "../../utils/http";
 import { getOrdersPage } from "../../utils/woocommerce";
 import type {
@@ -297,4 +298,44 @@ export async function getCustomerDetail(
     fraudScore,
     currencySymbol,
   };
+}
+
+export async function listCustomerNotes(rawId: string) {
+  const customerKey = decodeURIComponent(rawId);
+  return prisma.customerNote.findMany({
+    where: { customerKey },
+    orderBy: { createdAt: "desc" },
+  });
+}
+
+export async function createCustomerNote(
+  rawId: string,
+  input: { note: string; createdBy?: string; phone?: string },
+) {
+  const customerKey = decodeURIComponent(rawId);
+  const note = String(input.note ?? "").trim();
+  if (!note) {
+    throw createAppError("Note is required.", 422);
+  }
+
+  return prisma.customerNote.create({
+    data: {
+      customerKey,
+      note,
+      createdBy: input.createdBy?.trim() || null,
+      phone: input.phone?.trim() || null,
+    },
+  });
+}
+
+export async function deleteCustomerNote(rawId: string, noteId: number) {
+  const customerKey = decodeURIComponent(rawId);
+  const note = await prisma.customerNote.findFirst({
+    where: { id: noteId, customerKey },
+  });
+  if (!note) {
+    throw createAppError("Note not found.", 404);
+  }
+  await prisma.customerNote.delete({ where: { id: noteId } });
+  return { deleted: true, id: noteId };
 }

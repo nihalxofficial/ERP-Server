@@ -11,5 +11,6 @@ router.post(
   validateBody(createMovementSchema),
   inventoryController.createMovement,
 );
+router.get("/low-stock", inventoryController.getLowStock);
 
 export default router;

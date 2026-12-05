@@ -138,3 +138,154 @@ export async function updateUserRole(id: string, role: string) {
     select: { id: true, role: true },
   });
 }
+
+export async function updateUserDetails(
+  id: string,
+  input: {
+    name?: string;
+    phone?: string;
+    department?: string;
+    designation?: string;
+    employeeCode?: string;
+    status?: string;
+  },
+) {
+  const data: Record<string, string | null> = {};
+  if (input.name !== undefined) data.name = input.name.trim();
+  if (input.phone !== undefined) data.phone = input.phone.trim() || null;
+  if (input.department !== undefined)
+    data.department = input.department.trim() || null;
+  if (input.designation !== undefined)
+    data.designation = input.designation.trim() || null;
+  if (input.employeeCode !== undefined)
+    data.employeeCode = input.employeeCode.trim() || null;
+  if (input.status !== undefined) {
+    if (!["active", "suspended"].includes(input.status)) {
+      throw new Error("Invalid account status.");
+    }
+    data.status = input.status;
+  }
+
+  return prisma.user.update({ where: { id }, data });
+}
+
+function todayKey(): string {
+  const date = new Date();
+  const pad = (value: number) => String(value).padStart(2, "0");
+  return `${date.getFullYear()}-${pad(date.getMonth() + 1)}-${pad(date.getDate())}`;
+}
+
+export async function listAttendance(query: Record<string, unknown>) {
+  const q = first(query.q).trim().slice(0, 100);
+  const status = first(query.status);
+  const dateKey = first(query.dateKey) || todayKey();
+  const items = await prisma.userAttendance.findMany({
+    where: {
+      dateKey,
+      ...(status && status !== "all" ? { status } : {}),
+      ...(q
+        ? {
+            OR: [
+              { userId: { contains: q, mode: "insensitive" as const } },
+              { note: { contains: q, mode: "insensitive" as const } },
+            ],
+          }
+        : {}),
+    },
+    orderBy: { createdAt: "desc" },
+  });
+
+  const userIds = [...new Set(items.map((item) => item.userId))];
+  const users = await prisma.user.findMany({
+    where: { id: { in: userIds } },
+    select: { id: true, name: true, email: true, department: true },
+  });
+  const userMap = new Map(users.map((user) => [user.id, user]));
+
+  return {
+    items: items.map((item) => ({
+      ...item,
+      checkIn: item.checkIn?.toISOString() ?? null,
+      checkOut: item.checkOut?.toISOString() ?? null,
+      createdAt: item.createdAt.toISOString(),
+      updatedAt: item.updatedAt.toISOString(),
+      user: userMap.get(item.userId) ?? null,
+    })),
+    dateKey,
+    status: status || "all",
+  };
+}
+
+export async function checkIn(userId: string, note?: string) {
+  const dateKey = todayKey();
+  const existing = await prisma.userAttendance.findUnique({
+    where: { userId_dateKey: { userId, dateKey } },
+  });
+  if (existing?.checkIn) return existing;
+  return prisma.userAttendance.upsert({
+    where: { userId_dateKey: { userId, dateKey } },
+    update: { checkIn: new Date(), status: "present", note: note?.trim() || null },
+    create: {
+      userId,
+      dateKey,
+      checkIn: new Date(),
+      status: "present",
+      note: note?.trim() || null,
+    },
+  });
+}
+
+export async function checkOut(userId: string) {
+  const dateKey = todayKey();
+  const existing = await prisma.userAttendance.findUnique({
+    where: { userId_dateKey: { userId, dateKey } },
+  });
+  if (!existing) throw new Error("Check in first.");
+  return prisma.userAttendance.update({
+    where: { id: existing.id },
+    data: { checkOut: new Date() },
+  });
+}
+
+export async function listTasks(query: Record<string, unknown>) {
+  const userId = first(query.userId);
+  const status = first(query.status);
+  const items = await prisma.employeeTask.findMany({
+    where: {
+      ...(userId ? { userId } : {}),
+      ...(status && status !== "all" ? { status } : {}),
+    },
+    orderBy: { createdAt: "desc" },
+    take: 100,
+  });
+  return items;
+}
+
+export async function createTask(input: {
+  userId: string;
+  title: string;
+  detail?: string;
+  orderId?: number | null;
+  dueAt?: string;
+  createdBy?: string;
+}) {
+  const title = String(input.title ?? "").trim();
+  if (!title || !input.userId) throw new Error("Task title and assignee are required.");
+  return prisma.employeeTask.create({
+    data: {
+      userId: input.userId,
+      title,
+      detail: input.detail?.trim() || null,
+      orderId: input.orderId ?? null,
+      dueAt: input.dueAt ? new Date(input.dueAt) : null,
+      createdBy: input.createdBy?.trim() || null,
+    },
+  });
+}
+
+export async function updateTaskStatus(id: number, status: string) {
+  if (!["todo", "in_progress", "done", "cancelled"].includes(status)) {
+    throw new Error("Invalid task status.");
+  }
+  return prisma.employeeTask.update({ where: { id }, data: { status } });
+}

@@ -57,3 +57,48 @@ export const bookParcel = asyncHandler(async (req, res) => {
   );
   success(res, data, 201);
 });
+
+export const getCancelRequests = asyncHandler(async (req, res) => {
+  success(
+    res,
+    await courierService.listCancelRequests(req.query as Record<string, unknown>),
+  );
+});
+
+export const createCancelRequest = asyncHandler(async (req, res) => {
+  success(res, await courierService.createCancelRequest(req.body), 201);
+});
+
+export const updateCancelRequest = asyncHandler(async (req, res) => {
+  const id = Number(req.params.id);
+  success(res, await courierService.updateCancelRequest(id, req.body));
+});
+
+export const getChanges = asyncHandler(async (req, res) => {
+  success(
+    res,
+    await courierService.listCourierChanges(req.query as Record<string, unknown>),
+  );
+});
+
+export const createChange = asyncHandler(async (req, res) => {
+  success(res, await courierService.recordCourierChange(req.body), 201);
+});
+
+export const getReceived = asyncHandler(async (req, res) => {
+  success(
+    res,
+    await courierService.listReceivedLogs(req.query as Record<string, unknown>),
+  );
+});
+
+export const createReceived = asyncHandler(async (req, res) => {
+  success(res, await courierService.createReceivedLog(req.body), 201);
+});
+
+export const getHistory = asyncHandler(async (req, res) => {
+  success(
+    res,
+    await courierService.listParcelHistory(req.query as Record<string, unknown>),
+  );
+});

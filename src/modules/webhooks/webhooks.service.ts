@@ -1,7 +1,10 @@
 import { createHmac, timingSafeEqual } from "node:crypto";
 import { getWooCommerceWebhookSecret } from "../../config/env";
 import { createAppError } from "../../middlewares/errorHandler";
-import { bookSteadfastForOrder } from "../courier/courier.service";
+import {
+  bookSteadfastForOrder,
+  recordParcelHistory,
+} from "../courier/courier.service";
 import type { WooOrder } from "../../types";
 
 function validSignature(payload: string, signature: string, secret: string) {
@@ -43,6 +46,10 @@ export async function handleWooWebhook(
     booked: false,
     reason: "Order is not confirmed.",
   };
+
+  if (topic !== "order.deleted") {
+    await recordParcelHistory(order).catch(() => null);
+  }
 
   if (topic !== "order.deleted" && order.status === "processing") {
     try {

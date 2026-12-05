@@ -63,3 +63,36 @@ export const createOrderNote = asyncHandler(async (req, res) => {
   const data = await ordersService.createOrderNote(id, req.body);
   success(res, data, 201);
 });
+
+export const getAssignments = asyncHandler(async (req, res) => {
+  const id = parseId(String(req.params.id));
+  success(res, await ordersService.listOrderAssignments(id));
+});
+
+export const createAssignment = asyncHandler(async (req, res) => {
+  const id = parseId(String(req.params.id));
+  success(res, await ordersService.createOrderAssignment(id, req.body), 201);
+});
+
+export const updateAssignment = asyncHandler(async (req, res) => {
+  const id = parseId(String(req.params.id));
+  const assignmentId = parseId(String(req.params.assignmentId));
+  success(
+    res,
+    await ordersService.updateOrderAssignment(id, assignmentId, req.body),
+  );
+});
+
+export const deleteAssignment = asyncHandler(async (req, res) => {
+  const id = parseId(String(req.params.id));
+  const assignmentId = parseId(String(req.params.assignmentId));
+  success(
+    res,
+    await ordersService.deleteOrderAssignment(id, assignmentId, req.body),
+  );
+});
+
+export const getActivity = asyncHandler(async (req, res) => {
+  const id = parseId(String(req.params.id));
+  success(res, await ordersService.listOrderActivity(id));
+});
