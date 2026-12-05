@@ -577,7 +577,7 @@ export async function listOrderActivity(orderId: number) {
   });
 }
 
-export async function recordOrderActivity(
+async function recordOrderActivity(
   orderId: number,
   input: {
     action: string;

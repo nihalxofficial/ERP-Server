@@ -1,4 +1,4 @@
-export interface ActivityLogRecord {
+interface ActivityLogRecord {
   id: number;
   domain: "order" | "product" | "courier" | "expense" | "setting";
   action: string;
@@ -7,7 +7,7 @@ export interface ActivityLogRecord {
   created_at: string;
 }
 
-export const ACTIVITY_LOG_TABLE_SQL = `
+const ACTIVITY_LOG_TABLE_SQL = `
 CREATE TABLE IF NOT EXISTS activity_logs (
   id SERIAL PRIMARY KEY,
   domain VARCHAR(40) NOT NULL,
@@ -16,3 +16,5 @@ CREATE TABLE IF NOT EXISTS activity_logs (
   summary TEXT NOT NULL,
   created_at TIMESTAMPTZ NOT NULL DEFAULT NOW()
 );`;
+
+export {};

@@ -1,4 +1,4 @@
-export interface StockMovementRecord {
+interface StockMovementRecord {
   id: number;
   product_id: number;
   variation_id: number | null;
@@ -10,7 +10,7 @@ export interface StockMovementRecord {
   created_at: string;
 }
 
-export const STOCK_MOVEMENT_TABLE_SQL = `
+const STOCK_MOVEMENT_TABLE_SQL = `
 CREATE TABLE IF NOT EXISTS stock_movements (
   id SERIAL PRIMARY KEY,
   product_id INTEGER NOT NULL,
@@ -22,3 +22,5 @@ CREATE TABLE IF NOT EXISTS stock_movements (
   note TEXT,
   created_at TIMESTAMPTZ NOT NULL DEFAULT NOW()
 );`;
+
+export {};

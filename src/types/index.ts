@@ -32,7 +32,7 @@ export type MetricTone =
 
 export type MetricSource = "woo" | "sf";
 
-export interface IntegrationStatus {
+interface IntegrationStatus {
   configured: boolean;
   missing: string[];
 }

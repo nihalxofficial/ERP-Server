@@ -1,6 +1,6 @@
 import { z } from "zod";
 
-export const dashboardRangeSchema = z.enum([
+const dashboardRangeSchema = z.enum([
   "today",
   "7days",
   "30days",

@@ -58,7 +58,7 @@ export type SteadfastParcelStateKey =
   | "cod_processing"
   | "return_requests";
 
-export interface SteadfastParcelStateCount {
+interface SteadfastParcelStateCount {
   count: number;
   cod_amount: number;
 }
@@ -70,7 +70,7 @@ export interface SteadfastParcelStates {
   return_requests: { count: number };
 }
 
-export interface SteadfastOutcome {
+interface SteadfastOutcome {
   count: number;
   cod_amount: number;
   share: number;

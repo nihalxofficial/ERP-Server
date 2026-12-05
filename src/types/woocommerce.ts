@@ -74,7 +74,7 @@ export interface WooOrderMeta {
   value: unknown;
 }
 
-export interface WooOrderLineItem {
+interface WooOrderLineItem {
   product_id: number;
   variation_id?: number;
   name?: string;
@@ -86,7 +86,7 @@ export interface WooOrderLineItem {
 export type WooProductType = "simple" | "variable" | "grouped" | "external";
 export type WooProductStatus = "draft" | "pending" | "private" | "publish";
 
-export interface WooProductAttribute {
+interface WooProductAttribute {
   id?: number;
   name: string;
   position?: number;
@@ -95,7 +95,7 @@ export interface WooProductAttribute {
   options: string[];
 }
 
-export interface WooProductVariationAttribute {
+interface WooProductVariationAttribute {
   id?: number;
   name: string;
   option: string;
@@ -241,7 +241,7 @@ export interface ProductsPageData {
   warnings: string[];
 }
 
-export interface ProductVariantCreateInput {
+interface ProductVariantCreateInput {
   attributes: WooProductVariationAttribute[];
   regularPrice?: string;
   salePrice?: string;
@@ -287,14 +287,14 @@ export interface ProductBulkStockInput {
   quantity: number;
 }
 
-export interface ProductBulkStatusInput {
+interface ProductBulkStatusInput {
   ids: number[];
   status: WooProductStatus;
 }
 
-export type CustomerFilterKey = "all" | "repeat" | "cancelled" | "single";
+type CustomerFilterKey = "all" | "repeat" | "cancelled" | "single";
 
-export type CustomerSortKey =
+type CustomerSortKey =
   | "recent"
   | "orders-desc"
   | "spent-desc"
@@ -350,7 +350,7 @@ export interface CustomerOrderSummary {
   paymentMethod: string;
 }
 
-export interface CustomerFraudScore {
+interface CustomerFraudScore {
   deliveryRatio: number | null;
   cancellationRatio: number | null;
   totalReports: number;
@@ -383,7 +383,7 @@ export interface ProductCreateResult {
   warnings: string[];
 }
 
-export interface WooOrderBilling {
+interface WooOrderBilling {
   first_name?: string;
   last_name?: string;
   email?: string;
@@ -423,7 +423,7 @@ export interface WooOrderNote {
   customer_note: boolean;
 }
 
-export type WooOrderStatus =
+type WooOrderStatus =
   | "pending"
   | "processing"
   | "on-hold"

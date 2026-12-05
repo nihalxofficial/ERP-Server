@@ -96,10 +96,6 @@ export function getWooCommerceWebhookSecret(): string | null {
   return read("WOOCOMMERCE_WEBHOOK_SECRET") ?? null;
 }
 
-export function getImageUploadKey(): string | null {
-  return read("IMAGE_UPLOAD_API_KEY") ?? read("IMGBB_API_KEY") ?? null;
-}
-
 export function isSteadfastAutoBookEnabled(): boolean {
   return read("STEADFAST_AUTO_BOOK") !== "false";
 }

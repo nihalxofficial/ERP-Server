@@ -126,43 +126,6 @@ export async function getSteadfastPayments(
 // POST /create_order - book one parcel.
 
 // GET /fraud_check/score/{phone} - customer delivery & cancellation history
-export async function getSteadfastFraudScore(phone: string): Promise<{
-  deliveryRatio: number | null;
-  cancellationRatio: number | null;
-  totalReports: number;
-  volumeBand?: string;
-} | null> {
-  const digits = phone.replace(/\D/g, "");
-  if (digits.length < 10) {
-    return null;
-  }
-
-  try {
-    const config = getSteadfastConfig();
-    const data = await serverFetch<{
-      delivery_ratio?: number | null;
-      cancellation_ratio?: number | null;
-      total_reports?: number;
-      volume_band?: string;
-    }>(`${baseUrl(config)}/fraud_check/score/${encodeURIComponent(digits)}`, {
-      headers: headers(config),
-    });
-
-    return {
-      deliveryRatio:
-        typeof data.delivery_ratio === "number" ? data.delivery_ratio : null,
-      cancellationRatio:
-        typeof data.cancellation_ratio === "number"
-          ? data.cancellation_ratio
-          : null,
-      totalReports: Number(data.total_reports) || 0,
-      volumeBand: data.volume_band,
-    };
-  } catch {
-    return null;
-  }
-}
-
 // POST /create_order/bulk-order/extended - book up to 500 parcels
 
 // GET /status_with_return_status_by_cid/{id} | /status_by_invoice/{invoice} | /status_by_trackingcode/{code}

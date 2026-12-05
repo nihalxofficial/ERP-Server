@@ -20,7 +20,7 @@ function first(value: unknown): string {
   return typeof value === "string" ? value : "";
 }
 
-export function normalizeUserFilters(
+function normalizeUserFilters(
   query: Record<string, unknown>,
 ): UserListFilters {
   const page = Number(first(query.page));

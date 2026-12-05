@@ -1,6 +1,6 @@
 import { z } from "zod";
 
-export const accountsRangeSchema = z.enum([
+const accountsRangeSchema = z.enum([
   "7days",
   "30days",
   "90days",

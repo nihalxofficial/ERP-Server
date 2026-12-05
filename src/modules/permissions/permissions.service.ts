@@ -1,6 +1,6 @@
 import { prisma } from "../../prisma";
 
-export const PERMISSIONS = [
+const PERMISSIONS = [
   { key: "viewDashboard", label: "View Dashboard" },
   { key: "viewOrders", label: "View Orders" },
   { key: "manageOrder", label: "Manage Orders" },

@@ -159,25 +159,6 @@ function formatParcelDate(value: string | undefined, timeZone: string): string {
   }
 }
 
-export function normalizeDashboardRange(
-  value: string | string[] | undefined,
-): DashboardRangeKey {
-  const raw = Array.isArray(value) ? value[0] : value;
-
-  if (
-    raw === "today" ||
-    raw === "7days" ||
-    raw === "30days" ||
-    raw === "6months" ||
-    raw === "1year" ||
-    raw === "all"
-  ) {
-    return raw;
-  }
-
-  return "6months";
-}
-
 function resolveRange(
   key: DashboardRangeKey,
   todayKey: string,

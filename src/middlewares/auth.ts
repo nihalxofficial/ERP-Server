@@ -6,7 +6,7 @@ import {
 } from "../modules/permissions/permissions.service";
 import { prisma } from "../prisma";
 
-export interface AuthUser {
+interface AuthUser {
   id: string;
   name: string;
   email: string;

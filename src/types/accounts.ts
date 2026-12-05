@@ -5,7 +5,7 @@ export type AccountsRangeKey =
   | "6months"
   | "1year";
 
-export interface AccountsRange {
+interface AccountsRange {
   key: AccountsRangeKey;
   label: string;
   startDate: string;

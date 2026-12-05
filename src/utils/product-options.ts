@@ -5,7 +5,7 @@ import type {
   WooProductStatus,
 } from "../types";
 
-export const PRODUCT_STOCK_OPTIONS: Array<{
+const PRODUCT_STOCK_OPTIONS: Array<{
   value: ProductStockFilter;
   label: string;
 }> = [
@@ -15,7 +15,7 @@ export const PRODUCT_STOCK_OPTIONS: Array<{
   { value: "outofstock", label: "Out of stock" },
 ];
 
-export const PRODUCT_TYPE_OPTIONS: Array<{
+const PRODUCT_TYPE_OPTIONS: Array<{
   value: ProductTypeFilter;
   label: string;
 }> = [
@@ -24,7 +24,7 @@ export const PRODUCT_TYPE_OPTIONS: Array<{
   { value: "variable", label: "Variable" },
 ];
 
-export const PRODUCT_SORT_OPTIONS: Array<{
+const PRODUCT_SORT_OPTIONS: Array<{
   value: ProductSortKey;
   label: string;
 }> = [
@@ -36,7 +36,7 @@ export const PRODUCT_SORT_OPTIONS: Array<{
   { value: "price-desc", label: "Price high to low" },
 ];
 
-export const PRODUCT_STATUS_OPTIONS: Array<{
+const PRODUCT_STATUS_OPTIONS: Array<{
   value: WooProductStatus;
   label: string;
 }> = [

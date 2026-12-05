@@ -51,20 +51,4 @@ export async function listActivityLogs(
   };
 }
 
-export async function recordActivity(input: {
-  actor?: string;
-  action: string;
-  entity?: string;
-  entityId?: string;
-  meta?: Record<string, unknown>;
-}) {
-  return prisma.activityLog.create({
-    data: {
-      actor: input.actor?.trim() || null,
-      action: input.action,
-      entity: input.entity?.trim() || null,
-      entityId: input.entityId?.trim() || null,
-      meta: input.meta as object | undefined,
-    },
-  });
-}
+
