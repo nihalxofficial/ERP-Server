@@ -419,7 +419,10 @@ model RolePermission {
   deleteExpense    Boolean  @default(false)
   viewReports      Boolean  @default(false)
   manageEmployees  Boolean  @default(false)
-  manageSettings   Boolean  @default(false)
+  managePermissions Boolean @default(false)
+  viewActivity     Boolean  @default(false)
+  manageBackup     Boolean  @default(false)
+  manageStore      Boolean  @default(false)
   createdAt        DateTime @default(now())
   updatedAt        DateTime @updatedAt
 }

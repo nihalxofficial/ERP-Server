@@ -29,7 +29,10 @@ const PERMISSIONS = [
   { key: "deleteExpense", label: "Delete Expense" },
   { key: "viewReports", label: "View Reports" },
   { key: "manageEmployees", label: "Manage Employees" },
-  { key: "manageSettings", label: "Manage Settings" },
+  { key: "managePermissions", label: "Manage Permissions" },
+  { key: "viewActivity", label: "View Activity Log" },
+  { key: "manageBackup", label: "Manage Backup" },
+  { key: "manageStore", label: "Manage Stores" },
 ] as const;
 
 export type PermissionKey = (typeof PERMISSIONS)[number]["key"];
@@ -55,6 +58,8 @@ function defaults(role: string): Record<string, boolean> {
     for (const key of KEYS) {
       values[key] = !key.startsWith("delete");
     }
+    values.managePermissions = false;
+    values.manageEmployees = false;
   }
 
   return values;

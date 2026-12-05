@@ -51,14 +51,18 @@ router.use("/reports", requirePermission("viewReports"), reportsRoutes);
 router.use("/expenses", expensesRoutes);
 router.use("/inventory", inventoryRoutes);
 router.use("/reminders", requirePermission("manageReminders"), remindersRoutes);
-router.use("/settings", requirePermission("manageSettings"), settingsRoutes);
+router.use(
+  "/settings",
+  requirePermission("managePermissions"),
+  settingsRoutes,
+);
 router.use(
   "/permissions",
-  requirePermission("manageSettings"),
+  requirePermission("managePermissions"),
   permissionsRoutes,
 );
 router.use("/uploads", requirePermission("manageProduct"), uploadsRoutes);
 router.use("/users", usersRoutes);
-router.use("/activity", requirePermission("manageSettings"), activityRoutes);
+router.use("/activity", requirePermission("viewActivity"), activityRoutes);
 
 export default router;
