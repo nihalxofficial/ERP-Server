@@ -374,6 +374,7 @@ export interface ProductStockAdjustmentInput {
   direction: "in" | "out";
   quantity: number;
   variationId?: number;
+  note?: string;
 }
 
 export interface ProductCreateResult {

@@ -166,7 +166,11 @@ export async function updateUserDetails(
     data.status = input.status;
   }
 
-  return prisma.user.update({ where: { id }, data });
+  const user = await prisma.user.update({ where: { id }, data });
+  await prisma.activityLog.create({
+    data: { action: "user_profile_updated", entity: "employee", entityId: id },
+  });
+  return user;
 }
 
 function todayKey(): string {
@@ -222,7 +226,7 @@ export async function checkIn(userId: string, note?: string) {
     where: { userId_dateKey: { userId, dateKey } },
   });
   if (existing?.checkIn) return existing;
-  return prisma.userAttendance.upsert({
+  const record = await prisma.userAttendance.upsert({
     where: { userId_dateKey: { userId, dateKey } },
     update: { checkIn: new Date(), status: "present", note: note?.trim() || null },
     create: {
@@ -233,6 +237,14 @@ export async function checkIn(userId: string, note?: string) {
       note: note?.trim() || null,
     },
   });
+  await prisma.activityLog.create({
+    data: {
+      action: "attendance_check_in",
+      entity: "employee",
+      entityId: userId,
+    },
+  });
+  return record;
 }
 
 export async function checkOut(userId: string) {
@@ -241,10 +253,18 @@ export async function checkOut(userId: string) {
     where: { userId_dateKey: { userId, dateKey } },
   });
   if (!existing) throw new Error("Check in first.");
-  return prisma.userAttendance.update({
+  const record = await prisma.userAttendance.update({
     where: { id: existing.id },
     data: { checkOut: new Date() },
   });
+  await prisma.activityLog.create({
+    data: {
+      action: "attendance_check_out",
+      entity: "employee",
+      entityId: userId,
+    },
+  });
+  return record;
 }
 
 export async function listTasks(query: Record<string, unknown>) {
@@ -271,7 +291,7 @@ export async function createTask(input: {
 }) {
   const title = String(input.title ?? "").trim();
   if (!title || !input.userId) throw new Error("Task title and assignee are required.");
-  return prisma.employeeTask.create({
+  const task = await prisma.employeeTask.create({
     data: {
       userId: input.userId,
       title,
@@ -281,11 +301,31 @@ export async function createTask(input: {
       createdBy: input.createdBy?.trim() || null,
     },
   });
+  await prisma.activityLog.create({
+    data: {
+      actor: input.createdBy?.trim() || null,
+      action: "task_assigned",
+      entity: "employee",
+      entityId: input.userId,
+    },
+  });
+  return task;
 }
 
 export async function updateTaskStatus(id: number, status: string) {
   if (!["todo", "in_progress", "done", "cancelled"].includes(status)) {
     throw new Error("Invalid task status.");
   }
-  return prisma.employeeTask.update({ where: { id }, data: { status } });
+  const task = await prisma.employeeTask.update({
+    where: { id },
+    data: { status },
+  });
+  await prisma.activityLog.create({
+    data: {
+      action: "task_status_updated",
+      entity: "employee",
+      entityId: task.userId,
+    },
+  });
+  return task;
 }

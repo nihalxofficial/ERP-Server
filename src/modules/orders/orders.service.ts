@@ -586,13 +586,25 @@ export async function recordOrderActivity(
     actorName?: string;
   },
 ) {
-  return prisma.orderActivity.create({
-    data: {
-      orderId,
-      action: input.action,
-      detail: input.detail?.trim() || null,
-      actorId: input.actorId?.trim() || null,
-      actorName: input.actorName?.trim() || null,
-    },
-  });
+  const [activity] = await Promise.all([
+    prisma.orderActivity.create({
+      data: {
+        orderId,
+        action: input.action,
+        detail: input.detail?.trim() || null,
+        actorId: input.actorId?.trim() || null,
+        actorName: input.actorName?.trim() || null,
+      },
+    }),
+    prisma.activityLog.create({
+      data: {
+        actor: input.actorName?.trim() || null,
+        action: input.action,
+        entity: "order",
+        entityId: String(orderId),
+        meta: { detail: input.detail ?? null },
+      },
+    }),
+  ]);
+  return activity;
 }

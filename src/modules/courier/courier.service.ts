@@ -231,7 +231,7 @@ export async function recordCourierChange(input: {
   actorId?: string;
   actorName?: string;
 }) {
-  return prisma.courierChangeLog.create({
+  const log = await prisma.courierChangeLog.create({
     data: {
       orderId: input.orderId ?? null,
       consignmentId: input.consignmentId?.trim() || null,
@@ -244,6 +244,20 @@ export async function recordCourierChange(input: {
       actorName: input.actorName?.trim() || null,
     },
   });
+  await prisma.activityLog.create({
+    data: {
+      actor: input.actorName?.trim() || null,
+      action: `courier_${input.type}`,
+      entity: "courier",
+      entityId: input.invoice || input.consignmentId || String(log.id),
+      meta: {
+        oldValue: input.oldValue ?? null,
+        newValue: input.newValue ?? null,
+        note: input.note ?? null,
+      },
+    },
+  });
+  return log;
 }
 
 export async function listCourierChanges(query: Record<string, unknown>) {
