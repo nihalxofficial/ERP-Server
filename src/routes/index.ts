@@ -57,7 +57,7 @@ router.use(
   requirePermission("manageSettings"),
   permissionsRoutes,
 );
-router.use("/uploads", requirePermission("addProduct"), uploadsRoutes);
+router.use("/uploads", requirePermission("manageProduct"), uploadsRoutes);
 router.use("/users", usersRoutes);
 router.use("/activity", requirePermission("manageSettings"), activityRoutes);
 

@@ -26,19 +26,19 @@ router.get(
 );
 router.post(
   "/",
-  requirePermission("addProduct"),
+  requirePermission("manageProduct"),
   validateBody(createProductBodySchema),
   productsController.createProduct,
 );
 router.post(
   "/bulk-stock",
-  requirePermission("adjustStock"),
+  requirePermission("bulkManage"),
   validateBody(bulkStockBodySchema),
   productsController.bulkStock,
 );
 router.post(
   "/bulk-status",
-  requirePermission("editProduct"),
+  requirePermission("bulkManage"),
   validateBody(bulkStatusBodySchema),
   productsController.bulkStatus,
 );
@@ -85,7 +85,7 @@ router.get(
 );
 router.put(
   "/:id/cost",
-  requirePermission("editProduct"),
+  requirePermission("manageProduct"),
   validateBody(costBodySchema),
   productsController.updateProductCost,
 );
@@ -97,7 +97,7 @@ router.get(
 );
 router.patch(
   "/:id",
-  requirePermission("editProduct"),
+  requirePermission("manageProduct"),
   validateBody(updateProductBodySchema),
   productsController.updateProduct,
 );

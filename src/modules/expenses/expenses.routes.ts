@@ -13,7 +13,7 @@ router.get(
 );
 router.post(
   "/",
-  requirePermission("addExpense"),
+  requirePermission("manageExpense"),
   validateBody(createExpenseSchema),
   expensesController.createExpense,
 );

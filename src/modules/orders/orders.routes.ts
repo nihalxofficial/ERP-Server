@@ -25,20 +25,20 @@ router.get(
 );
 router.post(
   "/",
-  requirePermission("addOrder"),
+  requirePermission("manageOrder"),
   validateBody(createOrderBodySchema),
   ordersController.createOrder,
 );
 router.post(
   "/bulk",
-  requirePermission("bulkOrders"),
+  requirePermission("bulkManage"),
   validateBody(bulkOrderBodySchema),
   ordersController.bulkUpdate,
 );
 router.get("/:id", requirePermission("viewOrders"), ordersController.getOrder);
 router.patch(
   "/:id",
-  requirePermission("editOrder"),
+  requirePermission("manageOrder"),
   validateBody(updateOrderBodySchema),
   ordersController.updateOrder,
 );
@@ -49,7 +49,7 @@ router.delete(
 );
 router.post(
   "/:id/notes",
-  requirePermission("editOrder"),
+  requirePermission("manageOrder"),
   validateBody(orderNoteBodySchema),
   ordersController.createOrderNote,
 );
@@ -60,17 +60,17 @@ router.get(
 );
 router.post(
   "/:id/assignments",
-  requirePermission("editOrder"),
+  requirePermission("manageOrder"),
   ordersController.createAssignment,
 );
 router.patch(
   "/:id/assignments/:assignmentId",
-  requirePermission("editOrder"),
+  requirePermission("manageOrder"),
   ordersController.updateAssignment,
 );
 router.delete(
   "/:id/assignments/:assignmentId",
-  requirePermission("editOrder"),
+  requirePermission("manageOrder"),
   ordersController.deleteAssignment,
 );
 router.get(
