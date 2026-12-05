@@ -298,6 +298,8 @@ model Setting {
 model ActivityLog {
   id        Int      @id @default(autoincrement())
   actor     String?
+  actorId   String?
+  actorRole String?
   action    String
   entity    String?
   entityId  String?

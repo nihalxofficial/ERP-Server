@@ -310,7 +310,7 @@ export async function listCustomerNotes(rawId: string) {
 
 export async function createCustomerNote(
   rawId: string,
-  input: { note: string; createdBy?: string; phone?: string },
+  input: { note: string; createdBy?: string; createdById?: string; phone?: string },
 ) {
   const customerKey = decodeURIComponent(rawId);
   const note = String(input.note ?? "").trim();
@@ -329,6 +329,7 @@ export async function createCustomerNote(
   await prisma.activityLog.create({
     data: {
       actor: input.createdBy?.trim() || null,
+      actorId: input.createdById?.trim() || null,
       action: "customer_note_added",
       entity: "customer",
       entityId: customerKey,

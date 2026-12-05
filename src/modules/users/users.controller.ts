@@ -14,9 +14,11 @@ export const updateUserRole = asyncHandler(async (req, res) => {
 });
 
 export const updateUserDetails = asyncHandler(async (req, res) => {
+  const actor = (req as import("../../middlewares/auth").AuthenticatedRequest)
+    .user;
   success(
     res,
-    await usersService.updateUserDetails(String(req.params.id), req.body),
+    await usersService.updateUserDetails(String(req.params.id), req.body, actor),
   );
 });
 

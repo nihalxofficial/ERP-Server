@@ -38,11 +38,32 @@ export async function listActivityLogs(
     take: perPage,
   });
 
+  const actorIds = [
+    ...new Set(
+      items
+        .map((item) => item.actorId)
+        .filter((value): value is string => Boolean(value)),
+    ),
+  ];
+  const actors =
+    actorIds.length > 0
+      ? await prisma.user.findMany({
+          where: { id: { in: actorIds } },
+          select: { id: true, name: true, email: true, role: true },
+        })
+      : [];
+  const actorMap = new Map(actors.map((actor) => [actor.id, actor]));
+
   return {
-    items: items.map((item) => ({
-      ...item,
-      createdAt: item.createdAt.toISOString(),
-    })),
+    items: items.map((item) => {
+      const actor = item.actorId ? actorMap.get(item.actorId) : undefined;
+      return {
+        ...item,
+        actor: actor?.name || actor?.email || item.actor,
+        actorRole: actor?.role || item.actorRole,
+        createdAt: item.createdAt.toISOString(),
+      };
+    }),
     filters: { domain, q, page: currentPage },
     page: currentPage,
     perPage,

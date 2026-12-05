@@ -169,6 +169,7 @@ export async function createCancelRequest(input: {
   invoice?: string;
   reason: string;
   requestedBy?: string;
+  requestedById?: string;
   note?: string;
 }) {
   const reason = String(input.reason ?? "").trim();
@@ -191,13 +192,14 @@ export async function createCancelRequest(input: {
     newValue: "requested",
     note: reason,
     actorName: input.requestedBy,
+    actorId: input.requestedById,
   });
   return item;
 }
 
 export async function updateCancelRequest(
   id: number,
-  input: { status: string; note?: string; actorName?: string },
+  input: { status: string; note?: string; actorName?: string; actorId?: string },
 ) {
   const status = String(input.status ?? "").trim();
   if (!["requested", "approved", "rejected", "completed"].includes(status)) {
@@ -216,6 +218,7 @@ export async function updateCancelRequest(
     newValue: status,
     note: input.note,
     actorName: input.actorName,
+    actorId: input.actorId,
   });
   return item;
 }
@@ -247,6 +250,7 @@ export async function recordCourierChange(input: {
   await prisma.activityLog.create({
     data: {
       actor: input.actorName?.trim() || null,
+      actorId: input.actorId?.trim() || null,
       action: `courier_${input.type}`,
       entity: "courier",
       entityId: input.invoice || input.consignmentId || String(log.id),
@@ -346,6 +350,7 @@ export async function createReceivedLog(input: {
   orderId?: number | null;
   receiverName?: string;
   scannedBy?: string;
+  scannedById?: string;
   batchId?: string;
   returnCharge?: number;
   stockRestored?: boolean;
@@ -388,6 +393,7 @@ export async function createReceivedLog(input: {
     newValue: input.receiverName,
     note: input.note,
     actorName: input.scannedBy,
+    actorId: input.scannedById,
   });
 
   return item;

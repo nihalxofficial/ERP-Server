@@ -569,6 +569,9 @@ export interface OrderUpdateInput {
 export interface OrderNoteInput {
   note: string;
   customerNote?: boolean;
+  actorId?: string;
+  actorName?: string;
+  actorRole?: string;
 }
 
 export interface OrderBulkUpdateInput {

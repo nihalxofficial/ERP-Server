@@ -481,6 +481,9 @@ export async function createOrderNote(id: number, input: OrderNoteInput) {
   await recordOrderActivity(id, {
     action: "note_added",
     detail: input.note,
+    actorId: input.actorId,
+    actorName: input.actorName,
+    actorRole: input.actorRole,
   });
   return note;
 }
@@ -500,6 +503,7 @@ export async function createOrderAssignment(
     note?: string;
     actorId?: string;
     actorName?: string;
+    actorRole?: string;
   },
 ) {
   const assigneeId = String(input.assigneeId ?? "").trim();
@@ -522,6 +526,7 @@ export async function createOrderAssignment(
     detail: `Assigned to ${assignment.assigneeName || assignment.assigneeId}.`,
     actorId: input.actorId,
     actorName: input.actorName,
+    actorRole: input.actorRole,
   });
 
   return assignment;
@@ -530,7 +535,7 @@ export async function createOrderAssignment(
 export async function updateOrderAssignment(
   orderId: number,
   assignmentId: number,
-  input: { status: string; actorId?: string; actorName?: string },
+  input: { status: string; actorId?: string; actorName?: string; actorRole?: string },
 ) {
   const status = String(input.status ?? "").trim();
   if (!["assigned", "in_progress", "completed", "cancelled"].includes(status)) {
@@ -547,6 +552,7 @@ export async function updateOrderAssignment(
     detail: `Assignment marked ${status}.`,
     actorId: input.actorId,
     actorName: input.actorName,
+    actorRole: input.actorRole,
   });
 
   return assignment;
@@ -555,7 +561,7 @@ export async function updateOrderAssignment(
 export async function deleteOrderAssignment(
   orderId: number,
   assignmentId: number,
-  actor?: { actorId?: string; actorName?: string },
+  actor?: { actorId?: string; actorName?: string; actorRole?: string },
 ) {
   const assignment = await prisma.orderAssignment.delete({
     where: { id: assignmentId },
@@ -565,6 +571,7 @@ export async function deleteOrderAssignment(
     detail: `Assignment for ${assignment.assigneeName || assignment.assigneeId} removed.`,
     actorId: actor?.actorId,
     actorName: actor?.actorName,
+    actorRole: actor?.actorRole,
   });
   return { deleted: true, id: assignmentId };
 }
@@ -584,6 +591,7 @@ async function recordOrderActivity(
     detail?: string;
     actorId?: string;
     actorName?: string;
+    actorRole?: string;
   },
 ) {
   const [activity] = await Promise.all([
@@ -599,6 +607,8 @@ async function recordOrderActivity(
     prisma.activityLog.create({
       data: {
         actor: input.actorName?.trim() || null,
+        actorId: input.actorId?.trim() || null,
+        actorRole: input.actorRole?.trim() || null,
         action: input.action,
         entity: "order",
         entityId: String(orderId),
