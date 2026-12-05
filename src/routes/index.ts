@@ -13,6 +13,7 @@ import reportsRoutes from "../modules/reports/reports.routes";
 import permissionsRoutes from "../modules/permissions/permissions.routes";
 import settingsRoutes from "../modules/settings/settings.routes";
 import uploadsRoutes from "../modules/uploads/uploads.routes";
+import usersRoutes from "../modules/users/users.routes";
 
 import webhooksRoutes from "../modules/webhooks/webhooks.routes";
 
@@ -38,6 +39,7 @@ router.use("/reminders", remindersRoutes);
 router.use("/settings", settingsRoutes);
 router.use("/permissions", permissionsRoutes);
 router.use("/uploads", uploadsRoutes);
+router.use("/users", usersRoutes);
 
 router.use("/activity", activityRoutes);
 
