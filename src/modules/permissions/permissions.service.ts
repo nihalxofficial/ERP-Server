@@ -47,15 +47,21 @@ function defaults(role: string): Record<string, boolean> {
     return values;
   }
 
-  for (const key of KEYS) {
-    values[key] = !key.startsWith("delete");
+  if (role === "user") {
+    return values;
+  }
+
+  if (role === "employee") {
+    for (const key of KEYS) {
+      values[key] = !key.startsWith("delete");
+    }
   }
 
   return values;
 }
 
 async function ensureDefaults() {
-  for (const role of ["admin", "employee"]) {
+  for (const role of ["admin", "employee", "user"]) {
     await prisma.rolePermission.upsert({
       where: { role },
       update: {},

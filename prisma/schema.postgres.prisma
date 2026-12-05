@@ -162,7 +162,7 @@ model User {
   email          String    @unique
   emailVerified  Boolean   @default(false)
   image          String?
-  role           String    @default("employee")
+  role           String    @default("user")
   status         String    @default("active")
   phone          String?
   department     String?
