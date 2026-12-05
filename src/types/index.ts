@@ -52,6 +52,15 @@ export interface DashboardRange {
   label: string;
 }
 
+export interface DashboardReminder {
+  id: number;
+  type: string;
+  referenceId: string | null;
+  dueAt: string;
+  status: string;
+  note: string | null;
+}
+
 export interface DashboardData {
   generatedAt: string;
   updatedAt: string;
@@ -80,6 +89,7 @@ export interface DashboardData {
   salesNote?: string;
   delivery: DeliveryRatioMetric[];
   deliveryNote: string;
+  todayReminders: DashboardReminder[];
   warnings: string[];
   notes: string[];
   hasErrors: boolean;

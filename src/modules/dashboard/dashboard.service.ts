@@ -17,11 +17,13 @@ import {
   getStoreTimeZone,
   getWooCommerceStatus,
 } from "../../config/env";
+import { prisma } from "../../prisma";
 import type {
   CourierTrendPoint,
   DashboardData,
   DashboardRange,
   DashboardRangeKey,
+  DashboardReminder,
   DeliveryRatioMetric,
   FinancialMetric,
   OrderMetric,
@@ -1110,6 +1112,24 @@ export async function getDashboardData(
   const steadfastParcelStates = buildParcelStates(parcelStates);
   const steadfastRecentParcels = buildLatestParcels(parcelLists, timeZone);
 
+  const pendingReminders = await prisma.reminder
+    .findMany({ where: { status: "pending" }, orderBy: { dueAt: "asc" } })
+    .catch(() => []);
+  const todayReminders: DashboardReminder[] = pendingReminders
+    .filter(
+      (reminder) =>
+        dateKeyInTimeZone(timeZone, reminder.dueAt) === todayKey,
+    )
+    .slice(0, 6)
+    .map((reminder) => ({
+      id: reminder.id,
+      type: reminder.type,
+      referenceId: reminder.referenceId,
+      dueAt: reminder.dueAt.toISOString(),
+      status: reminder.status,
+      note: reminder.note,
+    }));
+
   const delivered = stats?.delivered.count ?? 0;
   const partial = stats?.partial.count ?? 0;
   const cancelled = stats?.cancelled.count ?? 0;
@@ -1224,6 +1244,7 @@ export async function getDashboardData(
     salesNote: sales.note,
     delivery,
     deliveryNote,
+    todayReminders,
     warnings,
     notes,
     hasErrors: warnings.length > 0,

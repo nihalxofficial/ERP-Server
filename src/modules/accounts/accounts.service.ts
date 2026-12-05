@@ -168,6 +168,7 @@ export async function getAccountsData(
     paymentsResult,
     statesResult,
     dbCostsResult,
+    expensesResult,
   ] = await Promise.allSettled([
     getSalesReport(range.startDate, range.endDate),
     loadOrders(range.startDate, range.endDate),
@@ -176,6 +177,14 @@ export async function getAccountsData(
     getSteadfastPayments(),
     getSteadfastParcelStates(),
     prisma.productCost.findMany(),
+    prisma.expense.findMany({
+      where: {
+        date: {
+          gte: new Date(`${range.startDate}T00:00:00.000Z`),
+          lte: new Date(`${range.endDate}T23:59:59.999Z`),
+        },
+      },
+    }),
   ]);
 
   if (reportResult.status === "rejected") {
@@ -195,6 +204,9 @@ export async function getAccountsData(
   }
   if (statesResult.status === "rejected") {
     warnings.push("SteadFast parcel states could not be loaded.");
+  }
+  if (expensesResult.status === "rejected") {
+    warnings.push("Expenses could not be loaded.");
   }
 
   const report = reportResult.status === "fulfilled" ? reportResult.value : null;
@@ -216,6 +228,16 @@ export async function getAccountsData(
       dbCosts.set(row.productId, row.cost);
     }
   }
+
+  const expenseRows =
+    expensesResult.status === "fulfilled" ? expensesResult.value : [];
+  const expensesTotal = expenseRows.reduce(
+    (sum, expense) => sum + expense.amount,
+    0,
+  );
+  const returnCharges = expenseRows
+    .filter((expense) => expense.category === "Return")
+    .reduce((sum, expense) => sum + expense.amount, 0);
 
   const productsById = new Map(products.map((product) => [product.id, product]));
   const productRows = new Map<number, ProductProfitRow>();
@@ -309,7 +331,7 @@ export async function getAccountsData(
   const notes = [
     "Revenue comes from the WooCommerce sales report for the selected range.",
     "COGS uses WooCommerce product cost values; products without a cost are excluded from profit and coverage.",
-    "Expenses and return charges need a database and are not included yet.",
+    "Net profit subtracts recorded expenses, including return charges, from gross profit.",
     "SteadFast payouts are settlements, not courier charges; a courier charge API is not exposed.",
   ];
 
@@ -328,6 +350,9 @@ export async function getAccountsData(
     cogs,
     costedRevenue,
     grossProfit,
+    expensesTotal,
+    returnCharges,
+    netProfit: grossProfit - expensesTotal,
     coverage,
     monthly: monthlyRows,
     productRows: rows,

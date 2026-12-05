@@ -49,6 +49,9 @@ export interface AccountsData {
   cogs: number;
   costedRevenue: number;
   grossProfit: number;
+  expensesTotal: number;
+  returnCharges: number;
+  netProfit: number;
   coverage: number;
   monthly: AccountsMonthRow[];
   productRows: ProductProfitRow[];
