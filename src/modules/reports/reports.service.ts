@@ -118,7 +118,7 @@ export async function getReportsData(
       _count: { _all: true },
     }),
     prisma.employeeTask.groupBy({
-      by: ["createdBy", "status"],
+      by: ["userId", "status"],
       _count: { _all: true },
     }),
   ]);
@@ -193,9 +193,22 @@ export async function getReportsData(
       performance.set(name, entry);
     }
   }
+  const taskUserIds =
+    taskRes.status === "fulfilled"
+      ? [...new Set(taskRes.value.map((row) => row.userId))]
+      : [];
+  const taskUsers =
+    taskUserIds.length > 0
+      ? await prisma.user.findMany({
+          where: { id: { in: taskUserIds } },
+          select: { id: true, name: true },
+        })
+      : [];
+  const taskUserMap = new Map(taskUsers.map((user) => [user.id, user.name]));
+
   if (taskRes.status === "fulfilled") {
     for (const row of taskRes.value) {
-      const name = row.createdBy || "Admin";
+      const name = taskUserMap.get(row.userId) || row.userId;
       const entry = performance.get(name) ?? {
         name,
         assigned: 0,
