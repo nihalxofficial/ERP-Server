@@ -1,4 +1,5 @@
 import { Router } from "express";
+import { requirePermission } from "../../middlewares/auth";
 import { validateBody, validateQuery } from "../../middlewares/validate";
 import * as ordersController from "./orders.controller";
 import {
@@ -11,40 +12,71 @@ import {
 
 const router = Router();
 
-router.get("/", validateQuery(ordersQuerySchema), ordersController.getOrders);
-router.get("/products", ordersController.getOrderProducts);
+router.get(
+  "/",
+  requirePermission("viewOrders"),
+  validateQuery(ordersQuerySchema),
+  ordersController.getOrders,
+);
+router.get(
+  "/products",
+  requirePermission("viewOrders"),
+  ordersController.getOrderProducts,
+);
 router.post(
   "/",
+  requirePermission("addOrder"),
   validateBody(createOrderBodySchema),
   ordersController.createOrder,
 );
 router.post(
   "/bulk",
+  requirePermission("bulkOrders"),
   validateBody(bulkOrderBodySchema),
   ordersController.bulkUpdate,
 );
-router.get("/:id", ordersController.getOrder);
+router.get("/:id", requirePermission("viewOrders"), ordersController.getOrder);
 router.patch(
   "/:id",
+  requirePermission("editOrder"),
   validateBody(updateOrderBodySchema),
   ordersController.updateOrder,
 );
-router.delete("/:id", ordersController.deleteOrder);
+router.delete(
+  "/:id",
+  requirePermission("deleteOrder"),
+  ordersController.deleteOrder,
+);
 router.post(
   "/:id/notes",
+  requirePermission("editOrder"),
   validateBody(orderNoteBodySchema),
   ordersController.createOrderNote,
 );
-router.get("/:id/assignments", ordersController.getAssignments);
-router.post("/:id/assignments", ordersController.createAssignment);
+router.get(
+  "/:id/assignments",
+  requirePermission("viewOrders"),
+  ordersController.getAssignments,
+);
+router.post(
+  "/:id/assignments",
+  requirePermission("editOrder"),
+  ordersController.createAssignment,
+);
 router.patch(
   "/:id/assignments/:assignmentId",
+  requirePermission("editOrder"),
   ordersController.updateAssignment,
 );
 router.delete(
   "/:id/assignments/:assignmentId",
+  requirePermission("editOrder"),
   ordersController.deleteAssignment,
 );
-router.get("/:id/activity", ordersController.getActivity);
+router.get(
+  "/:id/activity",
+  requirePermission("viewOrders"),
+  ordersController.getActivity,
+);
 
 export default router;

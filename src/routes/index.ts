@@ -1,4 +1,9 @@
 import { Router } from "express";
+import {
+  requireAuth,
+  requirePermission,
+  requireRole,
+} from "../middlewares/auth";
 import accountsRoutes from "../modules/accounts/accounts.routes";
 import activityRoutes from "../modules/activity/activity.routes";
 import courierRoutes from "../modules/courier/courier.routes";
@@ -14,7 +19,6 @@ import permissionsRoutes from "../modules/permissions/permissions.routes";
 import settingsRoutes from "../modules/settings/settings.routes";
 import uploadsRoutes from "../modules/uploads/uploads.routes";
 import usersRoutes from "../modules/users/users.routes";
-
 import webhooksRoutes from "../modules/webhooks/webhooks.routes";
 
 const router = Router();
@@ -23,24 +27,38 @@ router.get("/health", (_req, res) => {
   res.json({ success: true, message: "OK" });
 });
 
-router.use("/dashboard", dashboardRoutes);
+// Signature-verified by the webhook controller; no user session is involved.
+router.use("/webhooks", webhooksRoutes);
+
+router.use(requireAuth, requireRole("admin", "employee"));
+
+router.use(
+  "/dashboard",
+  requirePermission("viewDashboard"),
+  dashboardRoutes,
+);
 router.use("/orders", ordersRoutes);
 router.use("/products", productsRoutes);
 router.use("/customers", customersRoutes);
 router.use("/courier", courierRoutes);
-router.use("/accounts", accountsRoutes);
-router.use("/reports", reportsRoutes);
-router.use("/webhooks", webhooksRoutes);
+router.use(
+  "/accounts",
+  requirePermission("viewAccounts"),
+  accountsRoutes,
+);
+router.use("/reports", requirePermission("viewReports"), reportsRoutes);
 
-// PostgreSQL-backed modules (ready for DB connection)
 router.use("/expenses", expensesRoutes);
 router.use("/inventory", inventoryRoutes);
-router.use("/reminders", remindersRoutes);
-router.use("/settings", settingsRoutes);
-router.use("/permissions", permissionsRoutes);
-router.use("/uploads", uploadsRoutes);
+router.use("/reminders", requirePermission("manageReminders"), remindersRoutes);
+router.use("/settings", requirePermission("manageSettings"), settingsRoutes);
+router.use(
+  "/permissions",
+  requirePermission("manageSettings"),
+  permissionsRoutes,
+);
+router.use("/uploads", requirePermission("addProduct"), uploadsRoutes);
 router.use("/users", usersRoutes);
-
-router.use("/activity", activityRoutes);
+router.use("/activity", requirePermission("manageSettings"), activityRoutes);
 
 export default router;

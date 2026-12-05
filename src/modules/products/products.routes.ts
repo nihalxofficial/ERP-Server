@@ -1,4 +1,5 @@
 import { Router } from "express";
+import { requirePermission } from "../../middlewares/auth";
 import { validateBody, validateQuery } from "../../middlewares/validate";
 import * as productsController from "./products.controller";
 import {
@@ -19,81 +20,119 @@ const router = Router();
 
 router.get(
   "/",
+  requirePermission("viewProducts"),
   validateQuery(productsQuerySchema),
   productsController.getProducts,
 );
 router.post(
   "/",
+  requirePermission("addProduct"),
   validateBody(createProductBodySchema),
   productsController.createProduct,
 );
 router.post(
   "/bulk-stock",
+  requirePermission("adjustStock"),
   validateBody(bulkStockBodySchema),
   productsController.bulkStock,
 );
 router.post(
   "/bulk-status",
+  requirePermission("editProduct"),
   validateBody(bulkStatusBodySchema),
   productsController.bulkStatus,
 );
 
-router.get("/categories", productsController.getCategories);
+router.get(
+  "/categories",
+  requirePermission("viewProducts"),
+  productsController.getCategories,
+);
 router.post(
   "/categories",
+  requirePermission("manageCategories"),
   validateBody(categoryCreateBodySchema),
   productsController.createCategory,
 );
 router.patch(
   "/categories/:id",
+  requirePermission("manageCategories"),
   validateBody(categoryUpdateBodySchema),
   productsController.updateCategory,
 );
-router.delete("/categories/:id", productsController.deleteCategory);
+router.delete(
+  "/categories/:id",
+  requirePermission("deleteCategory"),
+  productsController.deleteCategory,
+);
 
-router.get("/restock", productsController.getRestockCandidates);
+router.get(
+  "/restock",
+  requirePermission("viewProducts"),
+  productsController.getRestockCandidates,
+);
 router.post(
   "/restock",
+  requirePermission("returnStock"),
   validateBody(restockBodySchema),
   productsController.restockItems,
 );
 
-router.get("/:id/cost", productsController.getProductCost);
+router.get(
+  "/:id/cost",
+  requirePermission("viewProducts"),
+  productsController.getProductCost,
+);
 router.put(
   "/:id/cost",
+  requirePermission("editProduct"),
   validateBody(costBodySchema),
   productsController.updateProductCost,
 );
 
-router.get("/:id", productsController.getProduct);
+router.get(
+  "/:id",
+  requirePermission("viewProducts"),
+  productsController.getProduct,
+);
 router.patch(
   "/:id",
+  requirePermission("editProduct"),
   validateBody(updateProductBodySchema),
   productsController.updateProduct,
 );
-router.delete("/:id", productsController.deleteProduct);
+router.delete(
+  "/:id",
+  requirePermission("deleteProduct"),
+  productsController.deleteProduct,
+);
 router.patch(
   "/:id/stock",
+  requirePermission("adjustStock"),
   validateBody(stockAdjustmentBodySchema),
   productsController.updateStock,
 );
 router.post(
   "/:id/variations",
+  requirePermission("manageVariations"),
   validateBody(variationBodySchema),
   productsController.createVariation,
 );
 router.patch(
   "/:id/variations/:variationId",
+  requirePermission("manageVariations"),
   validateBody(variationBodySchema),
   productsController.updateVariation,
 );
 router.patch(
   "/:id/variations/:variationId/stock",
+  requirePermission("adjustStock"),
   validateBody(stockAdjustmentBodySchema),
   productsController.updateVariationStock,
 );
 router.delete(
   "/:id/variations/:variationId",
+  requirePermission("deleteVariation"),
   productsController.deleteVariation,
 );
 

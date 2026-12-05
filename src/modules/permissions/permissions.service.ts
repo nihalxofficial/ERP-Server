@@ -34,6 +34,8 @@ export const PERMISSIONS = [
   { key: "manageSettings", label: "Manage Settings" },
 ] as const;
 
+export type PermissionKey = (typeof PERMISSIONS)[number]["key"];
+
 const KEYS = PERMISSIONS.map((permission) => permission.key);
 
 function defaults(role: string): Record<string, boolean> {
@@ -72,6 +74,17 @@ async function ensureDefaults() {
 
 function toValues(row: Record<string, unknown>) {
   return Object.fromEntries(KEYS.map((key) => [key, Boolean(row[key])]));
+}
+
+export async function getRolePermissions(
+  role: string,
+): Promise<Record<string, boolean>> {
+  const row = await prisma.rolePermission.upsert({
+    where: { role },
+    update: {},
+    create: { role, ...defaults(role) },
+  });
+  return toValues(row as unknown as Record<string, unknown>);
 }
 
 export async function listRolePermissions() {
