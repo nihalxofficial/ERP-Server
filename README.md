@@ -1,0 +1,94 @@
+# Commerce ERP — Backend Server
+
+A layered **Express 5 + TypeScript + Prisma + PostgreSQL** backend service powering Commerce ERP operations, third-party e-commerce/courier integrations, security enforcement, and automated database backups.
+
+## Table of Contents
+
+| Section | Description |
+| :--- | :--- |
+| [1. Overview](#1-overview) | Role of the backend in the ERP platform |
+| [2. Architecture & Module Design](#2-architecture--module-design) | Layered structure, validation, and data access |
+| [3. Core Capabilities](#3-core-capabilities) | Domain services, integrations, and automation |
+| [4. Security Architecture](#4-security-architecture) | Encryption, auth verification, rate limiting, and audit logs |
+| [5. Tech Stack](#5-tech-stack) | Runtime, ORM, validation, and middleware |
+| [6. Getting Started](#6-getting-started) | Local setup, database sync, and production build |
+
+---
+
+## 1. Overview
+
+`erp-server` serves as the central API and business logic engine for Commerce ERP. It isolates all third-party integrations, database transactions, RBAC enforcement, credential encryption, and scheduled maintenance tasks from the Next.js frontend.
+
+---
+
+## 2. Architecture & Module Design
+
+The codebase follows a clean **Layered Modular Architecture**:
+
+- **Routes:** Define HTTP endpoints, request validation schemas, and permission requirements.
+- **Controllers:** Parse validated inputs, invoke service operations, and return standardized JSON envelopes.
+- **Services:** Encapsulate business logic, third-party API orchestration, caching, and Prisma database transactions.
+- **Validation:** Strict runtime input validation powered by **Zod** schemas per module.
+- **Cross-Cutting Middleware:** Centralized error handling, JWT/JWKS authentication, granular RBAC authorization, and automatic mutation auditing.
+
+---
+
+## 3. Core Capabilities
+
+- **E-Commerce & Courier Orchestration:** Unified service layer integrating with WooCommerce and SteadFast Courier, featuring dynamic active-store credential resolution with environment fallbacks.
+- **Platform Management & Health Checks:** Live connection ping checks with latency reporting, connect/disconnect controls, and automated courier booking when orders enter processing.
+- **Webhook Processing:** Signature-verified incoming order event handling for automated parcel dispatch and status tracking.
+- **Operational Persistence:** PostgreSQL-backed modules for expenses, product costs, stock movement logs, customer/order notes, delivery reminders, employee attendance, and task management.
+- **Database Backup & Restore:**
+  - Gzip-compressed full operational snapshots stored safely in PostgreSQL for portability across serverless and traditional hosts.
+  - Configurable **Daily / Weekly** automatic backup schedules with retention pruning.
+  - Transactional restore with PostgreSQL sequence resetting while preserving active user authentication tables.
+
+---
+
+## 4. Security Architecture
+
+- **Encryption at Rest:** Sensitive integration secrets (store consumer secrets, webhook secrets, and courier secret keys) are encrypted using **AES-256-GCM** before persistence and masked on read.
+- **Stateless Auth & RBAC:** Verifies Better Auth JWTs against remote JWKS and enforces role-based permissions (`admin` / `employee` + granular per-action keys) on every protected operation.
+- **HTTP Hardening:** Configured with `helmet` security headers, reverse-proxy IP awareness (`trust proxy`), and strict origin CORS.
+- **Rate Limiting:** Protects service endpoints against brute-force and traffic spikes via `express-rate-limit`.
+- **Webhook & Cron Verification:** Incoming webhooks require valid HMAC-SHA256 signatures (`timingSafeEqual`), and scheduled cron triggers require a shared secret header.
+- **Audit Logging:** Automatically records operational and administrative write actions in the activity log without exposing sensitive payloads.
+
+---
+
+## 5. Tech Stack
+
+- **Runtime & Framework:** Node.js `22.x`, Express 5, TypeScript
+- **Database & ORM:** PostgreSQL, Prisma 7 (`@prisma/adapter-pg`)
+- **Validation & Security:** Zod, `jose-cjs`, `helmet`, `express-rate-limit`, Node `crypto`
+- **File Handling:** Multer, `zlib`
+
+---
+
+## 6. Getting Started
+
+### Prerequisites
+- Node.js `22.x`
+- PostgreSQL database instance
+
+### Setup & Run
+
+```bash
+# Install dependencies
+npm install
+
+# Configure environment variables in .env
+# (Port, Client origin, Auth URL, Database URL, Encryption key, and optional integration fallbacks)
+
+# Generate Prisma Client and sync schema
+npm run db:generate
+npm run db:push
+
+# Run in development
+npm run dev
+
+# Build and run in production
+npm run build
+npm start
+```
