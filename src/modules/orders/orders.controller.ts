@@ -52,11 +52,7 @@ export const updateOrder = asyncHandler(async (req, res) => {
   success(res, data);
 });
 
-export const deleteOrder = asyncHandler(async (req, res) => {
-  const id = parseId(String(req.params.id));
-  const data = await ordersService.deleteOrder(id);
-  success(res, data);
-});
+
 
 export const createOrderNote = asyncHandler(async (req, res) => {
   const id = parseId(String(req.params.id));

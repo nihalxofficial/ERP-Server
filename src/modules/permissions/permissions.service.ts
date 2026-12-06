@@ -4,7 +4,7 @@ const PERMISSIONS = [
   { key: "viewDashboard", label: "View Dashboard" },
   { key: "viewOrders", label: "View Orders" },
   { key: "manageOrder", label: "Manage Orders" },
-  { key: "deleteOrder", label: "Delete Order" },
+
   { key: "bulkManage", label: "Bulk Manage" },
   { key: "bulkDelete", label: "Bulk Delete" },
   { key: "viewProducts", label: "View Products" },

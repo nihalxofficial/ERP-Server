@@ -42,11 +42,7 @@ router.patch(
   validateBody(updateOrderBodySchema),
   ordersController.updateOrder,
 );
-router.delete(
-  "/:id",
-  requirePermission("deleteOrder"),
-  ordersController.deleteOrder,
-);
+
 router.post(
   "/:id/notes",
   requirePermission("manageOrder"),

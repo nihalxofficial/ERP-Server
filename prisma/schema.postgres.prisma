@@ -394,7 +394,7 @@ model RolePermission {
   viewDashboard    Boolean  @default(false)
   viewOrders       Boolean  @default(false)
   manageOrder      Boolean  @default(false)
-  deleteOrder      Boolean  @default(false)
+
   bulkManage       Boolean  @default(false)
   bulkDelete       Boolean  @default(false)
   viewProducts     Boolean  @default(false)

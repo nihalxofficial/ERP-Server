@@ -472,10 +472,7 @@ export async function bulkUpdateOrders(
   return result;
 }
 
-export async function deleteOrder(id: number) {
-  await wooWrite<WooOrder>(`/orders/${id}?force=true`, "DELETE");
-  return { deleted: true, id };
-}
+
 
 export async function createOrderNote(id: number, input: OrderNoteInput) {
   const note = await wooWrite<WooOrderNote>(`/orders/${id}/notes`, "POST", {
