@@ -13,6 +13,7 @@ export async function listActivityLogs(
   query: Record<string, unknown> = {},
 ) {
   const q = first(query.q).trim().slice(0, 100);
+  const date = first(query.date);
   const pageRaw = Number(first(query.page));
   const page = Number.isFinite(pageRaw) && pageRaw > 0 ? Math.floor(pageRaw) : 1;
   const where = {
@@ -24,6 +25,14 @@ export async function listActivityLogs(
             { actor: { contains: q, mode: "insensitive" as const } },
             { entityId: { contains: q, mode: "insensitive" as const } },
           ],
+        }
+      : {}),
+    ...(date && /^\d{4}-\d{2}-\d{2}$/.test(date)
+      ? {
+          createdAt: {
+            gte: new Date(`${date}T00:00:00.000Z`),
+            lte: new Date(`${date}T23:59:59.999Z`),
+          },
         }
       : {}),
   };
@@ -64,7 +73,7 @@ export async function listActivityLogs(
         createdAt: item.createdAt.toISOString(),
       };
     }),
-    filters: { domain, q, page: currentPage },
+    filters: { domain, q, date, page: currentPage },
     page: currentPage,
     perPage,
     totalPages,

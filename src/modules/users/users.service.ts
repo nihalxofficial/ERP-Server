@@ -295,10 +295,19 @@ export async function checkOut(userId: string) {
 export async function listTasks(query: Record<string, unknown>) {
   const userId = first(query.userId);
   const status = first(query.status);
+  const date = first(query.date);
   const items = await prisma.employeeTask.findMany({
     where: {
       ...(userId ? { userId } : {}),
       ...(status && status !== "all" ? { status } : {}),
+      ...(date && /^\d{4}-\d{2}-\d{2}$/.test(date)
+        ? {
+            createdAt: {
+              gte: new Date(`${date}T00:00:00.000Z`),
+              lte: new Date(`${date}T23:59:59.999Z`),
+            },
+          }
+        : {}),
     },
     orderBy: { createdAt: "desc" },
     take: 100,
