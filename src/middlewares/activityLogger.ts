@@ -18,6 +18,7 @@ const ENTITY_MAP: Record<string, string> = {
   settings: "setting",
   permissions: "setting",
   stores: "setting",
+  backups: "setting",
 };
 
 function text(value: unknown): string {
@@ -33,6 +34,23 @@ function describeMutation(
   const consignmentId = text(body.consignmentId);
   const note = text(body.note);
 
+  if (path.startsWith("/backups")) {
+    if (method === "POST" && path === "/backups") {
+      return { action: "Database backup created", detail: "Manual snapshot" };
+    }
+    if (method === "PATCH" && path === "/backups/schedule") {
+      return {
+        action: "Backup schedule updated",
+        detail: `${text(body.frequency) || "off"} · keep ${body.retention ?? 14}`,
+      };
+    }
+    if (method === "POST" && path.includes("/restore")) {
+      return { action: "Database restored", detail: "Snapshot restore" };
+    }
+    if (method === "DELETE") {
+      return { action: "Backup deleted", detail: path };
+    }
+  }
   if (path.startsWith("/stores")) {
     if (path.endsWith("/woocommerce/test")) {
       return { action: "WooCommerce connection tested", detail: "Ping check" };

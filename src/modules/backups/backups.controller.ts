@@ -1,0 +1,71 @@
+import { createAppError } from "../../middlewares/errorHandler";
+import { success } from "../../utils/apiResponse";
+import asyncHandler from "../../utils/asyncHandler";
+import * as backupsService from "./backups.service";
+
+function parseId(raw: string): number {
+  const id = Number(raw);
+  if (!Number.isInteger(id) || id <= 0) {
+    throw createAppError("Invalid backup id.", 400);
+  }
+  return id;
+}
+
+export const listBackups = asyncHandler(async (_req, res) => {
+  const data = await backupsService.listBackups();
+  success(res, data);
+});
+
+export const createBackup = asyncHandler(async (_req, res) => {
+  const data = await backupsService.createBackup("manual");
+  success(res, data, 201);
+});
+
+export const updateSchedule = asyncHandler(async (req, res) => {
+  const data = await backupsService.updateBackupSchedule(req.body);
+  success(res, data);
+});
+
+export const downloadBackup = asyncHandler(async (req, res) => {
+  const id = parseId(String(req.params.id));
+  const data = await backupsService.downloadBackup(id);
+  success(res, data);
+});
+
+export const restoreBackup = asyncHandler(async (req, res) => {
+  const id = parseId(String(req.params.id));
+  const data = await backupsService.restoreBackupById(id);
+  success(res, data);
+});
+
+export const restoreBackupFile = asyncHandler(async (req, res) => {
+  const data = await backupsService.restoreFromSnapshot(req.body);
+  success(res, data);
+});
+
+export const deleteBackup = asyncHandler(async (req, res) => {
+  const id = parseId(String(req.params.id));
+  const data = await backupsService.deleteBackup(id);
+  success(res, data);
+});
+
+export const runCronBackup = asyncHandler(async (req, res) => {
+  const expected = (
+    process.env.BACKUP_CRON_SECRET ??
+    process.env.CRON_SECRET ??
+    process.env.ENCRYPTION_KEY ??
+    ""
+  ).trim();
+  const provided = String(
+    req.headers["x-backup-key"] ??
+      req.headers.authorization?.replace(/^Bearer\s+/i, "") ??
+      "",
+  ).trim();
+
+  if (!expected || provided !== expected) {
+    throw createAppError("Invalid backup cron secret.", 401);
+  }
+
+  const data = await backupsService.runScheduledBackupIfDue();
+  success(res, data);
+});

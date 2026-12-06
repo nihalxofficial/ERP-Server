@@ -7,6 +7,8 @@ import {
 import { logActivity } from "../middlewares/activityLogger";
 import accountsRoutes from "../modules/accounts/accounts.routes";
 import activityRoutes from "../modules/activity/activity.routes";
+import { runCronBackup } from "../modules/backups/backups.controller";
+import backupsRoutes from "../modules/backups/backups.routes";
 import courierRoutes from "../modules/courier/courier.routes";
 import customersRoutes from "../modules/customers/customers.routes";
 import dashboardRoutes from "../modules/dashboard/dashboard.routes";
@@ -31,6 +33,8 @@ router.get("/health", (_req, res) => {
 
 // Signature-verified by the webhook controller; no user session is involved.
 router.use("/webhooks", webhooksRoutes);
+// Secret-verified by backup cron controller for Vercel/cPanel scheduled runs.
+router.post("/backups/cron", runCronBackup);
 
 router.use(requireAuth, requireRole("admin", "employee"));
 router.use(logActivity);
@@ -60,6 +64,7 @@ router.use(
   settingsRoutes,
 );
 router.use("/stores", requirePermission("manageStore"), storesRoutes);
+router.use("/backups", requirePermission("manageBackup"), backupsRoutes);
 router.use(
   "/permissions",
   requirePermission("managePermissions"),

@@ -280,10 +280,15 @@ model ActivityLog {
 }
 
 model BackupLog {
-  id        Int      @id @default(autoincrement())
-  status    String
-  size      Int?
-  createdAt DateTime @default(now())
+  id          Int      @id @default(autoincrement())
+  fileName    String   @default("")
+  trigger     String   @default("manual")
+  status      String
+  size        Int?
+  recordCount Int?
+  payload     Bytes?
+  error       String?
+  createdAt   DateTime @default(now())
 }
 
 model Notification {

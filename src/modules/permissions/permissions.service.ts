@@ -61,6 +61,8 @@ function defaults(role: string): Record<string, boolean> {
     }
     values.managePermissions = false;
     values.manageEmployees = false;
+    values.manageBackup = false;
+    values.manageStore = false;
   }
 
   return values;
@@ -70,7 +72,8 @@ async function ensureDefaults() {
   for (const role of ["admin", "employee", "user"]) {
     await prisma.rolePermission.upsert({
       where: { role },
-      update: {},
+      update:
+        role === "admin" ? { manageStore: true, manageBackup: true } : {},
       create: { role, ...defaults(role) },
     });
   }
@@ -85,7 +88,7 @@ export async function getRolePermissions(
 ): Promise<Record<string, boolean>> {
   const row = await prisma.rolePermission.upsert({
     where: { role },
-    update: {},
+    update: role === "admin" ? { manageStore: true, manageBackup: true } : {},
     create: { role, ...defaults(role) },
   });
   return toValues(row as unknown as Record<string, unknown>);

@@ -1,0 +1,528 @@
+import { gunzipSync, gzipSync } from "node:zlib";
+import { createAppError } from "../../middlewares/errorHandler";
+import { prisma } from "../../prisma";
+import { invalidateStoreCache } from "../stores/stores.service";
+
+export type BackupFrequency = "off" | "daily" | "weekly";
+
+export interface BackupSummary {
+  id: number;
+  fileName: string;
+  trigger: string;
+  status: string;
+  size: number;
+  recordCount: number;
+  error: string | null;
+  createdAt: string;
+  hasPayload: boolean;
+}
+
+export interface BackupScheduleConfig {
+  frequency: BackupFrequency;
+  retention: number;
+  lastScheduledAt: string | null;
+}
+
+export interface BackupSnapshot {
+  version: 1;
+  exportedAt: string;
+  tables: Record<string, Array<Record<string, unknown>>>;
+}
+
+const SETTING_KEYS = {
+  frequency: "backup.frequency",
+  retention: "backup.retention",
+  lastScheduledAt: "backup.lastScheduledAt",
+} as const;
+
+const SERIAL_TABLES = [
+  "Store",
+  "WooCommerceStore",
+  "SteadFastStore",
+  "ShopifyStore",
+  "Role",
+  "RolePermission",
+  "Expense",
+  "ProductCost",
+  "Reminder",
+  "OrderNote",
+  "StockLog",
+  "LowStockAlert",
+  "OrderAssignment",
+  "OrderActivity",
+  "CustomerNote",
+  "ReceivedLog",
+  "Employee",
+  "Attendance",
+  "EmployeeTask",
+  "UserAttendance",
+  "Notification",
+  "ActivityLog",
+];
+
+function formatFileName(date = new Date()): string {
+  const stamp = date.toISOString().replace(/[:.]/g, "-").slice(0, 19);
+  return `erp-backup-${stamp}.json`;
+}
+
+export async function getBackupSchedule(): Promise<BackupScheduleConfig> {
+  const rows = await prisma.setting.findMany({
+    where: {
+      key: {
+        in: [
+          SETTING_KEYS.frequency,
+          SETTING_KEYS.retention,
+          SETTING_KEYS.lastScheduledAt,
+        ],
+      },
+    },
+  });
+  const map = new Map(rows.map((r) => [r.key, r.value]));
+  const rawFreq = map.get(SETTING_KEYS.frequency);
+  const frequency: BackupFrequency =
+    rawFreq === "daily" || rawFreq === "weekly" ? rawFreq : "off";
+  const parsedRetention = Number(map.get(SETTING_KEYS.retention));
+  const retention =
+    Number.isInteger(parsedRetention) &&
+    parsedRetention >= 1 &&
+    parsedRetention <= 90
+      ? parsedRetention
+      : 14;
+  const lastScheduledAt = map.get(SETTING_KEYS.lastScheduledAt) || null;
+
+  return { frequency, retention, lastScheduledAt };
+}
+
+export async function updateBackupSchedule(input: {
+  frequency: BackupFrequency;
+  retention: number;
+}): Promise<BackupScheduleConfig> {
+  await prisma.$transaction([
+    prisma.setting.upsert({
+      where: { key: SETTING_KEYS.frequency },
+      update: { value: input.frequency },
+      create: { key: SETTING_KEYS.frequency, value: input.frequency },
+    }),
+    prisma.setting.upsert({
+      where: { key: SETTING_KEYS.retention },
+      update: { value: String(input.retention) },
+      create: { key: SETTING_KEYS.retention, value: String(input.retention) },
+    }),
+  ]);
+
+  return getBackupSchedule();
+}
+
+function mapBackupRow(row: {
+  id: number;
+  fileName: string;
+  trigger: string;
+  status: string;
+  size: number | null;
+  recordCount: number | null;
+  error: string | null;
+  createdAt: Date;
+  payload?: Uint8Array | null;
+}): BackupSummary {
+  return {
+    id: row.id,
+    fileName: row.fileName || `erp-backup-${row.id}.json`,
+    trigger: row.trigger || "manual",
+    status: row.status,
+    size: row.size ?? 0,
+    recordCount: row.recordCount ?? 0,
+    error: row.error ?? null,
+    createdAt: row.createdAt.toISOString(),
+    hasPayload: Boolean(row.size && row.size > 0),
+  };
+}
+
+export async function listBackups(): Promise<{
+  backups: BackupSummary[];
+  schedule: BackupScheduleConfig;
+}> {
+  const [rows, schedule] = await Promise.all([
+    prisma.backupLog.findMany({
+      orderBy: { createdAt: "desc" },
+      take: 50,
+      select: {
+        id: true,
+        fileName: true,
+        trigger: true,
+        status: true,
+        size: true,
+        recordCount: true,
+        error: true,
+        createdAt: true,
+      },
+    }),
+    getBackupSchedule(),
+  ]);
+
+  return {
+    backups: rows.map(mapBackupRow),
+    schedule,
+  };
+}
+
+async function pruneOldBackups(retention: number) {
+  const rows = await prisma.backupLog.findMany({
+    orderBy: { createdAt: "desc" },
+    select: { id: true },
+  });
+
+  if (rows.length <= retention) return;
+  const idsToDelete = rows.slice(retention).map((r) => r.id);
+  await prisma.backupLog.deleteMany({
+    where: { id: { in: idsToDelete } },
+  });
+}
+
+export async function createBackup(
+  trigger: "manual" | "scheduled" = "manual",
+): Promise<BackupSummary> {
+  const now = new Date();
+  const fileName = formatFileName(now);
+
+  try {
+    const [
+      stores,
+      wooStores,
+      sfStores,
+      shopifyStores,
+      roles,
+      rolePermissions,
+      settings,
+      expenses,
+      productCosts,
+      reminders,
+      orderNotes,
+      stockLogs,
+      lowStockAlerts,
+      orderAssignments,
+      orderActivities,
+      customerNotes,
+      receivedLogs,
+      employees,
+      attendances,
+      employeeTasks,
+      userAttendances,
+      notifications,
+      activityLogs,
+    ] = await Promise.all([
+      prisma.store.findMany(),
+      prisma.wooCommerceStore.findMany(),
+      prisma.steadFastStore.findMany(),
+      prisma.shopifyStore.findMany(),
+      prisma.role.findMany(),
+      prisma.rolePermission.findMany(),
+      prisma.setting.findMany(),
+      prisma.expense.findMany(),
+      prisma.productCost.findMany(),
+      prisma.reminder.findMany(),
+      prisma.orderNote.findMany(),
+      prisma.stockLog.findMany(),
+      prisma.lowStockAlert.findMany(),
+      prisma.orderAssignment.findMany(),
+      prisma.orderActivity.findMany(),
+      prisma.customerNote.findMany(),
+      prisma.receivedLog.findMany(),
+      prisma.employee.findMany(),
+      prisma.attendance.findMany(),
+      prisma.employeeTask.findMany(),
+      prisma.userAttendance.findMany(),
+      prisma.notification.findMany(),
+      prisma.activityLog.findMany({ orderBy: { id: "desc" }, take: 500 }),
+    ]);
+
+    const tables = {
+      stores,
+      wooStores,
+      sfStores,
+      shopifyStores,
+      roles,
+      rolePermissions,
+      settings,
+      expenses,
+      productCosts,
+      reminders,
+      orderNotes,
+      stockLogs,
+      lowStockAlerts,
+      orderAssignments,
+      orderActivities,
+      customerNotes,
+      receivedLogs,
+      employees,
+      attendances,
+      employeeTasks,
+      userAttendances,
+      notifications,
+      activityLogs,
+    };
+
+    const recordCount = Object.values(tables).reduce(
+      (sum, list) => sum + list.length,
+      0,
+    );
+
+    const snapshot: BackupSnapshot = {
+      version: 1,
+      exportedAt: now.toISOString(),
+      tables: tables as unknown as Record<string, Array<Record<string, unknown>>>,
+    };
+
+    const jsonText = JSON.stringify(snapshot, null, 2);
+    const compressed = gzipSync(Buffer.from(jsonText, "utf8"));
+
+    const created = await prisma.backupLog.create({
+      data: {
+        fileName,
+        trigger,
+        status: "success",
+        size: compressed.length,
+        recordCount,
+        payload: compressed,
+      },
+      select: {
+        id: true,
+        fileName: true,
+        trigger: true,
+        status: true,
+        size: true,
+        recordCount: true,
+        error: true,
+        createdAt: true,
+      },
+    });
+
+    const schedule = await getBackupSchedule();
+    await pruneOldBackups(schedule.retention);
+
+    return mapBackupRow(created);
+  } catch (error) {
+    const message =
+      error instanceof Error ? error.message : "Backup generation failed.";
+    await prisma.backupLog.create({
+      data: {
+        fileName,
+        trigger,
+        status: "failed",
+        size: 0,
+        recordCount: 0,
+        error: message,
+      },
+    });
+    throw createAppError(message, 500);
+  }
+}
+
+export async function downloadBackup(id: number): Promise<{
+  fileName: string;
+  content: string;
+  size: number;
+}> {
+  const row = await prisma.backupLog.findUnique({ where: { id } });
+  if (!row || !row.payload) {
+    throw createAppError("Backup snapshot not found.", 404);
+  }
+
+  const content = gunzipSync(Buffer.from(row.payload)).toString("utf8");
+  return {
+    fileName: row.fileName || `erp-backup-${row.id}.json`,
+    content,
+    size: Buffer.byteLength(content, "utf8"),
+  };
+}
+
+export async function deleteBackup(id: number): Promise<{
+  deleted: true;
+  id: number;
+}> {
+  const row = await prisma.backupLog.findUnique({ where: { id } });
+  if (!row) {
+    throw createAppError("Backup not found.", 404);
+  }
+
+  await prisma.backupLog.delete({ where: { id } });
+  return { deleted: true, id };
+}
+
+function asRows<T>(value: unknown): T[] {
+  return Array.isArray(value) ? (value as T[]) : [];
+}
+
+export async function restoreFromSnapshot(
+  snapshot: BackupSnapshot,
+): Promise<{ restoredRecords: number }> {
+  const t = snapshot.tables;
+  if (!t || typeof t !== "object") {
+    throw createAppError("Invalid backup snapshot format.", 422);
+  }
+
+  let restoredRecords = 0;
+
+  await prisma.$transaction(
+    async (tx) => {
+      // Clear child tables before parent tables
+      await tx.wooCommerceStore.deleteMany();
+      await tx.steadFastStore.deleteMany();
+      await tx.shopifyStore.deleteMany();
+      await tx.store.deleteMany();
+
+      await tx.attendance.deleteMany();
+      await tx.employee.deleteMany();
+
+      await tx.rolePermission.deleteMany();
+      await tx.role.deleteMany();
+      await tx.setting.deleteMany();
+      await tx.expense.deleteMany();
+      await tx.productCost.deleteMany();
+      await tx.reminder.deleteMany();
+      await tx.orderNote.deleteMany();
+      await tx.stockLog.deleteMany();
+      await tx.lowStockAlert.deleteMany();
+      await tx.orderAssignment.deleteMany();
+      await tx.orderActivity.deleteMany();
+      await tx.customerNote.deleteMany();
+      await tx.receivedLog.deleteMany();
+      await tx.employeeTask.deleteMany();
+      await tx.userAttendance.deleteMany();
+      await tx.notification.deleteMany();
+      await tx.activityLog.deleteMany();
+
+      const insert = async <T extends Record<string, unknown>>(
+        key: string,
+        fn: (data: T[]) => Promise<{ count: number }>,
+      ) => {
+        const rows = asRows<T>(t[key]);
+        if (rows.length === 0) return;
+        const res = await fn(rows);
+        restoredRecords += res.count;
+      };
+
+      await insert("stores", (data) =>
+        tx.store.createMany({ data: data as never }),
+      );
+      await insert("wooStores", (data) =>
+        tx.wooCommerceStore.createMany({ data: data as never }),
+      );
+      await insert("sfStores", (data) =>
+        tx.steadFastStore.createMany({ data: data as never }),
+      );
+      await insert("shopifyStores", (data) =>
+        tx.shopifyStore.createMany({ data: data as never }),
+      );
+      await insert("roles", (data) =>
+        tx.role.createMany({ data: data as never }),
+      );
+      await insert("rolePermissions", (data) =>
+        tx.rolePermission.createMany({ data: data as never }),
+      );
+      await insert("settings", (data) =>
+        tx.setting.createMany({ data: data as never }),
+      );
+      await insert("expenses", (data) =>
+        tx.expense.createMany({ data: data as never }),
+      );
+      await insert("productCosts", (data) =>
+        tx.productCost.createMany({ data: data as never }),
+      );
+      await insert("reminders", (data) =>
+        tx.reminder.createMany({ data: data as never }),
+      );
+      await insert("orderNotes", (data) =>
+        tx.orderNote.createMany({ data: data as never }),
+      );
+      await insert("stockLogs", (data) =>
+        tx.stockLog.createMany({ data: data as never }),
+      );
+      await insert("lowStockAlerts", (data) =>
+        tx.lowStockAlert.createMany({ data: data as never }),
+      );
+      await insert("orderAssignments", (data) =>
+        tx.orderAssignment.createMany({ data: data as never }),
+      );
+      await insert("orderActivities", (data) =>
+        tx.orderActivity.createMany({ data: data as never }),
+      );
+      await insert("customerNotes", (data) =>
+        tx.customerNote.createMany({ data: data as never }),
+      );
+      await insert("receivedLogs", (data) =>
+        tx.receivedLog.createMany({ data: data as never }),
+      );
+      await insert("employees", (data) =>
+        tx.employee.createMany({ data: data as never }),
+      );
+      await insert("attendances", (data) =>
+        tx.attendance.createMany({ data: data as never }),
+      );
+      await insert("employeeTasks", (data) =>
+        tx.employeeTask.createMany({ data: data as never }),
+      );
+      await insert("userAttendances", (data) =>
+        tx.userAttendance.createMany({ data: data as never }),
+      );
+      await insert("notifications", (data) =>
+        tx.notification.createMany({ data: data as never }),
+      );
+      await insert("activityLogs", (data) =>
+        tx.activityLog.createMany({ data: data as never }),
+      );
+
+      // Reset PostgreSQL serial sequences so subsequent inserts do not collide on id.
+      for (const table of SERIAL_TABLES) {
+        await tx.$executeRawUnsafe(
+          `SELECT setval(pg_get_serial_sequence('"${table}"', 'id'), COALESCE((SELECT MAX(id) FROM "${table}"), 0) + 1, false)`,
+        );
+      }
+    },
+    { timeout: 60_000 },
+  );
+
+  invalidateStoreCache();
+  return { restoredRecords };
+}
+
+export async function restoreBackupById(id: number) {
+  const downloaded = await downloadBackup(id);
+  const snapshot = JSON.parse(downloaded.content) as BackupSnapshot;
+  return restoreFromSnapshot(snapshot);
+}
+
+export async function runScheduledBackupIfDue(): Promise<{
+  ran: boolean;
+  reason: string;
+  backup?: BackupSummary;
+}> {
+  const schedule = await getBackupSchedule();
+  if (schedule.frequency === "off") {
+    return { ran: false, reason: "Backup schedule is off." };
+  }
+
+  const now = Date.now();
+  const minIntervalMs =
+    schedule.frequency === "daily"
+      ? 23 * 60 * 60 * 1000
+      : 6.9 * 24 * 60 * 60 * 1000;
+
+  if (schedule.lastScheduledAt) {
+    const elapsed = now - new Date(schedule.lastScheduledAt).getTime();
+    if (Number.isFinite(elapsed) && elapsed < minIntervalMs) {
+      return { ran: false, reason: "Next scheduled backup is not due yet." };
+    }
+  }
+
+  const backup = await createBackup("scheduled");
+  await prisma.setting.upsert({
+    where: { key: SETTING_KEYS.lastScheduledAt },
+    update: { value: new Date(now).toISOString() },
+    create: {
+      key: SETTING_KEYS.lastScheduledAt,
+      value: new Date(now).toISOString(),
+    },
+  });
+
+  return { ran: true, reason: "Scheduled backup completed.", backup };
+}
