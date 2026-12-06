@@ -413,8 +413,51 @@ export async function createProduct(
   return { product, variationsCreated, warnings };
 }
 
-export async function updateProduct(id: number, input: ProductUpdateInput) {
-  return wooWrite<WooProduct>(`/products/${id}`, "PUT", productPayload(input));
+export async function updateProduct(
+  id: number,
+  input: ProductUpdateInput,
+  skipStockLog = false,
+) {
+  const trackStock =
+    !skipStockLog &&
+    input.stockQuantity !== undefined &&
+    input.manageStock !== false;
+  const beforeProduct = trackStock ? await getProductById(id) : null;
+  const updated = await wooWrite<WooProduct>(
+    `/products/${id}`,
+    "PUT",
+    productPayload(input),
+  );
+
+  if (trackStock && beforeProduct) {
+    const before = Number(beforeProduct.stock_quantity ?? 0);
+    const after = Number(updated.stock_quantity ?? input.stockQuantity ?? 0);
+
+    if (before !== after) {
+      await recordStockMovement({
+        productId: id,
+        productName: updated.name ?? beforeProduct.name ?? "",
+        direction: after > before ? "in" : "out",
+        quantity: Math.abs(after - before),
+        beforeQty: before,
+        afterQty: after,
+        note: "Product edit",
+      });
+      await syncLowStock({
+        productId: id,
+        productName: updated.name ?? beforeProduct.name ?? "",
+        sku: updated.sku ?? beforeProduct.sku ?? null,
+        stock: after,
+        threshold: Number(
+          updated.low_stock_amount ??
+            beforeProduct.low_stock_amount ??
+            LOW_STOCK_FALLBACK,
+        ),
+      });
+    }
+  }
+
+  return updated;
 }
 
 export async function updateProductStock(
@@ -435,7 +478,7 @@ export async function updateProductStock(
   const updated = await updateProduct(id, {
     manageStock: true,
     stockQuantity: quantity,
-  });
+  }, true);
 
   await recordStockMovement({
     productId: id,
@@ -569,7 +612,7 @@ export async function bulkUpdateProductStock(input: ProductBulkStockInput) {
               ? current + input.quantity
               : current - input.quantity;
         if (next < 0) throw new Error("Stock cannot become negative.");
-        await updateProduct(id, { manageStock: true, stockQuantity: next });
+        await updateProduct(id, { manageStock: true, stockQuantity: next }, true);
         await recordStockMovement({
           productId: id,
           productName: product.name ?? "",
