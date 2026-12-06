@@ -1,5 +1,6 @@
 import { Buffer } from "node:buffer";
-import { getWooCommerceConfig, type WooCommerceConfig } from "../config/env";
+import type { WooCommerceConfig } from "../config/env";
+import { resolveWooCommerceConfig } from "../modules/stores/stores.service";
 import { serverFetch } from "./http";
 import type {
   OrderStatusTotal,
@@ -46,7 +47,7 @@ export async function wooWrite<T>(
   method: "POST" | "PUT" | "DELETE",
   data?: unknown,
 ): Promise<T> {
-  const config = getWooCommerceConfig();
+  const config = await resolveWooCommerceConfig();
   const requestHeaders =
     data === undefined ? headers(config) : writeHeaders(config);
 
@@ -59,7 +60,7 @@ export async function wooWrite<T>(
 
 // GET /wp-json/wc/v3/reports/orders/totals
 export async function getOrderStatusTotals(): Promise<OrderStatusTotal[]> {
-  const config = getWooCommerceConfig();
+  const config = await resolveWooCommerceConfig();
   const data = await serverFetch<OrderTotalResponse[]>(
     `${baseUrl(config)}/reports/orders/totals`,
     { headers: headers(config) },
@@ -87,7 +88,7 @@ export async function getSalesReport(
   dateMin: string,
   dateMax: string,
 ): Promise<SalesReport> {
-  const config = getWooCommerceConfig();
+  const config = await resolveWooCommerceConfig();
   const query = new URLSearchParams({ date_min: dateMin, date_max: dateMax });
   const raw = await serverFetch<
     SalesReportResponse[] | SalesReportResponse | { sales: SalesReportResponse }
@@ -128,7 +129,7 @@ export async function getRecentOrders(
   afterDate: string,
   maxPages = 5,
 ): Promise<WooOrder[]> {
-  const config = getWooCommerceConfig();
+  const config = await resolveWooCommerceConfig();
   const perPage = 100;
   const orders: WooOrder[] = [];
 
@@ -154,7 +155,7 @@ export async function getRecentOrders(
 }
 
 export async function getProducts(maxPages = 5): Promise<WooProduct[]> {
-  const config = getWooCommerceConfig();
+  const config = await resolveWooCommerceConfig();
   const perPage = 100;
   const products: WooProduct[] = [];
 
@@ -185,7 +186,7 @@ export async function getProductsPage(options: {
   orderby: "date" | "title" | "price";
   order: "asc" | "desc";
 }): Promise<{ products: WooProduct[]; total: number; totalPages: number }> {
-  const config = getWooCommerceConfig();
+  const config = await resolveWooCommerceConfig();
   const query = new URLSearchParams({
     page: String(options.page),
     per_page: String(options.perPage),
@@ -221,7 +222,7 @@ export async function getProductsPage(options: {
 }
 
 export async function getProductById(id: number): Promise<WooProduct> {
-  const config = getWooCommerceConfig();
+  const config = await resolveWooCommerceConfig();
   return serverFetch<WooProduct>(`${baseUrl(config)}/products/${id}`, {
     headers: headers(config),
   });
@@ -230,7 +231,7 @@ export async function getProductById(id: number): Promise<WooProduct> {
 export async function getProductVariations(
   productId: number,
 ): Promise<WooProductVariation[]> {
-  const config = getWooCommerceConfig();
+  const config = await resolveWooCommerceConfig();
   const variations: WooProductVariation[] = [];
   const perPage = 100;
 
@@ -254,7 +255,7 @@ export async function getProductVariationById(
   productId: number,
   variationId: number,
 ): Promise<WooProductVariation> {
-  const config = getWooCommerceConfig();
+  const config = await resolveWooCommerceConfig();
   return serverFetch<WooProductVariation>(
     `${baseUrl(config)}/products/${productId}/variations/${variationId}`,
     { headers: headers(config) },
@@ -262,7 +263,7 @@ export async function getProductVariationById(
 }
 
 export async function getProductCategories() {
-  const config = getWooCommerceConfig();
+  const config = await resolveWooCommerceConfig();
   const query = new URLSearchParams({
     per_page: "100",
     orderby: "name",
@@ -292,7 +293,7 @@ export async function getOrdersPage(options: {
   total: number;
   totalPages: number;
 }> {
-  const config = getWooCommerceConfig();
+  const config = await resolveWooCommerceConfig();
   const perPage = Math.min(Math.max(options.perPage ?? 20, 1), 50);
   const page = Math.max(options.page ?? 1, 1);
   const query = new URLSearchParams({
@@ -330,14 +331,14 @@ export async function getOrdersPage(options: {
 }
 
 export async function getOrderById(id: number): Promise<WooOrder> {
-  const config = getWooCommerceConfig();
+  const config = await resolveWooCommerceConfig();
   return serverFetch<WooOrder>(`${baseUrl(config)}/orders/${id}`, {
     headers: headers(config),
   });
 }
 
 export async function getOrderNotes(id: number): Promise<WooOrderNote[]> {
-  const config = getWooCommerceConfig();
+  const config = await resolveWooCommerceConfig();
   return serverFetch<WooOrderNote[]>(`${baseUrl(config)}/orders/${id}/notes`, {
     headers: headers(config),
   });

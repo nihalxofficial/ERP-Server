@@ -9,32 +9,51 @@ datasource db {
 }
 
 model Store {
-  id        Int      @id @default(autoincrement())
-  name      String
-  domain    String?
-  createdAt DateTime @default(now())
-  updatedAt DateTime @updatedAt
+  id             Int                @id @default(autoincrement())
+  name           String
+  domain         String?
+  isActive       Boolean            @default(false)
+  currency       String             @default("BDT")
+  currencySymbol String             @default("৳")
+  timeZone       String             @default("Asia/Dhaka")
+  woocommerce    WooCommerceStore[]
+  steadfast      SteadFastStore[]
+  createdAt      DateTime           @default(now())
+  updatedAt      DateTime           @updatedAt
 }
 
 model WooCommerceStore {
-  id           Int       @id @default(autoincrement())
-  storeId      Int?
-  name         String
-  domain       String
-  status       String    @default("disconnected")
-  lastSyncedAt DateTime?
-  createdAt    DateTime  @default(now())
-  updatedAt    DateTime  @updatedAt
+  id             Int       @id @default(autoincrement())
+  storeId        Int?
+  store          Store?    @relation(fields: [storeId], references: [id], onDelete: Cascade)
+  name           String
+  domain         String
+  consumerKey    String    @default("")
+  consumerSecret String    @default("")
+  webhookSecret  String?
+  status         String    @default("disconnected")
+  lastError      String?
+  lastCheckedAt  DateTime?
+  lastSyncedAt   DateTime?
+  createdAt      DateTime  @default(now())
+  updatedAt      DateTime  @updatedAt
 }
 
 model SteadFastStore {
-  id           Int       @id @default(autoincrement())
-  storeId      Int?
-  name         String
-  status       String    @default("disconnected")
-  lastSyncedAt DateTime?
-  createdAt    DateTime  @default(now())
-  updatedAt    DateTime  @updatedAt
+  id            Int       @id @default(autoincrement())
+  storeId       Int?
+  store         Store?    @relation(fields: [storeId], references: [id], onDelete: Cascade)
+  name          String
+  apiKey        String    @default("")
+  secretKey     String    @default("")
+  baseUrl       String    @default("https://portal.packzy.com/api/v1")
+  autoBook      Boolean   @default(true)
+  status        String    @default("disconnected")
+  lastError     String?
+  lastCheckedAt DateTime?
+  lastSyncedAt  DateTime?
+  createdAt     DateTime  @default(now())
+  updatedAt     DateTime  @updatedAt
 }
 
 model ShopifyStore {

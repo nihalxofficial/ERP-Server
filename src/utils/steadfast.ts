@@ -1,4 +1,5 @@
-import { getSteadfastConfig, type SteadfastConfig } from "../config/env";
+import type { SteadfastConfig } from "../config/env";
+import { resolveSteadfastConfig } from "../modules/stores/stores.service";
 import { serverFetch } from "./http";
 import type {
   SteadfastParcelList,
@@ -27,7 +28,7 @@ export async function steadfastWrite<T>(
   path: string,
   data: unknown,
 ): Promise<T> {
-  const config = getSteadfastConfig();
+  const config = await resolveSteadfastConfig();
   return serverFetch<T>(`${baseUrl(config)}${path}`, {
     method: "POST",
     headers: writeHeaders(config),
@@ -41,7 +42,7 @@ function baseUrl(config: SteadfastConfig): string {
 
 // GET /get_balance
 export async function getSteadfastBalance(): Promise<number> {
-  const config = getSteadfastConfig();
+  const config = await resolveSteadfastConfig();
   const data = await serverFetch<{ status: number; current_balance: number }>(
     `${baseUrl(config)}/get_balance`,
     { headers: headers(config) },
@@ -52,7 +53,7 @@ export async function getSteadfastBalance(): Promise<number> {
 
 // GET /parcel_states - live current counts
 export async function getSteadfastParcelStates(): Promise<SteadfastParcelStates> {
-  const config = getSteadfastConfig();
+  const config = await resolveSteadfastConfig();
   const data = await serverFetch<{
     status: number;
     states: SteadfastParcelStates;
@@ -84,7 +85,7 @@ export async function getSteadfastStats(
   from: string,
   to: string,
 ): Promise<SteadfastStats> {
-  const config = getSteadfastConfig();
+  const config = await resolveSteadfastConfig();
   const query = new URLSearchParams({ from, to });
 
   return serverFetch<SteadfastStats>(
@@ -98,7 +99,7 @@ export async function getSteadfastParcelsByState(
   state: SteadfastParcelStateKey,
   page = 1,
 ): Promise<SteadfastParcelList> {
-  const config = getSteadfastConfig();
+  const config = await resolveSteadfastConfig();
   const query = new URLSearchParams({ page: String(page) });
 
   return serverFetch<SteadfastParcelList>(
@@ -111,7 +112,7 @@ export async function getSteadfastParcelsByState(
 export async function getSteadfastPayments(
   page = 1,
 ): Promise<SteadfastPaymentItem[]> {
-  const config = getSteadfastConfig();
+  const config = await resolveSteadfastConfig();
   const query = new URLSearchParams({ page: String(page) });
   const data = await serverFetch<{
     status: number;
@@ -133,7 +134,7 @@ export async function getSteadfastTrackingStatus(
   mode: "cid" | "invoice" | "tracking",
   query: string,
 ): Promise<SteadfastTrackingResult> {
-  const config = getSteadfastConfig();
+  const config = await resolveSteadfastConfig();
   const encoded = encodeURIComponent(query.trim());
   const path =
     mode === "cid"
@@ -184,7 +185,7 @@ export async function getSteadfastTrackingStatus(
 export async function getSteadfastReturnRequests(
   page = 1,
 ): Promise<SteadfastReturnRequestItem[]> {
-  const config = getSteadfastConfig();
+  const config = await resolveSteadfastConfig();
   const data = await serverFetch<{
     data?: Array<{
       id?: number;

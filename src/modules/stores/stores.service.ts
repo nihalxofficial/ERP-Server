@@ -1,0 +1,811 @@
+import { Buffer } from "node:buffer";
+import {
+  getCurrencyDisplay,
+  getSteadfastConfig,
+  getSteadfastStatus,
+  getStoreTimeZone,
+  getWooCommerceConfig,
+  getWooCommerceStatus,
+  getWooCommerceWebhookSecret,
+  isSteadfastAutoBookEnabled,
+  type SteadfastConfig,
+  type WooCommerceConfig,
+} from "../../config/env";
+import { createAppError } from "../../middlewares/errorHandler";
+import { prisma } from "../../prisma";
+
+export interface StoreIntegrationView {
+  id: number;
+  name: string;
+  domain: string;
+  currency: string;
+  currencySymbol: string;
+  timeZone: string;
+  isActive: boolean;
+  woocommerce: {
+    domain: string;
+    consumerKey: string;
+    hasConsumerSecret: boolean;
+    consumerSecretMasked: string;
+    hasWebhookSecret: boolean;
+    webhookSecretMasked: string;
+    status: string;
+    lastError: string | null;
+    lastCheckedAt: string | null;
+    lastSyncedAt: string | null;
+  };
+  steadfast: {
+    apiKey: string;
+    hasSecretKey: boolean;
+    secretKeyMasked: string;
+    baseUrl: string;
+    autoBook: boolean;
+    status: string;
+    lastError: string | null;
+    lastCheckedAt: string | null;
+    lastSyncedAt: string | null;
+  };
+  createdAt: string;
+  updatedAt: string;
+}
+
+const DEFAULT_SF_BASE = "https://portal.packzy.com/api/v1";
+
+function maskSecret(value?: string | null): string {
+  const raw = (value ?? "").trim();
+  if (!raw) return "";
+  if (raw.length <= 6) return "••••••";
+  return `${raw.slice(0, 3)}••••${raw.slice(-4)}`;
+}
+
+function cleanUrl(value?: string | null): string {
+  return (value ?? "").trim().replace(/\/+$/, "");
+}
+
+// Short-lived in-memory cache for active store credentials; invalidated on every store mutation.
+let cachedActiveStore: {
+  expiresAt: number;
+  store: Awaited<ReturnType<typeof fetchActiveStoreRow>> | null;
+} | null = null;
+
+export function invalidateStoreCache() {
+  cachedActiveStore = null;
+}
+
+async function fetchActiveStoreRow() {
+  return prisma.store.findFirst({
+    where: { isActive: true },
+    include: { woocommerce: true, steadfast: true },
+    orderBy: { id: "asc" },
+  });
+}
+
+async function getActiveStoreRow() {
+  const now = Date.now();
+  if (cachedActiveStore && cachedActiveStore.expiresAt > now) {
+    return cachedActiveStore.store;
+  }
+
+  await ensureInitialStoreSeeded();
+  const store = await fetchActiveStoreRow();
+  cachedActiveStore = { expiresAt: now + 15_000, store };
+  return store;
+}
+
+export async function ensureInitialStoreSeeded() {
+  const count = await prisma.store.count();
+  if (count > 0) return;
+
+  const wooStatus = getWooCommerceStatus();
+  const sfStatus = getSteadfastStatus();
+  const { currency, currencySymbol } = getCurrencyDisplay();
+  const timeZone = getStoreTimeZone();
+  const envWoo = wooStatus.configured ? getWooCommerceConfig() : null;
+  const envSf = sfStatus.configured ? getSteadfastConfig() : null;
+  const webhookSecret = getWooCommerceWebhookSecret() ?? "";
+  const autoBook = isSteadfastAutoBookEnabled();
+
+  await prisma.store.create({
+    data: {
+      name: "Primary Store",
+      domain: envWoo?.storeUrl ?? "",
+      isActive: true,
+      currency,
+      currencySymbol,
+      timeZone,
+      woocommerce: {
+        create: {
+          name: "Primary WooCommerce",
+          domain: envWoo?.storeUrl ?? "",
+          consumerKey: envWoo?.consumerKey ?? "",
+          consumerSecret: envWoo?.consumerSecret ?? "",
+          webhookSecret: webhookSecret || null,
+          status: envWoo ? "connected" : "disconnected",
+        },
+      },
+      steadfast: {
+        create: {
+          name: "Primary SteadFast",
+          apiKey: envSf?.apiKey ?? "",
+          secretKey: envSf?.secretKey ?? "",
+          baseUrl: envSf?.baseUrl ?? DEFAULT_SF_BASE,
+          autoBook,
+          status: envSf ? "connected" : "disconnected",
+        },
+      },
+    },
+  });
+}
+
+function mapStore(
+  row: Awaited<ReturnType<typeof prisma.store.findMany<{ include: { woocommerce: true; steadfast: true } }>>>[number],
+): StoreIntegrationView {
+  const woo = row.woocommerce[0];
+  const sf = row.steadfast[0];
+
+  return {
+    id: row.id,
+    name: row.name,
+    domain: row.domain ?? "",
+    currency: row.currency,
+    currencySymbol: row.currencySymbol,
+    timeZone: row.timeZone,
+    isActive: row.isActive,
+    woocommerce: {
+      domain: woo?.domain ?? row.domain ?? "",
+      consumerKey: woo?.consumerKey ?? "",
+      hasConsumerSecret: Boolean(woo?.consumerSecret),
+      consumerSecretMasked: maskSecret(woo?.consumerSecret),
+      hasWebhookSecret: Boolean(woo?.webhookSecret),
+      webhookSecretMasked: maskSecret(woo?.webhookSecret),
+      status: woo?.status ?? "disconnected",
+      lastError: woo?.lastError ?? null,
+      lastCheckedAt: woo?.lastCheckedAt ? woo.lastCheckedAt.toISOString() : null,
+      lastSyncedAt: woo?.lastSyncedAt ? woo.lastSyncedAt.toISOString() : null,
+    },
+    steadfast: {
+      apiKey: sf?.apiKey ?? "",
+      hasSecretKey: Boolean(sf?.secretKey),
+      secretKeyMasked: maskSecret(sf?.secretKey),
+      baseUrl: sf?.baseUrl ?? DEFAULT_SF_BASE,
+      autoBook: sf?.autoBook ?? true,
+      status: sf?.status ?? "disconnected",
+      lastError: sf?.lastError ?? null,
+      lastCheckedAt: sf?.lastCheckedAt ? sf.lastCheckedAt.toISOString() : null,
+      lastSyncedAt: sf?.lastSyncedAt ? sf.lastSyncedAt.toISOString() : null,
+    },
+    createdAt: row.createdAt.toISOString(),
+    updatedAt: row.updatedAt.toISOString(),
+  };
+}
+
+export async function listStores(): Promise<{
+  stores: StoreIntegrationView[];
+  activeStoreId: number | null;
+}> {
+  await ensureInitialStoreSeeded();
+  const rows = await prisma.store.findMany({
+    include: { woocommerce: true, steadfast: true },
+    orderBy: [{ isActive: "desc" }, { id: "asc" }],
+  });
+
+  const stores = rows.map(mapStore);
+  const active = stores.find((s) => s.isActive) ?? stores[0] ?? null;
+
+  return {
+    stores,
+    activeStoreId: active ? active.id : null,
+  };
+}
+
+export async function createStore(input: {
+  name: string;
+  domain?: string;
+  currency?: string;
+  currencySymbol?: string;
+  timeZone?: string;
+  isActive?: boolean;
+  woocommerce?: {
+    domain?: string;
+    consumerKey?: string;
+    consumerSecret?: string;
+    webhookSecret?: string;
+    enabled?: boolean;
+  };
+  steadfast?: {
+    apiKey?: string;
+    secretKey?: string;
+    baseUrl?: string;
+    autoBook?: boolean;
+    enabled?: boolean;
+  };
+}): Promise<StoreIntegrationView> {
+  const existingCount = await prisma.store.count();
+  const shouldActivate = Boolean(input.isActive) || existingCount === 0;
+  const wooDomain = cleanUrl(input.woocommerce?.domain || input.domain);
+  const wooKey = (input.woocommerce?.consumerKey ?? "").trim();
+  const wooSecret = (input.woocommerce?.consumerSecret ?? "").trim();
+  const sfKey = (input.steadfast?.apiKey ?? "").trim();
+  const sfSecret = (input.steadfast?.secretKey ?? "").trim();
+
+  const wooConnected =
+    input.woocommerce?.enabled !== false &&
+    Boolean(wooDomain && wooKey && wooSecret);
+  const sfConnected =
+    input.steadfast?.enabled !== false && Boolean(sfKey && sfSecret);
+
+  const created = await prisma.$transaction(async (tx) => {
+    if (shouldActivate) {
+      await tx.store.updateMany({ data: { isActive: false } });
+    }
+
+    return tx.store.create({
+      data: {
+        name: input.name.trim(),
+        domain: cleanUrl(input.domain) || wooDomain,
+        isActive: shouldActivate,
+        currency: (input.currency ?? "BDT").toUpperCase(),
+        currencySymbol: input.currencySymbol ?? "৳",
+        timeZone: input.timeZone ?? "Asia/Dhaka",
+        woocommerce: {
+          create: {
+            name: `${input.name.trim()} WooCommerce`,
+            domain: wooDomain,
+            consumerKey: wooKey,
+            consumerSecret: wooSecret,
+            webhookSecret: (input.woocommerce?.webhookSecret ?? "").trim() || null,
+            status: wooConnected ? "connected" : "disconnected",
+          },
+        },
+        steadfast: {
+          create: {
+            name: `${input.name.trim()} SteadFast`,
+            apiKey: sfKey,
+            secretKey: sfSecret,
+            baseUrl: cleanUrl(input.steadfast?.baseUrl) || DEFAULT_SF_BASE,
+            autoBook: input.steadfast?.autoBook ?? true,
+            status: sfConnected ? "connected" : "disconnected",
+          },
+        },
+      },
+      include: { woocommerce: true, steadfast: true },
+    });
+  });
+
+  invalidateStoreCache();
+  return mapStore(created);
+}
+
+export async function updateStore(
+  id: number,
+  input: {
+    name?: string;
+    domain?: string;
+    currency?: string;
+    currencySymbol?: string;
+    timeZone?: string;
+    woocommerce?: {
+      domain?: string;
+      consumerKey?: string;
+      consumerSecret?: string;
+      webhookSecret?: string;
+      enabled?: boolean;
+    };
+    steadfast?: {
+      apiKey?: string;
+      secretKey?: string;
+      baseUrl?: string;
+      autoBook?: boolean;
+      enabled?: boolean;
+    };
+  },
+): Promise<StoreIntegrationView> {
+  const existing = await prisma.store.findUnique({
+    where: { id },
+    include: { woocommerce: true, steadfast: true },
+  });
+
+  if (!existing) {
+    throw createAppError("Store not found.", 404);
+  }
+
+  const wooRow = existing.woocommerce[0];
+  const sfRow = existing.steadfast[0];
+
+  await prisma.$transaction(async (tx) => {
+    await tx.store.update({
+      where: { id },
+      data: {
+        ...(input.name !== undefined ? { name: input.name.trim() } : {}),
+        ...(input.domain !== undefined ? { domain: cleanUrl(input.domain) } : {}),
+        ...(input.currency !== undefined
+          ? { currency: input.currency.toUpperCase() }
+          : {}),
+        ...(input.currencySymbol !== undefined
+          ? { currencySymbol: input.currencySymbol }
+          : {}),
+        ...(input.timeZone !== undefined ? { timeZone: input.timeZone } : {}),
+      },
+    });
+
+    if (input.woocommerce) {
+      const nextDomain =
+        input.woocommerce.domain !== undefined
+          ? cleanUrl(input.woocommerce.domain)
+          : (wooRow?.domain ?? "");
+      const nextKey =
+        input.woocommerce.consumerKey !== undefined
+          ? input.woocommerce.consumerKey.trim()
+          : (wooRow?.consumerKey ?? "");
+      const nextSecret =
+        input.woocommerce.consumerSecret && input.woocommerce.consumerSecret.trim()
+          ? input.woocommerce.consumerSecret.trim()
+          : (wooRow?.consumerSecret ?? "");
+      const nextWebhook =
+        input.woocommerce.webhookSecret && input.woocommerce.webhookSecret.trim()
+          ? input.woocommerce.webhookSecret.trim()
+          : (wooRow?.webhookSecret ?? null);
+      const hasAll = Boolean(nextDomain && nextKey && nextSecret);
+      const nextStatus =
+        input.woocommerce.enabled === false
+          ? "disconnected"
+          : hasAll
+            ? "connected"
+            : "disconnected";
+
+      if (wooRow) {
+        await tx.wooCommerceStore.update({
+          where: { id: wooRow.id },
+          data: {
+            domain: nextDomain,
+            consumerKey: nextKey,
+            consumerSecret: nextSecret,
+            webhookSecret: nextWebhook,
+            status: nextStatus,
+            lastError: null,
+          },
+        });
+      } else {
+        await tx.wooCommerceStore.create({
+          data: {
+            storeId: id,
+            name: `${input.name ?? existing.name} WooCommerce`,
+            domain: nextDomain,
+            consumerKey: nextKey,
+            consumerSecret: nextSecret,
+            webhookSecret: nextWebhook,
+            status: nextStatus,
+          },
+        });
+      }
+    }
+
+    if (input.steadfast) {
+      const nextKey =
+        input.steadfast.apiKey !== undefined
+          ? input.steadfast.apiKey.trim()
+          : (sfRow?.apiKey ?? "");
+      const nextSecret =
+        input.steadfast.secretKey && input.steadfast.secretKey.trim()
+          ? input.steadfast.secretKey.trim()
+          : (sfRow?.secretKey ?? "");
+      const nextBase =
+        input.steadfast.baseUrl !== undefined
+          ? cleanUrl(input.steadfast.baseUrl) || DEFAULT_SF_BASE
+          : (sfRow?.baseUrl ?? DEFAULT_SF_BASE);
+      const nextAutoBook =
+        input.steadfast.autoBook !== undefined
+          ? input.steadfast.autoBook
+          : (sfRow?.autoBook ?? true);
+      const hasAll = Boolean(nextKey && nextSecret);
+      const nextStatus =
+        input.steadfast.enabled === false
+          ? "disconnected"
+          : hasAll
+            ? "connected"
+            : "disconnected";
+
+      if (sfRow) {
+        await tx.steadFastStore.update({
+          where: { id: sfRow.id },
+          data: {
+            apiKey: nextKey,
+            secretKey: nextSecret,
+            baseUrl: nextBase,
+            autoBook: nextAutoBook,
+            status: nextStatus,
+            lastError: null,
+          },
+        });
+      } else {
+        await tx.steadFastStore.create({
+          data: {
+            storeId: id,
+            name: `${input.name ?? existing.name} SteadFast`,
+            apiKey: nextKey,
+            secretKey: nextSecret,
+            baseUrl: nextBase,
+            autoBook: nextAutoBook,
+            status: nextStatus,
+          },
+        });
+      }
+    }
+  });
+
+  invalidateStoreCache();
+  const updated = await prisma.store.findUniqueOrThrow({
+    where: { id },
+    include: { woocommerce: true, steadfast: true },
+  });
+  return mapStore(updated);
+}
+
+export async function activateStore(id: number): Promise<StoreIntegrationView> {
+  const existing = await prisma.store.findUnique({ where: { id } });
+  if (!existing) {
+    throw createAppError("Store not found.", 404);
+  }
+
+  await prisma.$transaction([
+    prisma.store.updateMany({ data: { isActive: false } }),
+    prisma.store.update({ where: { id }, data: { isActive: true } }),
+  ]);
+
+  invalidateStoreCache();
+  const updated = await prisma.store.findUniqueOrThrow({
+    where: { id },
+    include: { woocommerce: true, steadfast: true },
+  });
+  return mapStore(updated);
+}
+
+export async function deleteStore(id: number): Promise<{ deleted: true; id: number }> {
+  const existing = await prisma.store.findUnique({ where: { id } });
+  if (!existing) {
+    throw createAppError("Store not found.", 404);
+  }
+
+  await prisma.store.delete({ where: { id } });
+
+  if (existing.isActive) {
+    const fallback = await prisma.store.findFirst({ orderBy: { id: "asc" } });
+    if (fallback) {
+      await prisma.store.update({
+        where: { id: fallback.id },
+        data: { isActive: true },
+      });
+    }
+  }
+
+  invalidateStoreCache();
+  return { deleted: true, id };
+}
+
+export async function testWooCommerceConnection(id: number) {
+  const store = await prisma.store.findUnique({
+    where: { id },
+    include: { woocommerce: true },
+  });
+  if (!store) throw createAppError("Store not found.", 404);
+
+  const woo = store.woocommerce[0];
+  const domain = cleanUrl(woo?.domain ?? store.domain);
+  const key = woo?.consumerKey?.trim() ?? "";
+  const secret = woo?.consumerSecret?.trim() ?? "";
+
+  if (!domain || !key || !secret) {
+    throw createAppError(
+      "WooCommerce store URL, consumer key, and consumer secret are required before testing.",
+      422,
+    );
+  }
+
+  const startedAt = Date.now();
+  let ok = false;
+  let message = "";
+
+  try {
+    const response = await fetch(`${domain}/wp-json/wc/v3/orders?per_page=1`, {
+      headers: {
+        Accept: "application/json",
+        Authorization: `Basic ${Buffer.from(`${key}:${secret}`).toString("base64")}`,
+      },
+      cache: "no-store",
+      signal: AbortSignal.timeout(12_000),
+    });
+
+    if (!response.ok) {
+      const body = (await response.json().catch(() => null)) as {
+        message?: string;
+      } | null;
+      message = body?.message
+        ? `HTTP ${response.status}: ${body.message}`
+        : `HTTP ${response.status} from WooCommerce`;
+    } else {
+      ok = true;
+      message = "WooCommerce REST API reachable and authenticated.";
+    }
+  } catch (error) {
+    message = error instanceof Error ? error.message : "Connection failed.";
+  }
+
+  const latencyMs = Date.now() - startedAt;
+  const now = new Date();
+
+  if (woo) {
+    await prisma.wooCommerceStore.update({
+      where: { id: woo.id },
+      data: {
+        status: ok ? "connected" : "error",
+        lastError: ok ? null : message,
+        lastCheckedAt: now,
+        ...(ok ? { lastSyncedAt: now } : {}),
+      },
+    });
+  }
+
+  invalidateStoreCache();
+  return {
+    ok,
+    status: ok ? "connected" : "error",
+    latencyMs,
+    message,
+    checkedAt: now.toISOString(),
+  };
+}
+
+export async function disconnectWooCommerce(
+  id: number,
+  clearCredentials = false,
+) {
+  const store = await prisma.store.findUnique({
+    where: { id },
+    include: { woocommerce: true },
+  });
+  if (!store) throw createAppError("Store not found.", 404);
+
+  const woo = store.woocommerce[0];
+  if (woo) {
+    await prisma.wooCommerceStore.update({
+      where: { id: woo.id },
+      data: {
+        status: "disconnected",
+        lastError: null,
+        ...(clearCredentials
+          ? { consumerKey: "", consumerSecret: "", webhookSecret: null }
+          : {}),
+      },
+    });
+  }
+
+  invalidateStoreCache();
+  const updated = await prisma.store.findUniqueOrThrow({
+    where: { id },
+    include: { woocommerce: true, steadfast: true },
+  });
+  return mapStore(updated);
+}
+
+export async function testSteadfastConnection(id: number) {
+  const store = await prisma.store.findUnique({
+    where: { id },
+    include: { steadfast: true },
+  });
+  if (!store) throw createAppError("Store not found.", 404);
+
+  const sf = store.steadfast[0];
+  const apiKey = sf?.apiKey?.trim() ?? "";
+  const secretKey = sf?.secretKey?.trim() ?? "";
+  const baseUrl = cleanUrl(sf?.baseUrl) || DEFAULT_SF_BASE;
+
+  if (!apiKey || !secretKey) {
+    throw createAppError(
+      "SteadFast API key and secret key are required before testing.",
+      422,
+    );
+  }
+
+  const startedAt = Date.now();
+  let ok = false;
+  let balance: number | null = null;
+  let message = "";
+
+  try {
+    const response = await fetch(`${baseUrl}/get_balance`, {
+      headers: {
+        "Api-Key": apiKey,
+        "Secret-Key": secretKey,
+        Accept: "application/json",
+      },
+      cache: "no-store",
+      signal: AbortSignal.timeout(12_000),
+    });
+
+    const body = (await response.json().catch(() => null)) as {
+      status?: number;
+      current_balance?: number;
+      message?: string;
+    } | null;
+
+    if (!response.ok) {
+      message = body?.message
+        ? `HTTP ${response.status}: ${body.message}`
+        : `HTTP ${response.status} from SteadFast`;
+    } else {
+      ok = true;
+      balance = Number(body?.current_balance ?? 0);
+      message = "SteadFast API reachable and authenticated.";
+    }
+  } catch (error) {
+    message = error instanceof Error ? error.message : "Connection failed.";
+  }
+
+  const latencyMs = Date.now() - startedAt;
+  const now = new Date();
+
+  if (sf) {
+    await prisma.steadFastStore.update({
+      where: { id: sf.id },
+      data: {
+        status: ok ? "connected" : "error",
+        lastError: ok ? null : message,
+        lastCheckedAt: now,
+        ...(ok ? { lastSyncedAt: now } : {}),
+      },
+    });
+  }
+
+  invalidateStoreCache();
+  return {
+    ok,
+    status: ok ? "connected" : "error",
+    latencyMs,
+    balance,
+    message,
+    checkedAt: now.toISOString(),
+  };
+}
+
+export async function disconnectSteadfast(id: number, clearCredentials = false) {
+  const store = await prisma.store.findUnique({
+    where: { id },
+    include: { steadfast: true },
+  });
+  if (!store) throw createAppError("Store not found.", 404);
+
+  const sf = store.steadfast[0];
+  if (sf) {
+    await prisma.steadFastStore.update({
+      where: { id: sf.id },
+      data: {
+        status: "disconnected",
+        lastError: null,
+        ...(clearCredentials ? { apiKey: "", secretKey: "" } : {}),
+      },
+    });
+  }
+
+  invalidateStoreCache();
+  const updated = await prisma.store.findUniqueOrThrow({
+    where: { id },
+    include: { woocommerce: true, steadfast: true },
+  });
+  return mapStore(updated);
+}
+
+// Runtime credential resolvers used by WooCommerce/SteadFast clients and domain services.
+export async function resolveWooCommerceConfig(): Promise<WooCommerceConfig> {
+  try {
+    const active = await getActiveStoreRow();
+    if (active) {
+      const woo = active.woocommerce[0];
+      if (!woo || woo.status === "disconnected") {
+        throw createAppError(
+          `WooCommerce is disconnected for "${active.name}". Connect it in Settings -> Stores.`,
+          503,
+        );
+      }
+      if (!woo.domain || !woo.consumerKey || !woo.consumerSecret) {
+        throw createAppError(
+          `WooCommerce credentials are incomplete for "${active.name}".`,
+          503,
+        );
+      }
+      return {
+        storeUrl: cleanUrl(woo.domain),
+        consumerKey: woo.consumerKey,
+        consumerSecret: woo.consumerSecret,
+        currency: active.currency,
+        currencySymbol: active.currencySymbol,
+        timeZone: active.timeZone,
+      };
+    }
+  } catch (error) {
+    if (error && typeof error === "object" && "status" in error) {
+      throw error;
+    }
+  }
+
+  return getWooCommerceConfig();
+}
+
+export async function resolveSteadfastConfig(): Promise<SteadfastConfig> {
+  try {
+    const active = await getActiveStoreRow();
+    if (active) {
+      const sf = active.steadfast[0];
+      if (!sf || sf.status === "disconnected") {
+        throw createAppError(
+          `SteadFast is disconnected for "${active.name}". Connect it in Settings -> Stores.`,
+          503,
+        );
+      }
+      if (!sf.apiKey || !sf.secretKey) {
+        throw createAppError(
+          `SteadFast credentials are incomplete for "${active.name}".`,
+          503,
+        );
+      }
+      return {
+        apiKey: sf.apiKey,
+        secretKey: sf.secretKey,
+        baseUrl: cleanUrl(sf.baseUrl) || DEFAULT_SF_BASE,
+      };
+    }
+  } catch (error) {
+    if (error && typeof error === "object" && "status" in error) {
+      throw error;
+    }
+  }
+
+  return getSteadfastConfig();
+}
+
+export async function resolveIntegrationAvailability(): Promise<{
+  wooConfigured: boolean;
+  steadfastConfigured: boolean;
+  currency: string;
+  currencySymbol: string;
+  timeZone: string;
+  webhookSecret: string | null;
+  autoBook: boolean;
+}> {
+  try {
+    const active = await getActiveStoreRow();
+    if (active) {
+      const woo = active.woocommerce[0];
+      const sf = active.steadfast[0];
+      return {
+        wooConfigured: Boolean(
+          woo &&
+            woo.status !== "disconnected" &&
+            woo.domain &&
+            woo.consumerKey &&
+            woo.consumerSecret,
+        ),
+        steadfastConfigured: Boolean(
+          sf && sf.status !== "disconnected" && sf.apiKey && sf.secretKey,
+        ),
+        currency: active.currency,
+        currencySymbol: active.currencySymbol,
+        timeZone: active.timeZone,
+        webhookSecret: woo?.webhookSecret ?? getWooCommerceWebhookSecret(),
+        autoBook: sf ? sf.autoBook : isSteadfastAutoBookEnabled(),
+      };
+    }
+  } catch {
+    // Fallback to environment variables when DB is unavailable.
+  }
+
+  const { currency, currencySymbol } = getCurrencyDisplay();
+  return {
+    wooConfigured: getWooCommerceStatus().configured,
+    steadfastConfigured: getSteadfastStatus().configured,
+    currency,
+    currencySymbol,
+    timeZone: getStoreTimeZone(),
+    webhookSecret: getWooCommerceWebhookSecret(),
+    autoBook: isSteadfastAutoBookEnabled(),
+  };
+}

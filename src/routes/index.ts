@@ -18,6 +18,7 @@ import remindersRoutes from "../modules/reminders/reminders.routes";
 import reportsRoutes from "../modules/reports/reports.routes";
 import permissionsRoutes from "../modules/permissions/permissions.routes";
 import settingsRoutes from "../modules/settings/settings.routes";
+import storesRoutes from "../modules/stores/stores.routes";
 import uploadsRoutes from "../modules/uploads/uploads.routes";
 import usersRoutes from "../modules/users/users.routes";
 import webhooksRoutes from "../modules/webhooks/webhooks.routes";
@@ -58,6 +59,7 @@ router.use(
   requirePermission("managePermissions"),
   settingsRoutes,
 );
+router.use("/stores", requirePermission("manageStore"), storesRoutes);
 router.use(
   "/permissions",
   requirePermission("managePermissions"),

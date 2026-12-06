@@ -1,5 +1,5 @@
 ﻿import type { Request, Response } from "express";
-import { getWooCommerceConfig } from "../../config/env";
+import { resolveWooCommerceConfig } from "../stores/stores.service";
 import { success } from "../../utils/apiResponse";
 import asyncHandler from "../../utils/asyncHandler";
 
@@ -34,7 +34,7 @@ export const uploadImage = asyncHandler(
     }
 
     try {
-      const storeUrl = getWooCommerceConfig().storeUrl.replace(/\/+$/, "");
+      const storeUrl = (await resolveWooCommerceConfig()).storeUrl.replace(/\/+$/, "");
       const auth = Buffer.from(`${username}:${password}`).toString("base64");
 
       const response = await fetch(`${storeUrl}/wp-json/wp/v2/media`, {

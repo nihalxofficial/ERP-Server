@@ -1,4 +1,5 @@
-import { getCurrencyDisplay, getSteadfastConfig } from "../../config/env";
+import { getCurrencyDisplay } from "../../config/env";
+import { resolveSteadfastConfig } from "../stores/stores.service";
 import { createAppError } from "../../middlewares/errorHandler";
 import { prisma } from "../../prisma";
 import { serverFetch } from "../../utils/http";
@@ -237,7 +238,7 @@ async function fetchSteadfastFraudScore(phone: string) {
   if (digits.length < 10) return null;
 
   try {
-    const config = getSteadfastConfig();
+    const config = await resolveSteadfastConfig();
     const data = await serverFetch<{
       delivery_ratio?: number | null;
       cancellation_ratio?: number | null;
