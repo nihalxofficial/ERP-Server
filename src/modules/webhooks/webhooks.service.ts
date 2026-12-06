@@ -1,5 +1,5 @@
 import { createHmac, timingSafeEqual } from "node:crypto";
-import { getWooCommerceWebhookSecret } from "../../config/env";
+import { resolveIntegrationAvailability } from "../stores/stores.service";
 import { createAppError } from "../../middlewares/errorHandler";
 import { bookSteadfastForOrder } from "../courier/courier.service";
 import type { WooOrder } from "../../types";
@@ -19,7 +19,7 @@ export async function handleWooWebhook(
   signature: string,
   topic: string,
 ) {
-  const secret = getWooCommerceWebhookSecret();
+  const secret = (await resolveIntegrationAvailability()).webhookSecret;
   if (!secret) {
     throw createAppError("WOOCOMMERCE_WEBHOOK_SECRET is not configured.", 503);
   }

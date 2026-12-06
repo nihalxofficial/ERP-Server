@@ -1,9 +1,5 @@
-import {
-  getCurrencyDisplay,
-  getSteadfastStatus,
-  getWooCommerceStatus,
-  isSteadfastAutoBookEnabled,
-} from "../../config/env";
+import { getCurrencyDisplay } from "../../config/env";
+import { resolveIntegrationAvailability } from "../stores/stores.service";
 import { prisma } from "../../prisma";
 import {
   getSteadfastBalance,
@@ -230,7 +226,8 @@ export async function getCourierBookingsData(
 }
 
 export async function getUnbookedWooOrders(): Promise<UnbookedWooOrder[]> {
-  if (!getWooCommerceStatus().configured) return [];
+  const availability = await resolveIntegrationAvailability();
+  if (!availability.wooConfigured) return [];
 
   try {
     const { orders } = await getOrdersPage({
@@ -395,11 +392,12 @@ export interface SteadfastBookingResult {
 export async function bookSteadfastForOrder(
   orderOrId: WooOrder | number,
 ): Promise<SteadfastBookingResult> {
-  if (!isSteadfastAutoBookEnabled()) {
+  const availability = await resolveIntegrationAvailability();
+  if (!availability.autoBook) {
     return { booked: false, reason: "Auto-book is disabled." };
   }
 
-  if (!getSteadfastStatus().configured) {
+  if (!availability.steadfastConfigured) {
     return { booked: false, reason: "SteadFast is not configured." };
   }
 
