@@ -25,8 +25,8 @@ export interface ReportsData {
     partial: number;
     cancelled: number;
     pending: number;
-    successRate: number | null;
-    cancelRate: number | null;
+    successRate: number;
+    cancelRate: number;
     returnRequestsCount: number;
   };
   operationStats: {
@@ -36,7 +36,7 @@ export interface ReportsData {
     cancelRequestCount: number;
     receivedCount: number;
     returnChargeTotal: number;
-    barcodeReturnRatio: number | null;
+    barcodeReturnRatio: number;
   };
   employeePerformance: Array<{
     name: string;
@@ -234,9 +234,9 @@ export async function getReportsData(
       cancelled,
       pending,
       successRate:
-        resolved > 0 ? Math.round((delivered / resolved) * 1000) / 10 : null,
+        resolved > 0 ? Math.round((delivered / resolved) * 1000) / 10 : 0,
       cancelRate:
-        resolved > 0 ? Math.round((cancelled / resolved) * 1000) / 10 : null,
+        resolved > 0 ? Math.round((cancelled / resolved) * 1000) / 10 : 0,
       returnRequestsCount: sfReturns.length,
     },
     operationStats: {
@@ -249,7 +249,7 @@ export async function getReportsData(
       barcodeReturnRatio:
         receivedCount > 0
           ? Math.round((receivedWithCharge / receivedCount) * 1000) / 10
-          : null,
+          : 0,
     },
     employeePerformance: [...performance.values()]
       .sort((a, b) => b.completed - a.completed || b.assigned - a.assigned)
