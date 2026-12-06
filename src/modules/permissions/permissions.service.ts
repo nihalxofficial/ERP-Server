@@ -19,6 +19,7 @@ const PERMISSIONS = [
   { key: "viewCustomers", label: "View Customers" },
   { key: "viewCourier", label: "View Courier" },
   { key: "bookParcel", label: "Book Parcel" },
+  { key: "resendParcel", label: "Resend Parcel" },
   { key: "trackParcel", label: "Track Parcel" },
   { key: "manageReturns", label: "Manage Returns" },
   { key: "managePickups", label: "Manage Pickups" },

@@ -360,6 +360,7 @@ model RolePermission {
   viewCustomers    Boolean  @default(false)
   viewCourier      Boolean  @default(false)
   bookParcel       Boolean  @default(false)
+  resendParcel     Boolean  @default(false)
   trackParcel      Boolean  @default(false)
   manageReturns    Boolean  @default(false)
   managePickups    Boolean  @default(false)
