@@ -36,14 +36,21 @@ export async function listReminders(): Promise<{
   return { items: rows.map(toRecord), dbConnected: true };
 }
 
+function parseDueAt(raw: string): Date {
+  const trimmed = raw.trim();
+  const hasOffset = /(?:Z|[+-]\d{2}:?\d{2})$/i.test(trimmed);
+  const normalized = hasOffset ? trimmed : `${trimmed}+06:00`;
+  const parsed = new Date(normalized);
+  return Number.isNaN(parsed.getTime()) ? new Date() : parsed;
+}
+
 export async function createReminder(input: {
   type: string;
   referenceId?: string;
   dueAt: string;
   note?: string;
 }): Promise<{ item: ReminderRecord; dbConnected: boolean }> {
-  const dueAt = new Date(input.dueAt);
-  const safeDueAt = Number.isNaN(dueAt.getTime()) ? new Date() : dueAt;
+  const safeDueAt = parseDueAt(input.dueAt);
 
   const row = await prisma.reminder.create({
     data: {
