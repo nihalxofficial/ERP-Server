@@ -15,6 +15,9 @@ import type { ReportRangeKey } from "./reports.validation";
 export interface ReportsData {
   rangeKey: ReportRangeKey;
   rangeLabel: string;
+  fromDate: string;
+  toDate: string;
+  generatedAt: string;
   currencySymbol: string;
   totalSales: number;
   totalOrders: number;
@@ -223,6 +226,9 @@ export async function getReportsData(
   return {
     rangeKey,
     rangeLabel: range.label,
+    fromDate: from,
+    toDate: to,
+    generatedAt: new Date().toISOString(),
     currencySymbol,
     totalSales,
     totalOrders,
