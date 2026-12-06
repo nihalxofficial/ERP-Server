@@ -381,6 +381,10 @@ export async function createOrder(input: OrderCreateInput) {
     customer_note: input.customerNote ?? "",
   });
 
+  if ((input.status ?? "pending") === "processing") {
+    await bookSteadfastForOrder(order.id).catch(() => undefined);
+  }
+
   return { id: order.id, number: order.number ?? String(order.id) };
 }
 
