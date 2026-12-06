@@ -1,9 +1,14 @@
 import express from "express";
 import cors from "cors";
+import rateLimit from "express-rate-limit";
+import helmet from "helmet";
 import errorHandler from "./middlewares/errorHandler";
 import routes from "./routes";
 
 const app = express();
+
+app.set("trust proxy", 1);
+app.use(helmet());
 
 app.use(
   cors({
@@ -11,6 +16,21 @@ app.use(
     credentials: true,
   }),
 );
+
+const apiLimiter = rateLimit({
+  windowMs: 15 * 60 * 1000,
+  limit: 600,
+  standardHeaders: "draft-8",
+  legacyHeaders: false,
+  skip: (req) => req.path === "/health",
+  message: {
+    success: false,
+    message: "Too many requests, please try again later.",
+  },
+});
+
+app.use("/api", apiLimiter);
+
 app.use(
   express.json({
     limit: "10mb",

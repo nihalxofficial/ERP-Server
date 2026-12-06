@@ -13,6 +13,7 @@ import {
 } from "../../config/env";
 import { createAppError } from "../../middlewares/errorHandler";
 import { prisma } from "../../prisma";
+import { decryptSecret, encryptSecret } from "../../utils/crypto";
 
 export interface StoreIntegrationView {
   id: number;
@@ -118,8 +119,8 @@ export async function ensureInitialStoreSeeded() {
           name: "Primary WooCommerce",
           domain: envWoo?.storeUrl ?? "",
           consumerKey: envWoo?.consumerKey ?? "",
-          consumerSecret: envWoo?.consumerSecret ?? "",
-          webhookSecret: webhookSecret || null,
+          consumerSecret: encryptSecret(envWoo?.consumerSecret ?? ""),
+          webhookSecret: webhookSecret ? encryptSecret(webhookSecret) : null,
           status: envWoo ? "connected" : "disconnected",
         },
       },
@@ -127,7 +128,7 @@ export async function ensureInitialStoreSeeded() {
         create: {
           name: "Primary SteadFast",
           apiKey: envSf?.apiKey ?? "",
-          secretKey: envSf?.secretKey ?? "",
+          secretKey: encryptSecret(envSf?.secretKey ?? ""),
           baseUrl: envSf?.baseUrl ?? DEFAULT_SF_BASE,
           autoBook,
           status: envSf ? "connected" : "disconnected",
@@ -142,6 +143,9 @@ function mapStore(
 ): StoreIntegrationView {
   const woo = row.woocommerce[0];
   const sf = row.steadfast[0];
+  const wooSecret = decryptSecret(woo?.consumerSecret);
+  const wooWebhook = decryptSecret(woo?.webhookSecret);
+  const sfSecret = decryptSecret(sf?.secretKey);
 
   return {
     id: row.id,
@@ -154,10 +158,10 @@ function mapStore(
     woocommerce: {
       domain: woo?.domain ?? row.domain ?? "",
       consumerKey: woo?.consumerKey ?? "",
-      hasConsumerSecret: Boolean(woo?.consumerSecret),
-      consumerSecretMasked: maskSecret(woo?.consumerSecret),
-      hasWebhookSecret: Boolean(woo?.webhookSecret),
-      webhookSecretMasked: maskSecret(woo?.webhookSecret),
+      hasConsumerSecret: Boolean(wooSecret),
+      consumerSecretMasked: maskSecret(wooSecret),
+      hasWebhookSecret: Boolean(wooWebhook),
+      webhookSecretMasked: maskSecret(wooWebhook),
       status: woo?.status ?? "disconnected",
       lastError: woo?.lastError ?? null,
       lastCheckedAt: woo?.lastCheckedAt ? woo.lastCheckedAt.toISOString() : null,
@@ -165,8 +169,8 @@ function mapStore(
     },
     steadfast: {
       apiKey: sf?.apiKey ?? "",
-      hasSecretKey: Boolean(sf?.secretKey),
-      secretKeyMasked: maskSecret(sf?.secretKey),
+      hasSecretKey: Boolean(sfSecret),
+      secretKeyMasked: maskSecret(sfSecret),
       baseUrl: sf?.baseUrl ?? DEFAULT_SF_BASE,
       autoBook: sf?.autoBook ?? true,
       status: sf?.status ?? "disconnected",
@@ -252,8 +256,10 @@ export async function createStore(input: {
             name: `${input.name.trim()} WooCommerce`,
             domain: wooDomain,
             consumerKey: wooKey,
-            consumerSecret: wooSecret,
-            webhookSecret: (input.woocommerce?.webhookSecret ?? "").trim() || null,
+            consumerSecret: encryptSecret(wooSecret),
+            webhookSecret: (input.woocommerce?.webhookSecret ?? "").trim()
+              ? encryptSecret((input.woocommerce?.webhookSecret ?? "").trim())
+              : null,
             status: wooConnected ? "connected" : "disconnected",
           },
         },
@@ -261,7 +267,7 @@ export async function createStore(input: {
           create: {
             name: `${input.name.trim()} SteadFast`,
             apiKey: sfKey,
-            secretKey: sfSecret,
+            secretKey: encryptSecret(sfSecret),
             baseUrl: cleanUrl(input.steadfast?.baseUrl) || DEFAULT_SF_BASE,
             autoBook: input.steadfast?.autoBook ?? true,
             status: sfConnected ? "connected" : "disconnected",
@@ -339,11 +345,11 @@ export async function updateStore(
           : (wooRow?.consumerKey ?? "");
       const nextSecret =
         input.woocommerce.consumerSecret && input.woocommerce.consumerSecret.trim()
-          ? input.woocommerce.consumerSecret.trim()
+          ? encryptSecret(input.woocommerce.consumerSecret.trim())
           : (wooRow?.consumerSecret ?? "");
       const nextWebhook =
         input.woocommerce.webhookSecret && input.woocommerce.webhookSecret.trim()
-          ? input.woocommerce.webhookSecret.trim()
+          ? encryptSecret(input.woocommerce.webhookSecret.trim())
           : (wooRow?.webhookSecret ?? null);
       const hasAll = Boolean(nextDomain && nextKey && nextSecret);
       const nextStatus =
@@ -387,7 +393,7 @@ export async function updateStore(
           : (sfRow?.apiKey ?? "");
       const nextSecret =
         input.steadfast.secretKey && input.steadfast.secretKey.trim()
-          ? input.steadfast.secretKey.trim()
+          ? encryptSecret(input.steadfast.secretKey.trim())
           : (sfRow?.secretKey ?? "");
       const nextBase =
         input.steadfast.baseUrl !== undefined
@@ -492,7 +498,7 @@ export async function testWooCommerceConnection(id: number) {
   const woo = store.woocommerce[0];
   const domain = cleanUrl(woo?.domain ?? store.domain);
   const key = woo?.consumerKey?.trim() ?? "";
-  const secret = woo?.consumerSecret?.trim() ?? "";
+  const secret = decryptSecret(woo?.consumerSecret);
 
   if (!domain || !key || !secret) {
     throw createAppError(
@@ -596,7 +602,7 @@ export async function testSteadfastConnection(id: number) {
 
   const sf = store.steadfast[0];
   const apiKey = sf?.apiKey?.trim() ?? "";
-  const secretKey = sf?.secretKey?.trim() ?? "";
+  const secretKey = decryptSecret(sf?.secretKey);
   const baseUrl = cleanUrl(sf?.baseUrl) || DEFAULT_SF_BASE;
 
   if (!apiKey || !secretKey) {
@@ -706,7 +712,8 @@ export async function resolveWooCommerceConfig(): Promise<WooCommerceConfig> {
           503,
         );
       }
-      if (!woo.domain || !woo.consumerKey || !woo.consumerSecret) {
+      const wooSecret = decryptSecret(woo.consumerSecret);
+      if (!woo.domain || !woo.consumerKey || !wooSecret) {
         throw createAppError(
           `WooCommerce credentials are incomplete for "${active.name}".`,
           503,
@@ -715,7 +722,7 @@ export async function resolveWooCommerceConfig(): Promise<WooCommerceConfig> {
       return {
         storeUrl: cleanUrl(woo.domain),
         consumerKey: woo.consumerKey,
-        consumerSecret: woo.consumerSecret,
+        consumerSecret: wooSecret,
         currency: active.currency,
         currencySymbol: active.currencySymbol,
         timeZone: active.timeZone,
@@ -741,7 +748,8 @@ export async function resolveSteadfastConfig(): Promise<SteadfastConfig> {
           503,
         );
       }
-      if (!sf.apiKey || !sf.secretKey) {
+      const sfSecret = decryptSecret(sf.secretKey);
+      if (!sf.apiKey || !sfSecret) {
         throw createAppError(
           `SteadFast credentials are incomplete for "${active.name}".`,
           503,
@@ -749,7 +757,7 @@ export async function resolveSteadfastConfig(): Promise<SteadfastConfig> {
       }
       return {
         apiKey: sf.apiKey,
-        secretKey: sf.secretKey,
+        secretKey: sfSecret,
         baseUrl: cleanUrl(sf.baseUrl) || DEFAULT_SF_BASE,
       };
     }
@@ -790,7 +798,9 @@ export async function resolveIntegrationAvailability(): Promise<{
         currency: active.currency,
         currencySymbol: active.currencySymbol,
         timeZone: active.timeZone,
-        webhookSecret: woo?.webhookSecret ?? getWooCommerceWebhookSecret(),
+        webhookSecret:
+          (woo?.webhookSecret ? decryptSecret(woo.webhookSecret) : "") ||
+          getWooCommerceWebhookSecret(),
         autoBook: sf ? sf.autoBook : isSteadfastAutoBookEnabled(),
       };
     }

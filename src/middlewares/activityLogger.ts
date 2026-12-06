@@ -17,6 +17,7 @@ const ENTITY_MAP: Record<string, string> = {
   users: "employee",
   settings: "setting",
   permissions: "setting",
+  stores: "setting",
 };
 
 function text(value: unknown): string {
@@ -32,6 +33,28 @@ function describeMutation(
   const consignmentId = text(body.consignmentId);
   const note = text(body.note);
 
+  if (path.startsWith("/stores")) {
+    if (path.endsWith("/woocommerce/test")) {
+      return { action: "WooCommerce connection tested", detail: "Ping check" };
+    }
+    if (path.endsWith("/woocommerce/disconnect")) {
+      return { action: "WooCommerce disconnected", detail: "Integration disabled" };
+    }
+    if (path.endsWith("/steadfast/test")) {
+      return { action: "SteadFast connection tested", detail: "Ping check" };
+    }
+    if (path.endsWith("/steadfast/disconnect")) {
+      return { action: "SteadFast disconnected", detail: "Integration disabled" };
+    }
+    if (method === "PATCH") {
+      const target = body.woocommerce
+        ? "WooCommerce credentials updated"
+        : body.steadfast
+          ? "SteadFast credentials updated"
+          : "Store settings updated";
+      return { action: target, detail: text(body.domain) || "Platform configuration" };
+    }
+  }
   if (method === "POST" && path === "/courier/book") {
     return {
       action: invoice.includes("-R-") ? "Parcel resent" : "Parcel booked",
