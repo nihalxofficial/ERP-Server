@@ -81,7 +81,14 @@ export const getProduct = asyncHandler(async (req, res) => {
 
 export const updateProduct = asyncHandler(async (req, res) => {
   const id = parseId(String(req.params.id), "product id");
-  const data = await productsService.updateProduct(id, req.body);
+  const actor = (req as import("../../middlewares/auth").AuthenticatedRequest)
+    .user;
+  const data = await productsService.updateProduct(
+    id,
+    req.body,
+    false,
+    actor,
+  );
   success(res, data);
 });
 
@@ -93,7 +100,9 @@ export const deleteProduct = asyncHandler(async (req, res) => {
 
 export const updateStock = asyncHandler(async (req, res) => {
   const id = parseId(String(req.params.id), "product id");
-  const data = await productsService.updateProductStock(id, req.body);
+  const actor = (req as import("../../middlewares/auth").AuthenticatedRequest)
+    .user;
+  const data = await productsService.updateProductStock(id, req.body, actor);
   success(res, data);
 });
 
@@ -117,10 +126,13 @@ export const updateVariation = asyncHandler(async (req, res) => {
 export const updateVariationStock = asyncHandler(async (req, res) => {
   const id = parseId(String(req.params.id), "product id");
   const variationId = parseId(String(req.params.variationId), "variation id");
+  const actor = (req as import("../../middlewares/auth").AuthenticatedRequest)
+    .user;
   const data = await productsService.updateProductVariationStock(
     id,
     variationId,
     req.body,
+    actor,
   );
   success(res, data);
 });

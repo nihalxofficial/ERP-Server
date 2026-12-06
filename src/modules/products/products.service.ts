@@ -417,17 +417,36 @@ export async function updateProduct(
   id: number,
   input: ProductUpdateInput,
   skipStockLog = false,
+  actor?: { id?: string; name?: string },
 ) {
   const trackStock =
     !skipStockLog &&
     input.stockQuantity !== undefined &&
     input.manageStock !== false;
-  const beforeProduct = trackStock ? await getProductById(id) : null;
+  const beforeProduct = skipStockLog ? null : await getProductById(id);
   const updated = await wooWrite<WooProduct>(
     `/products/${id}`,
     "PUT",
     productPayload(input),
   );
+
+  if (beforeProduct) {
+    const priceBefore = Number(beforeProduct.regular_price ?? 0);
+    const priceAfter = Number(updated.regular_price ?? input.regularPrice ?? 0);
+    if (priceBefore !== priceAfter) {
+      await recordStockMovement({
+        productId: id,
+        productName: updated.name ?? beforeProduct.name ?? "",
+        direction: "price",
+        quantity: 0,
+        beforeQty: null,
+        afterQty: null,
+        actorId: actor?.id,
+        actorName: actor?.name,
+        note: `Price ${priceBefore} → ${priceAfter}`,
+      });
+    }
+  }
 
   if (trackStock && beforeProduct) {
     const before = Number(beforeProduct.stock_quantity ?? 0);
@@ -441,6 +460,8 @@ export async function updateProduct(
         quantity: Math.abs(after - before),
         beforeQty: before,
         afterQty: after,
+        actorId: actor?.id,
+        actorName: actor?.name,
         note: "Product edit",
       });
       await syncLowStock({
@@ -463,6 +484,7 @@ export async function updateProduct(
 export async function updateProductStock(
   id: number,
   input: ProductStockAdjustmentInput,
+  actor?: { id?: string; name?: string },
 ) {
   const product = await getProductById(id);
   const current = Number(product.stock_quantity ?? 0);
@@ -487,6 +509,8 @@ export async function updateProductStock(
     quantity: input.quantity,
     beforeQty: current,
     afterQty: quantity,
+    actorId: actor?.id,
+    actorName: actor?.name,
     note: input.note,
   });
   await syncLowStock({
@@ -545,6 +569,7 @@ export async function updateProductVariationStock(
   productId: number,
   variationId: number,
   input: ProductStockAdjustmentInput,
+  actor?: { id?: string; name?: string },
 ) {
   const variation = await getProductVariationById(productId, variationId);
   const current = Number(variation.stock_quantity ?? 0);
@@ -572,6 +597,8 @@ export async function updateProductVariationStock(
     quantity: input.quantity,
     beforeQty: current,
     afterQty: next,
+    actorId: actor?.id,
+    actorName: actor?.name,
     note: input.note,
   });
   await syncLowStock({
