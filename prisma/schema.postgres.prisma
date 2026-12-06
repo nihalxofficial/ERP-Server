@@ -129,6 +129,8 @@ model StockLog {
   quantity    Int
   beforeQty   Int?
   afterQty    Int?
+  beforePrice Float?
+  afterPrice  Float?
   orderId     Int?
   actorId     String?
   actorName   String?

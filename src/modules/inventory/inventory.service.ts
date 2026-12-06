@@ -1,7 +1,7 @@
 import { prisma } from "../../prisma";
 
 const PER_PAGE = 20;
-const TYPES = ["in", "out", "adjust", "return_restock"] as const;
+const TYPES = ["in", "out", "adjust", "return_restock", "price"] as const;
 const SORTS = ["newest", "oldest", "product-asc", "qty-desc"] as const;
 
 function first(value: unknown): string {
@@ -73,6 +73,8 @@ export async function recordStockMovement(input: {
   quantity: number;
   beforeQty?: number | null;
   afterQty?: number | null;
+  beforePrice?: number | null;
+  afterPrice?: number | null;
   orderId?: number | null;
   actorId?: string | null;
   actorName?: string | null;
@@ -87,6 +89,8 @@ export async function recordStockMovement(input: {
       quantity: input.quantity,
       beforeQty: input.beforeQty ?? null,
       afterQty: input.afterQty ?? null,
+      beforePrice: input.beforePrice ?? null,
+      afterPrice: input.afterPrice ?? null,
       orderId: input.orderId ?? null,
       actorId: input.actorId ?? null,
       actorName: input.actorName ?? null,

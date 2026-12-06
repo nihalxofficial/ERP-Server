@@ -441,6 +441,8 @@ export async function updateProduct(
         quantity: 0,
         beforeQty: null,
         afterQty: null,
+        beforePrice: priceBefore,
+        afterPrice: priceAfter,
         actorId: actor?.id,
         actorName: actor?.name,
         note: `Price ${priceBefore} → ${priceAfter}`,
