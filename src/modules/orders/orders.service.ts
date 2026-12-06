@@ -595,27 +595,13 @@ async function recordOrderActivity(
     actorRole?: string;
   },
 ) {
-  const [activity] = await Promise.all([
-    prisma.orderActivity.create({
-      data: {
-        orderId,
-        action: input.action,
-        detail: input.detail?.trim() || null,
-        actorId: input.actorId?.trim() || null,
-        actorName: input.actorName?.trim() || null,
-      },
-    }),
-    prisma.activityLog.create({
-      data: {
-        actor: input.actorName?.trim() || null,
-        actorId: input.actorId?.trim() || null,
-        actorRole: input.actorRole?.trim() || null,
-        action: input.action,
-        entity: "order",
-        entityId: String(orderId),
-        meta: { detail: input.detail ?? null },
-      },
-    }),
-  ]);
-  return activity;
+  return prisma.orderActivity.create({
+    data: {
+      orderId,
+      action: input.action,
+      detail: input.detail?.trim() || null,
+      actorId: input.actorId?.trim() || null,
+      actorName: input.actorName?.trim() || null,
+    },
+  });
 }

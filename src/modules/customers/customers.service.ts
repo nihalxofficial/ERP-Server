@@ -326,15 +326,6 @@ export async function createCustomerNote(
       phone: input.phone?.trim() || null,
     },
   });
-  await prisma.activityLog.create({
-    data: {
-      actor: input.createdBy?.trim() || null,
-      actorId: input.createdById?.trim() || null,
-      action: "customer_note_added",
-      entity: "customer",
-      entityId: customerKey,
-    },
-  });
   return created;
 }
 
@@ -347,12 +338,5 @@ export async function deleteCustomerNote(rawId: string, noteId: number) {
     throw createAppError("Note not found.", 404);
   }
   await prisma.customerNote.delete({ where: { id: noteId } });
-  await prisma.activityLog.create({
-    data: {
-      action: "customer_note_deleted",
-      entity: "customer",
-      entityId: customerKey,
-    },
-  });
   return { deleted: true, id: noteId };
 }

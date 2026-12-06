@@ -247,20 +247,6 @@ export async function recordCourierChange(input: {
       actorName: input.actorName?.trim() || null,
     },
   });
-  await prisma.activityLog.create({
-    data: {
-      actor: input.actorName?.trim() || null,
-      actorId: input.actorId?.trim() || null,
-      action: `courier_${input.type}`,
-      entity: "courier",
-      entityId: input.invoice || input.consignmentId || String(log.id),
-      meta: {
-        oldValue: input.oldValue ?? null,
-        newValue: input.newValue ?? null,
-        note: input.note ?? null,
-      },
-    },
-  });
   return log;
 }
 

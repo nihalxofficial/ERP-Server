@@ -4,6 +4,7 @@ import {
   requirePermission,
   requireRole,
 } from "../middlewares/auth";
+import { logActivity } from "../middlewares/activityLogger";
 import accountsRoutes from "../modules/accounts/accounts.routes";
 import activityRoutes from "../modules/activity/activity.routes";
 import courierRoutes from "../modules/courier/courier.routes";
@@ -31,6 +32,7 @@ router.get("/health", (_req, res) => {
 router.use("/webhooks", webhooksRoutes);
 
 router.use(requireAuth, requireRole("admin", "employee"));
+router.use(logActivity);
 
 router.use(
   "/dashboard",

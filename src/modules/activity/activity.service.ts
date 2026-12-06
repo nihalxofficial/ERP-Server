@@ -1,3 +1,4 @@
+import type { Prisma } from "../../generated/prisma/client";
 import { prisma } from "../../prisma";
 
 const PER_PAGE = 30;
@@ -14,27 +15,46 @@ export async function listActivityLogs(
 ) {
   const q = first(query.q).trim().slice(0, 100);
   const date = first(query.date);
+  const role = first(query.role);
   const pageRaw = Number(first(query.page));
   const page = Number.isFinite(pageRaw) && pageRaw > 0 ? Math.floor(pageRaw) : 1;
+  const and: Prisma.ActivityLogWhereInput[] = [];
+
+  if (q) {
+    and.push({
+      OR: [
+        { action: { contains: q, mode: "insensitive" } },
+        { actor: { contains: q, mode: "insensitive" } },
+        { entityId: { contains: q, mode: "insensitive" } },
+      ],
+    });
+  }
+
+  if (role && role !== "all") {
+    const roleUsers = await prisma.user.findMany({
+      where: { role },
+      select: { id: true },
+    });
+    and.push({
+      OR: [
+        { actorRole: role },
+        { actorId: { in: roleUsers.map((user) => user.id) } },
+      ],
+    });
+  }
+
+  if (date && /^\d{4}-\d{2}-\d{2}$/.test(date)) {
+    and.push({
+      createdAt: {
+        gte: new Date(`${date}T00:00:00.000Z`),
+        lte: new Date(`${date}T23:59:59.999Z`),
+      },
+    });
+  }
+
   const where = {
     ...(domain !== "all" ? { entity: domain } : {}),
-    ...(q
-      ? {
-          OR: [
-            { action: { contains: q, mode: "insensitive" as const } },
-            { actor: { contains: q, mode: "insensitive" as const } },
-            { entityId: { contains: q, mode: "insensitive" as const } },
-          ],
-        }
-      : {}),
-    ...(date && /^\d{4}-\d{2}-\d{2}$/.test(date)
-      ? {
-          createdAt: {
-            gte: new Date(`${date}T00:00:00.000Z`),
-            lte: new Date(`${date}T23:59:59.999Z`),
-          },
-        }
-      : {}),
+    ...(and.length > 0 ? { AND: and } : {}),
   };
   const perPage = Math.min(Math.max(limit, 1), 100);
   const totalResults = await prisma.activityLog.count({ where });
@@ -73,7 +93,7 @@ export async function listActivityLogs(
         createdAt: item.createdAt.toISOString(),
       };
     }),
-    filters: { domain, q, date, page: currentPage },
+    filters: { domain, q, date, role, page: currentPage },
     page: currentPage,
     perPage,
     totalPages,

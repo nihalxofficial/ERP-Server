@@ -169,16 +169,6 @@ export async function updateUserDetails(
   }
 
   const user = await prisma.user.update({ where: { id }, data });
-  await prisma.activityLog.create({
-    data: {
-      actor: actor?.name?.trim() || null,
-      actorId: actor?.id?.trim() || null,
-      actorRole: actor?.role?.trim() || null,
-      action: "user_profile_updated",
-      entity: "employee",
-      entityId: id,
-    },
-  });
   return user;
 }
 
@@ -252,16 +242,6 @@ export async function checkIn(userId: string, note?: string) {
       note: note?.trim() || null,
     },
   });
-  await prisma.activityLog.create({
-    data: {
-      actor: actor?.name ?? null,
-      actorId: userId,
-      actorRole: actor?.role ?? null,
-      action: "attendance_check_in",
-      entity: "employee",
-      entityId: userId,
-    },
-  });
   return record;
 }
 
@@ -278,16 +258,6 @@ export async function checkOut(userId: string) {
   const record = await prisma.userAttendance.update({
     where: { id: existing.id },
     data: { checkOut: new Date() },
-  });
-  await prisma.activityLog.create({
-    data: {
-      actor: actor?.name ?? null,
-      actorId: userId,
-      actorRole: actor?.role ?? null,
-      action: "attendance_check_out",
-      entity: "employee",
-      entityId: userId,
-    },
   });
   return record;
 }
@@ -337,16 +307,6 @@ export async function createTask(input: {
       createdBy: input.createdBy?.trim() || null,
     },
   });
-  await prisma.activityLog.create({
-    data: {
-      actor: input.createdBy?.trim() || null,
-      actorId: input.createdById?.trim() || null,
-      actorRole: input.createdByRole?.trim() || null,
-      action: "task_assigned",
-      entity: "employee",
-      entityId: input.userId,
-    },
-  });
   return task;
 }
 
@@ -371,15 +331,6 @@ export async function updateTaskStatus(
   const task = await prisma.employeeTask.update({
     where: { id },
     data: { status },
-  });
-  await prisma.activityLog.create({
-    data: {
-      actorId: actor?.id ?? null,
-      actorRole: actor?.role ?? null,
-      action: "task_status_updated",
-      entity: "employee",
-      entityId: task.userId,
-    },
   });
   return task;
 }
