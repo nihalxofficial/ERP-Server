@@ -33,10 +33,8 @@ export interface ReportsData {
     returnRequestsCount: number;
   };
   operationStats: {
-    resendCount: number;
     exchangeCount: number;
     rescheduleCount: number;
-    cancelRequestCount: number;
     receivedCount: number;
     returnChargeTotal: number;
     barcodeReturnRatio: number;
@@ -90,8 +88,6 @@ export async function getReportsData(
     sfReturnsRes,
     exchangeRes,
     rescheduleRes,
-    resendRes,
-    cancelRes,
     receivedRes,
     assignRes,
     taskRes,
@@ -104,12 +100,6 @@ export async function getReportsData(
     }),
     prisma.reminder.count({
       where: { type: "Reschedule", dueAt: { gte: start, lte: end } },
-    }),
-    prisma.courierChangeLog.count({
-      where: { type: "resend", createdAt: { gte: start, lte: end } },
-    }),
-    prisma.cancelRequest.count({
-      where: { createdAt: { gte: start, lte: end } },
     }),
     prisma.receivedLog.aggregate({
       where: { receivedAt: { gte: start, lte: end } },
@@ -160,9 +150,6 @@ export async function getReportsData(
   const exchangeCount = exchangeRes.status === "fulfilled" ? exchangeRes.value : 0;
   const rescheduleCount =
     rescheduleRes.status === "fulfilled" ? rescheduleRes.value : 0;
-  const resendCount = resendRes.status === "fulfilled" ? resendRes.value : 0;
-  const cancelRequestCount =
-    cancelRes.status === "fulfilled" ? cancelRes.value : 0;
   const received =
     receivedRes.status === "fulfilled"
       ? receivedRes.value
@@ -246,10 +233,8 @@ export async function getReportsData(
       returnRequestsCount: sfReturns.length,
     },
     operationStats: {
-      resendCount,
       exchangeCount,
       rescheduleCount,
-      cancelRequestCount,
       receivedCount,
       returnChargeTotal,
       barcodeReturnRatio:

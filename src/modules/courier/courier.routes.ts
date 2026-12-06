@@ -55,45 +55,10 @@ router.post(
   courierController.bookParcel,
 );
 
-router.get(
-  "/cancel-requests",
-  requirePermission("viewCourier"),
-  courierController.getCancelRequests,
-);
-router.post(
-  "/cancel-requests",
-  requirePermission("manageReturns"),
-  courierController.createCancelRequest,
-);
-router.patch(
-  "/cancel-requests/:id",
-  requirePermission("manageReturns"),
-  courierController.updateCancelRequest,
-);
-router.get(
-  "/changes",
-  requirePermission("viewCourier"),
-  courierController.getChanges,
-);
-router.post(
-  "/changes",
-  requirePermission("manageReturns"),
-  courierController.createChange,
-);
-router.get(
-  "/received",
-  requirePermission("viewCourier"),
-  courierController.getReceived,
-);
 router.post(
   "/received",
   requirePermission("scanReceive"),
   courierController.createReceived,
-);
-router.get(
-  "/history",
-  requirePermission("viewCourier"),
-  courierController.getHistory,
 );
 
 export default router;

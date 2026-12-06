@@ -193,37 +193,6 @@ model CustomerNote {
   @@index([phone])
 }
 
-model CancelRequest {
-  id            Int      @id @default(autoincrement())
-  orderId       Int?
-  consignmentId String?
-  invoice       String?
-  reason        String
-  status        String   @default("requested")
-  requestedBy   String?
-  note          String?
-  createdAt     DateTime @default(now())
-  updatedAt     DateTime @updatedAt
-  @@index([status])
-  @@index([createdAt])
-}
-
-model CourierChangeLog {
-  id            Int      @id @default(autoincrement())
-  orderId       Int?
-  consignmentId String?
-  invoice       String?
-  type          String
-  oldValue      String?
-  newValue      String?
-  note          String?
-  actorId       String?
-  actorName     String?
-  createdAt     DateTime @default(now())
-  @@index([type])
-  @@index([createdAt])
-}
-
 model ReceivedLog {
   id            Int      @id @default(autoincrement())
   consignmentId String?
@@ -240,24 +209,6 @@ model ReceivedLog {
   createdAt     DateTime @default(now())
   @@index([receivedAt])
   @@index([invoice])
-}
-
-model CourierParcelHistory {
-  id            Int      @id @default(autoincrement())
-  consignmentId String   @unique
-  trackingCode  String?
-  invoice       String?
-  orderId       Int?
-  status        String
-  state         String?
-  codAmount     Float?
-  recipientName String?
-  recipientPhone String?
-  payload       Json?
-  createdAt     DateTime @default(now())
-  updatedAt     DateTime @updatedAt
-  @@index([orderId])
-  @@index([status])
 }
 
 model UserAttendance {
