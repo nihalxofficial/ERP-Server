@@ -19,6 +19,213 @@ const ENTITY_MAP: Record<string, string> = {
   permissions: "setting",
 };
 
+function text(value: unknown): string {
+  return typeof value === "string" ? value.trim() : "";
+}
+
+function describeMutation(
+  method: string,
+  path: string,
+  body: Record<string, unknown>,
+) {
+  const invoice = text(body.invoice);
+  const consignmentId = text(body.consignmentId);
+  const note = text(body.note);
+
+  if (method === "POST" && path === "/courier/book") {
+    return {
+      action: invoice.includes("-R-") ? "Parcel resent" : "Parcel booked",
+      detail: `Invoice ${invoice || "—"} · ${text(body.recipientName) || "Recipient"} · COD ${body.codAmount ?? 0}`,
+    };
+  }
+  if (method === "POST" && path === "/courier/returns") {
+    return {
+      action: "Return request created",
+      detail: `${consignmentId ? `Consignment ${consignmentId}` : `Invoice ${invoice || "—"}`} · ${text(body.reason) || "No reason"}`,
+    };
+  }
+  if (method === "POST" && path === "/courier/pickups") {
+    return {
+      action: "Pickup requested",
+      detail: text(body.address) || "Pickup address",
+    };
+  }
+  if (method === "POST" && path === "/courier/received") {
+    return {
+      action: "Parcel received (barcode scan)",
+      detail: `${consignmentId || invoice || "Parcel"} · receiver ${text(body.receiverName) || "—"} · return charge ${body.returnCharge ?? 0}`,
+    };
+  }
+  if (method === "POST" && path === "/products/restock") {
+    const items = Array.isArray(body.items) ? body.items.length : 0;
+    return {
+      action: "Stock restored",
+      detail: `${items} line item(s) restored to WooCommerce`,
+    };
+  }
+  if (method === "POST" && path === "/products/bulk-stock") {
+    return {
+      action: "Bulk stock updated",
+      detail: `${Array.isArray(body.ids) ? body.ids.length : 0} product(s) · ${text(body.action) || "adjust"} ${body.quantity ?? 0}`,
+    };
+  }
+  if (method === "POST" && path === "/products/bulk-status") {
+    return {
+      action: "Bulk product status updated",
+      detail: `${Array.isArray(body.ids) ? body.ids.length : 0} product(s) → ${text(body.status) || "—"}`,
+    };
+  }
+  if (method === "POST" && path === "/products") {
+    return {
+      action: "Product created",
+      detail: `${text(body.name) || "Product"} · SKU ${text(body.sku) || "—"}`,
+    };
+  }
+  if (method === "PATCH" && /^\/products\/\d+\/stock$/.test(path)) {
+    return {
+      action: "Product stock adjusted",
+      detail: `${text(body.direction) || "adjust"} ${body.quantity ?? 0}`,
+    };
+  }
+  if (
+    method === "PATCH" &&
+    /^\/products\/\d+\/variations\/\d+\/stock$/.test(path)
+  ) {
+    return {
+      action: "Variation stock adjusted",
+      detail: `${text(body.direction) || "adjust"} ${body.quantity ?? 0}`,
+    };
+  }
+  if (
+    method === "POST" &&
+    /^\/products\/\d+\/variations$/.test(path)
+  ) {
+    return { action: "Product variation created", detail: "" };
+  }
+  if (
+    method === "PATCH" &&
+    /^\/products\/\d+\/variations\/\d+$/.test(path)
+  ) {
+    return { action: "Product variation updated", detail: "" };
+  }
+  if (
+    method === "DELETE" &&
+    /^\/products\/\d+\/variations\/\d+$/.test(path)
+  ) {
+    return { action: "Product variation deleted", detail: "" };
+  }
+  if (method === "PATCH" && /^\/products\/\d+$/.test(path)) {
+    const changes: string[] = [];
+    if (body.stockQuantity !== undefined)
+      changes.push(`stock ${body.stockQuantity}`);
+    if (body.regularPrice !== undefined)
+      changes.push(`price ${text(body.regularPrice)}`);
+    if (body.status !== undefined) changes.push(`status ${text(body.status)}`);
+    return {
+      action: "Product updated",
+      detail: changes.join(" · ") || "Product details updated",
+    };
+  }
+  if (method === "DELETE" && /^\/products\/\d+$/.test(path)) {
+    return { action: "Product deleted", detail: "" };
+  }
+  if (method === "POST" && /^\/orders\/\d+\/assignments$/.test(path)) {
+    return {
+      action: "Order assigned",
+      detail: `to ${text(body.assigneeName) || text(body.assigneeId) || "employee"}`,
+    };
+  }
+  if (
+    method === "PATCH" &&
+    /^\/orders\/\d+\/assignments\/\d+$/.test(path)
+  ) {
+    return {
+      action: "Order assignment updated",
+      detail: `status ${text(body.status)}`,
+    };
+  }
+  if (
+    method === "DELETE" &&
+    /^\/orders\/\d+\/assignments\/\d+$/.test(path)
+  ) {
+    return { action: "Order assignment removed", detail: "" };
+  }
+  if (method === "POST" && /^\/orders\/\d+\/notes$/.test(path)) {
+    return { action: "Order note added", detail: note || "Note added" };
+  }
+  if (method === "POST" && path === "/orders/bulk") {
+    return {
+      action: "Bulk order status updated",
+      detail: `${Array.isArray(body.ids) ? body.ids.length : 0} order(s) → ${text(body.status)}`,
+    };
+  }
+  if (method === "POST" && path === "/orders") {
+    return {
+      action: "Order created",
+      detail: `${text(body.firstName)} ${text(body.lastName)} · ${text(body.status) || "pending"}`,
+    };
+  }
+  if (method === "PATCH" && /^\/orders\/\d+$/.test(path)) {
+    return {
+      action: "Order updated",
+      detail: body.status ? `status ${text(body.status)}` : "Order details updated",
+    };
+  }
+  if (method === "POST" && /^\/customers\/[^/]+\/notes$/.test(path)) {
+    return { action: "Customer note added", detail: note || "Note added" };
+  }
+  if (method === "DELETE" && /^\/customers\/[^/]+\/notes\/\d+$/.test(path)) {
+    return { action: "Customer note deleted", detail: "" };
+  }
+  if (method === "POST" && path === "/expenses") {
+    return {
+      action: "Expense created",
+      detail: `${text(body.category) || "Expense"} · ${body.amount ?? 0}`,
+    };
+  }
+  if (method === "DELETE" && /^\/expenses\/\d+$/.test(path)) {
+    return { action: "Expense deleted", detail: "" };
+  }
+  if (method === "POST" && path === "/users/tasks") {
+    return {
+      action: "Task assigned",
+      detail: `${text(body.title) || "Task"} → ${text(body.userId)}`,
+    };
+  }
+  if (method === "PATCH" && /^\/users\/tasks\/\d+\/status$/.test(path)) {
+    return {
+      action: "Task status updated",
+      detail: `→ ${text(body.status)}`,
+    };
+  }
+  if (method === "POST" && path === "/users/attendance/check-in") {
+    return { action: "Attendance check-in", detail: "" };
+  }
+  if (method === "POST" && path === "/users/attendance/check-out") {
+    return { action: "Attendance check-out", detail: "" };
+  }
+  if (method === "PATCH" && /^\/users\/[^/]+\/role$/.test(path)) {
+    return {
+      action: "Employee role changed",
+      detail: `→ ${text(body.role)}`,
+    };
+  }
+  if (method === "PATCH" && /^\/users\/[^/]+$/.test(path)) {
+    return { action: "Employee profile updated", detail: "" };
+  }
+  if (path === "/permissions") {
+    return { action: "Permissions updated", detail: "" };
+  }
+  if (path === "/uploads") {
+    return { action: "Image uploaded", detail: "" };
+  }
+
+  return {
+    action: `${method} ${path}`,
+    detail: "",
+  };
+}
+
 export function logActivity(
   req: Request,
   res: Response,
@@ -36,10 +243,20 @@ export function logActivity(
     if (!user) return;
 
     const cleanPath = req.originalUrl.split("?")[0];
+    const path = cleanPath.replace(/^\/api/, "");
     const segments = cleanPath.split("/").filter(Boolean);
     const root = segments[1] ?? "";
     const entity = ENTITY_MAP[root] ?? root;
-    const entityId = segments[2] ?? null;
+    const body =
+      req.body && typeof req.body === "object"
+        ? (req.body as Record<string, unknown>)
+        : {};
+    const { action, detail } = describeMutation(req.method, path, body);
+    const entityId =
+      text(body.orderId) ||
+      text(body.userId) ||
+      segments[2] ||
+      null;
 
     void prisma.activityLog
       .create({
@@ -47,10 +264,10 @@ export function logActivity(
           actor: user.name,
           actorId: user.id,
           actorRole: user.role,
-          action: `${req.method} ${cleanPath}`,
+          action,
           entity,
           entityId: entityId && entityId !== "undefined" ? entityId : null,
-          meta: { params: req.params },
+          meta: { detail, method: req.method, path },
         },
       })
       .catch(() => undefined);
