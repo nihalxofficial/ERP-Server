@@ -344,6 +344,25 @@ export async function getOrderProducts(): Promise<OrderProductOption[]> {
     .filter((product) => product.id > 0);
 }
 
+const BD_STATE_CODES: Record<string, string> = {
+  dhaka: "BD-13",
+  chattogram: "BD-10",
+  chittagong: "BD-10",
+  khulna: "BD-27",
+  rajshahi: "BD-54",
+  sylhet: "BD-60",
+  barishal: "BD-06",
+  barisal: "BD-06",
+  rangpur: "BD-55",
+  mymensingh: "BD-31",
+};
+
+function normalizeBdState(raw: string): string {
+  const value = raw.trim();
+  if (/^BD-\d+$/i.test(value)) return value.toUpperCase();
+  return BD_STATE_CODES[value.toLowerCase()] ?? value;
+}
+
 function billingPayload(
   input: OrderCreateInput | OrderUpdateInput,
 ): Record<string, string> {
