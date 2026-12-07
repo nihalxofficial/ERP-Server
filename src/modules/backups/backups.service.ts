@@ -167,8 +167,16 @@ export async function listBackups(): Promise<{
 
 async function pruneOldBackups(retention: number) {
   const rows = await prisma.backupLog.findMany({
+    where: { status: "success" },
     orderBy: { createdAt: "desc" },
     select: { id: true },
+  });
+
+  await prisma.backupLog.deleteMany({
+    where: {
+      status: "failed",
+      createdAt: { lt: new Date(Date.now() - 30 * 24 * 60 * 60 * 1000) },
+    },
   });
 
   if (rows.length <= retention) return;
@@ -179,7 +187,7 @@ async function pruneOldBackups(retention: number) {
 }
 
 export async function createBackup(
-  trigger: "manual" | "scheduled" = "manual",
+  trigger: "manual" | "scheduled" | "pre-restore" = "manual",
 ): Promise<BackupSummary> {
   const now = new Date();
   const fileName = formatFileName(now);
@@ -232,7 +240,7 @@ export async function createBackup(
       prisma.employeeTask.findMany(),
       prisma.userAttendance.findMany(),
       prisma.notification.findMany(),
-      prisma.activityLog.findMany({ orderBy: { id: "desc" }, take: 500 }),
+      prisma.activityLog.findMany({ orderBy: { id: "desc" } }),
     ]);
 
     const tables = {
@@ -359,6 +367,8 @@ export async function restoreFromSnapshot(
   if (!t || typeof t !== "object") {
     throw createAppError("Invalid backup snapshot format.", 422);
   }
+
+  await createBackup("pre-restore");
 
   let restoredRecords = 0;
 

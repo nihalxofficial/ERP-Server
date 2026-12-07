@@ -34,7 +34,7 @@ router.get("/health", (_req, res) => {
 // Signature-verified by the webhook controller; no user session is involved.
 router.use("/webhooks", webhooksRoutes);
 // Secret-verified by backup cron controller for Vercel/cPanel scheduled runs.
-router.post("/backups/cron", runCronBackup);
+router.all("/backups/cron", runCronBackup);
 
 router.use(requireAuth, requireRole("admin", "employee"));
 router.use(logActivity);

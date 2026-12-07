@@ -1,3 +1,4 @@
+import { timingSafeEqual } from "node:crypto";
 import { createAppError } from "../../middlewares/errorHandler";
 import { success } from "../../utils/apiResponse";
 import asyncHandler from "../../utils/asyncHandler";
@@ -50,19 +51,16 @@ export const deleteBackup = asyncHandler(async (req, res) => {
 });
 
 export const runCronBackup = asyncHandler(async (req, res) => {
-  const expected = (
-    process.env.BACKUP_CRON_SECRET ??
-    process.env.CRON_SECRET ??
-    process.env.ENCRYPTION_KEY ??
-    ""
-  ).trim();
+  const expected = (process.env.CRON_SECRET ?? "").trim();
   const provided = String(
     req.headers["x-backup-key"] ??
       req.headers.authorization?.replace(/^Bearer\s+/i, "") ??
       "",
   ).trim();
 
-  if (!expected || provided !== expected) {
+  const a = Buffer.from(provided);
+  const b = Buffer.from(expected);
+  if (!expected || a.length !== b.length || !timingSafeEqual(a, b)) {
     throw createAppError("Invalid backup cron secret.", 401);
   }
 
