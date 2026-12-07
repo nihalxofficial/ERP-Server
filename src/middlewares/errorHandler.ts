@@ -1,5 +1,6 @@
 import { NextFunction, Request, Response } from "express";
 import { ZodError } from "zod";
+import { prisma } from "../prisma";
 
 export interface AppError extends Error {
   status?: number;
@@ -11,9 +12,9 @@ export function createAppError(message: string, status = 500): AppError {
   return err;
 }
 
-const errorHandler = (
+const errorHandler = async (
   err: AppError,
-  _req: Request,
+  req: Request,
   res: Response,
   _next: NextFunction,
 ) => {
@@ -27,6 +28,30 @@ const errorHandler = (
   }
 
   const code = (err as { code?: string }).code;
+  const dbFailure =
+    Boolean(code?.startsWith("P")) ||
+    /prisma|database|connection|ECONNREFUSED|ETIMEDOUT/i.test(err.message);
+
+  if (dbFailure) {
+    const user = (req as Request & { user?: { id?: string; name?: string; role?: string } }).user;
+    await prisma.activityLog
+      .create({
+        data: {
+          actor: user?.name ?? "System",
+          actorId: user?.id ?? null,
+          actorRole: user?.role ?? null,
+          action: "db_error",
+          entity: "system",
+          meta: {
+            code: code ?? null,
+            message: err.message.slice(0, 500),
+            method: req.method,
+            path: req.originalUrl.split("?")[0],
+          },
+        },
+      })
+      .catch((logError) => console.error("DB failure log failed:", logError));
+  }
   if (code === "P2002") {
     res.status(409).json({ success: false, message: "Duplicate value." });
     return;
