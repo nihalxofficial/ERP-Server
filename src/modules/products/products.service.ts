@@ -483,6 +483,19 @@ export async function updateProduct(
   return updated;
 }
 
+async function withProductStockLock<T>(
+  productId: number,
+  fn: () => Promise<T>,
+): Promise<T> {
+  return prisma.$transaction(
+    async (tx) => {
+      await tx.$executeRaw`SELECT pg_advisory_xact_lock(${productId})`;
+      return fn();
+    },
+    { timeout: 30_000 },
+  );
+}
+
 export async function updateProductStock(
   id: number,
   input: ProductStockAdjustmentInput,
