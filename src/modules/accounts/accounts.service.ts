@@ -181,8 +181,8 @@ export async function getAccountsData(
     prisma.expense.findMany({
       where: {
         date: {
-          gte: new Date(`${range.startDate}T00:00:00.000Z`),
-          lte: new Date(`${range.endDate}T23:59:59.999Z`),
+          gte: zonedDayRange(range.startDate).start,
+          lte: zonedDayRange(range.endDate).end,
         },
       },
     }),
