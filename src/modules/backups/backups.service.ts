@@ -57,6 +57,7 @@ const SERIAL_TABLES = [
   "EmployeeTask",
   "UserAttendance",
   "Notification",
+  "CourierBooking",
   "ActivityLog",
 ];
 
@@ -221,6 +222,7 @@ export async function createBackup(
       employeeTasks,
       userAttendances,
       notifications,
+      courierBookings,
       users,
       accounts,
       sessions,
@@ -248,6 +250,7 @@ export async function createBackup(
       prisma.employeeTask.findMany(),
       prisma.userAttendance.findMany(),
       prisma.notification.findMany(),
+      prisma.courierBooking.findMany(),
       prisma.user.findMany(),
       prisma.account.findMany(),
       prisma.session.findMany(),
@@ -277,6 +280,7 @@ export async function createBackup(
       employeeTasks,
       userAttendances,
       notifications,
+      courierBookings,
       users,
       accounts,
       sessions,
@@ -382,6 +386,19 @@ export async function restoreFromSnapshot(
     throw createAppError("Invalid backup snapshot format.", 422);
   }
 
+  for (const key of [
+    "users",
+    "accounts",
+    "stores",
+    "roles",
+    "rolePermissions",
+    "activityLogs",
+  ]) {
+    if (!Array.isArray(t[key])) {
+      throw createAppError(`Backup is missing required table: ${key}.`, 422);
+    }
+  }
+
   await createBackup("pre-restore");
 
   let restoredRecords = 0;
@@ -417,6 +434,7 @@ export async function restoreFromSnapshot(
       await tx.employeeTask.deleteMany();
       await tx.userAttendance.deleteMany();
       await tx.notification.deleteMany();
+      await tx.courierBooking.deleteMany();
       await tx.activityLog.deleteMany();
 
       const insert = async <T extends Record<string, unknown>>(
@@ -494,6 +512,9 @@ export async function restoreFromSnapshot(
       );
       await insert("notifications", (data) =>
         tx.notification.createMany({ data: data as never }),
+      );
+      await insert("courierBookings", (data) =>
+        tx.courierBooking.createMany({ data: data as never }),
       );
       await insert("users", (data) =>
         tx.user.createMany({ data: data as never }),
