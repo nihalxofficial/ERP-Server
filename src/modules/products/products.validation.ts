@@ -130,6 +130,7 @@ export const restockBodySchema = z.object({
         productId: z.coerce.number().int().positive(),
         variationId: z.coerce.number().int().positive().optional(),
         quantity: z.coerce.number().int().positive(),
+        orderNumber: z.string().trim().optional(),
       }),
     )
     .min(1, "Select at least 1 item to restock."),

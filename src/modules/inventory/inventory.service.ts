@@ -107,29 +107,25 @@ export async function syncLowStock(input: {
   stock: number;
   threshold: number;
 }) {
+  const alertKey = `${input.productId}:${input.variationId ?? 0}`;
   const key = {
     productId: input.productId,
     variationId: input.variationId ?? null,
   };
 
   if (input.threshold > 0 && input.stock <= input.threshold) {
-    const existing = await prisma.lowStockAlert.findFirst({
-      where: { ...key, status: "open" },
-    });
-    if (existing) {
-      return prisma.lowStockAlert.update({
-        where: { id: existing.id },
-        data: {
-          stock: input.stock,
-          threshold: input.threshold,
-          productName: input.productName,
-          sku: input.sku ?? null,
-        },
-      });
-    }
-    return prisma.lowStockAlert.create({
-      data: {
+    return prisma.lowStockAlert.upsert({
+      where: { alertKey },
+      update: {
+        status: "open",
+        stock: input.stock,
+        threshold: input.threshold,
+        productName: input.productName,
+        sku: input.sku ?? null,
+      },
+      create: {
         ...key,
+        alertKey,
         productName: input.productName,
         sku: input.sku ?? null,
         stock: input.stock,
@@ -139,7 +135,7 @@ export async function syncLowStock(input: {
   }
 
   await prisma.lowStockAlert.updateMany({
-    where: { ...key, status: "open" },
+    where: { alertKey, status: "open" },
     data: { status: "resolved", stock: input.stock },
   });
   return null;

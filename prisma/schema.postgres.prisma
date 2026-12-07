@@ -161,6 +161,7 @@ model StockLog {
 
 model LowStockAlert {
   id          Int      @id @default(autoincrement())
+  alertKey    String?  @unique
   productId   Int
   variationId Int?
   productName String

@@ -753,7 +753,15 @@ export async function getReturnRestockCandidates() {
     status: "cancelled",
   });
 
+  const orderNumbers = orders.map((order) => order.number || String(order.id));
+  const restocked = await prisma.receivedLog.findMany({
+    where: { invoice: { in: orderNumbers }, stockRestored: true },
+    select: { invoice: true },
+  });
+  const restockedSet = new Set(restocked.map((row) => row.invoice));
+
   return orders
+    .filter((order) => !restockedSet.has(order.number || String(order.id)))
     .map((order) => {
       const items = (order.line_items ?? [])
         .filter((item) => item.product_id > 0 && (Number(item.quantity) || 0) > 0)
@@ -787,7 +795,12 @@ export async function getReturnRestockCandidates() {
 }
 
 export async function restoreProductStocks(
-  items: Array<{ productId: number; variationId?: number; quantity: number }>,
+  items: Array<{
+    productId: number;
+    variationId?: number;
+    quantity: number;
+    orderNumber?: string;
+  }>,
 ) {
   let succeeded = 0;
   let failed = 0;
@@ -813,6 +826,31 @@ export async function restoreProductStocks(
       errors.push(
         error instanceof Error ? error.message : `Product #${productId} failed`,
       );
+    }
+  }
+
+  const orderNumbers = [
+    ...new Set(items.map((item) => item.orderNumber).filter(Boolean)),
+  ] as string[];
+
+  for (const invoice of orderNumbers) {
+    const existing = await prisma.receivedLog.findFirst({
+      where: { invoice },
+      select: { id: true },
+    });
+    if (existing) {
+      await prisma.receivedLog.update({
+        where: { id: existing.id },
+        data: { stockRestored: true },
+      });
+    } else {
+      await prisma.receivedLog.create({
+        data: {
+          invoice,
+          stockRestored: true,
+          note: "Manual return restock",
+        },
+      });
     }
   }
 
