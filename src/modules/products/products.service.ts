@@ -501,42 +501,62 @@ export async function updateProductStock(
   input: ProductStockAdjustmentInput,
   actor?: { id?: string; name?: string },
 ) {
-  const product = await getProductById(id);
-  const current = Number(product.stock_quantity ?? 0);
-  const quantity =
-    input.direction === "in"
-      ? current + input.quantity
-      : current - input.quantity;
+  return withProductStockLock(id, async () => {
+    const product = await getProductById(id);
+    const current = Number(product.stock_quantity ?? 0);
+    const quantity =
+      input.direction === "in"
+        ? current + input.quantity
+        : current - input.quantity;
 
-  if (quantity < 0) {
-    throw createAppError("Stock out quantity cannot exceed available stock.", 422);
-  }
+    if (quantity < 0) {
+      throw createAppError(
+        "Stock out quantity cannot exceed available stock.",
+        422,
+      );
+    }
 
-  const updated = await updateProduct(id, {
-    manageStock: true,
-    stockQuantity: quantity,
-  }, true);
+    const updated = await updateProduct(
+      id,
+      { manageStock: true, stockQuantity: quantity },
+      true,
+    );
 
-  await recordStockMovement({
-    productId: id,
-    productName: product.name ?? "",
-    direction: input.direction,
-    quantity: input.quantity,
-    beforeQty: current,
-    afterQty: quantity,
-    actorId: actor?.id,
-    actorName: actor?.name,
-    note: input.note,
+    await recordStockMovement({
+      productId: id,
+      productName: product.name ?? "",
+      direction: input.direction,
+      quantity: input.quantity,
+      beforeQty: current,
+      afterQty: quantity,
+      actorId: actor?.id,
+      actorName: actor?.name,
+      note: input.note,
+    });
+    await syncLowStock({
+      productId: id,
+      productName: product.name ?? "",
+      sku: product.sku ?? null,
+      stock: quantity,
+      threshold: Number(product.low_stock_amount ?? LOW_STOCK_FALLBACK),
+    });
+
+    const verified = await getProductById(id);
+    const actual = Number(verified.stock_quantity ?? 0);
+    if (actual !== quantity) {
+      await prisma.activityLog.create({
+        data: {
+          actor: "System",
+          action: "stock_conflict",
+          entity: "product",
+          entityId: String(id),
+          meta: { expected: quantity, actual },
+        },
+      });
+    }
+
+    return updated;
   });
-  await syncLowStock({
-    productId: id,
-    productName: product.name ?? "",
-    sku: product.sku ?? null,
-    stock: quantity,
-    threshold: Number(product.low_stock_amount ?? LOW_STOCK_FALLBACK),
-  });
-
-  return updated;
 }
 
 export async function deleteProduct(id: number) {
