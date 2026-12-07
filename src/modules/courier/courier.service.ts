@@ -297,6 +297,15 @@ export async function createSteadfastOrder(
     );
   }
 
+  const phone = normalizeBdPhone(input.recipientPhone);
+  const address = input.recipientAddress.trim();
+  if (!isValidBdPhone(phone)) {
+    throw createAppError("Recipient phone must be an 11-digit BD number.", 422);
+  }
+  if (address.length < 10) {
+    throw createAppError("Recipient address is required.", 422);
+  }
+
   await prisma.courierBooking.create({
     data: {
       invoice: input.invoice,
@@ -310,8 +319,8 @@ export async function createSteadfastOrder(
     data = await steadfastWrite<Record<string, unknown>>("/create_order", {
       invoice: input.invoice,
       recipient_name: input.recipientName,
-      recipient_phone: input.recipientPhone,
-      recipient_address: input.recipientAddress,
+      recipient_phone: phone,
+      recipient_address: address,
       cod_amount: input.codAmount,
       note: input.note ?? "",
     });
