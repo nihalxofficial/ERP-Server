@@ -1,9 +1,4 @@
-import {
-  getCurrencyDisplay,
-  getSteadfastStatus,
-  getStoreTimeZone,
-  getWooCommerceStatus,
-} from "../../config/env";
+import { resolveIntegrationAvailability } from "../stores/stores.service";
 import {
   getSteadfastReturnRequests,
   getSteadfastStats,
@@ -70,15 +65,15 @@ function dateKeyInZone(timeZone: string, offsetDays = 0): string {
 export async function getReportsData(
   rangeKey: ReportRangeKey = "30days",
 ): Promise<ReportsData> {
-  const { currencySymbol } = getCurrencyDisplay();
-  const timeZone = getStoreTimeZone();
+  const availability = await resolveIntegrationAvailability();
+  const { currencySymbol, timeZone } = availability;
   const range = RANGE_DAYS[rangeKey];
   const from = dateKeyInZone(timeZone, -(range.days - 1));
   const to = dateKeyInZone(timeZone, 0);
   const warnings: string[] = [];
 
-  const wooOk = getWooCommerceStatus().configured;
-  const sfOk = getSteadfastStatus().configured;
+  const wooOk = availability.wooConfigured;
+  const sfOk = availability.steadfastConfigured;
 
   const start = new Date(`${from}T00:00:00.000Z`);
   const end = new Date(`${to}T23:59:59.999Z`);

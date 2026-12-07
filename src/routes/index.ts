@@ -60,11 +60,7 @@ router.use("/reports", requirePermission("viewReports"), reportsRoutes);
 router.use("/expenses", expensesRoutes);
 router.use("/inventory", inventoryRoutes);
 router.use("/reminders", requirePermission("manageReminders"), remindersRoutes);
-router.use(
-  "/settings",
-  requirePermission("managePermissions"),
-  settingsRoutes,
-);
+router.use("/settings", settingsRoutes);
 router.use("/stores", requirePermission("manageStore"), storesRoutes);
 router.use("/backups", requirePermission("manageBackup"), backupsRoutes);
 router.use(

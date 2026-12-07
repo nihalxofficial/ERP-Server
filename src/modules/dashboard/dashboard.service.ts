@@ -11,12 +11,7 @@ import {
   getRecentOrders,
   getSalesReport,
 } from "../../utils/woocommerce";
-import {
-  getCurrencyDisplay,
-  getSteadfastStatus,
-  getStoreTimeZone,
-  getWooCommerceStatus,
-} from "../../config/env";
+import { resolveIntegrationAvailability } from "../stores/stores.service";
 import { prisma } from "../../prisma";
 import type {
   CourierTrendPoint,
@@ -793,7 +788,8 @@ const wooRangeCache = new Map<
 export async function getSteadfastRangeSnapshot(
   rangeKey: DashboardRangeKey = "6months",
 ): Promise<SteadfastRangeSnapshot> {
-  if (!getSteadfastStatus().configured) {
+  const availability = await resolveIntegrationAvailability();
+  if (!availability.steadfastConfigured) {
     throw new Error("SteadFast is not configured.");
   }
 
@@ -802,7 +798,7 @@ export async function getSteadfastRangeSnapshot(
     return cached.value;
   }
 
-  const timeZone = getStoreTimeZone();
+  const timeZone = availability.timeZone;
   const todayKey = dateKeyInTimeZone(timeZone);
   const range = resolveRange(rangeKey, todayKey);
   const stats = await getSteadfastStats(range.startDate, range.endDate);
@@ -810,7 +806,7 @@ export async function getSteadfastRangeSnapshot(
   const partial = stats.partial.count;
   const cancelled = stats.cancelled.count;
   const resolved = delivered + partial + cancelled;
-  const { currencySymbol } = getCurrencyDisplay();
+  const currencySymbol = availability.currencySymbol;
   const delivery = buildDelivery(stats, range.label);
   const deliveryNote =
     resolved > 0
@@ -842,7 +838,8 @@ export async function getSteadfastRangeSnapshot(
 export async function getWooRangeSnapshot(
   rangeKey: DashboardRangeKey = "6months",
 ): Promise<WooRangeSnapshot> {
-  if (!getWooCommerceStatus().configured) {
+  const availability = await resolveIntegrationAvailability();
+  if (!availability.wooConfigured) {
     throw new Error("WooCommerce is not configured.");
   }
 
@@ -851,7 +848,7 @@ export async function getWooRangeSnapshot(
     return cached.value;
   }
 
-  const timeZone = getStoreTimeZone();
+  const timeZone = availability.timeZone;
   const todayKey = dateKeyInTimeZone(timeZone);
   const range = resolveRange(rangeKey, todayKey);
   const orders = await getRecentOrders(range.startDate, WOO_ORDER_PAGES);
@@ -883,13 +880,20 @@ export async function getDashboardData(
   wooRangeKey: DashboardRangeKey = "6months",
 ): Promise<DashboardData> {
   const generatedAt = new Date().toISOString();
-  const woocommerce = getWooCommerceStatus();
-  const steadfast = getSteadfastStatus();
-  const timeZone = getStoreTimeZone();
+  const availability = await resolveIntegrationAvailability();
+  const woocommerce = {
+    configured: availability.wooConfigured,
+    missing: availability.wooConfigured ? [] : ["WooCommerce store credentials"],
+  };
+  const steadfast = {
+    configured: availability.steadfastConfigured,
+    missing: availability.steadfastConfigured ? [] : ["SteadFast credentials"],
+  };
+  const timeZone = availability.timeZone;
   const todayKey = dateKeyInTimeZone(timeZone);
   const range = resolveRange(rangeKey, todayKey);
   const wooRange = resolveRange(wooRangeKey, todayKey);
-  const { currencySymbol } = getCurrencyDisplay();
+  const currencySymbol = availability.currencySymbol;
   const warnings: string[] = [];
   const notes = buildNotes(
     range,

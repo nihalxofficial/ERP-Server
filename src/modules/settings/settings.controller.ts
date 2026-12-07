@@ -1,5 +1,6 @@
 import { success } from "../../utils/apiResponse";
 import asyncHandler from "../../utils/asyncHandler";
+import { resolveIntegrationAvailability } from "../stores/stores.service";
 import * as settingsService from "./settings.service";
 
 export const getSettings = asyncHandler(async (_req, res) => {
@@ -12,9 +13,7 @@ export const updateSettings = asyncHandler(async (req, res) => {
   success(res, data);
 });
 
-import { getCurrencyDisplay } from "../../config/env";
-
 export const getCurrency = asyncHandler(async (_req, res) => {
-  const { currency, currencySymbol } = getCurrencyDisplay();
+  const { currency, currencySymbol } = await resolveIntegrationAvailability();
   success(res, { currency, currencySymbol });
 });
