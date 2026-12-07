@@ -93,7 +93,7 @@ async function getActiveStoreRow() {
   return store;
 }
 
-export async function ensureInitialStoreSeeded() {
+async function ensureInitialStoreSeeded() {
   const count = await prisma.store.count();
   if (count > 0) return;
 

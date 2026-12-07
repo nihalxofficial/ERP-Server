@@ -65,7 +65,7 @@ function formatFileName(date = new Date()): string {
   return `erp-backup-${stamp}.json`;
 }
 
-export async function getBackupSchedule(): Promise<BackupScheduleConfig> {
+async function getBackupSchedule(): Promise<BackupScheduleConfig> {
   const rows = await prisma.setting.findMany({
     where: {
       key: {
