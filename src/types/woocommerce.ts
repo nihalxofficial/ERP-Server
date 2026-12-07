@@ -245,9 +245,13 @@ export interface ProductsPageData {
 
 interface ProductVariantCreateInput {
   attributes: WooProductVariationAttribute[];
+  sku?: string;
   regularPrice?: string;
   salePrice?: string;
+  manageStock?: boolean;
   stockQuantity: number;
+  lowStockAmount?: number;
+  imageUrl?: string;
 }
 
 export interface ProductCreateInput {
@@ -255,7 +259,7 @@ export interface ProductCreateInput {
   sku?: string;
   type: "simple" | "variable";
   status: WooProductStatus;
-  regularPrice: string;
+  regularPrice?: string;
   salePrice?: string;
   manageStock: boolean;
   stockQuantity?: number;

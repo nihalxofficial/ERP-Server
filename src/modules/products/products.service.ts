@@ -336,18 +336,23 @@ export async function getProductDetail(id: number): Promise<ProductDetail> {
 function productPayload(input: ProductCreateInput | ProductUpdateInput) {
   const payload: Record<string, unknown> = {};
   const source = input as ProductCreateInput;
+  const isVariable = source.type === "variable";
 
   if (input.name !== undefined) payload.name = input.name.trim();
   if (input.sku !== undefined) payload.sku = input.sku.trim();
   if (input.status !== undefined) payload.status = input.status;
-  if (input.regularPrice !== undefined) payload.regular_price = input.regularPrice;
-  if (input.salePrice !== undefined) payload.sale_price = input.salePrice;
-  if (input.manageStock !== undefined) payload.manage_stock = input.manageStock;
-  if (input.stockQuantity !== undefined) {
-    payload.stock_quantity = input.stockQuantity;
-  }
-  if (input.lowStockAmount !== undefined) {
-    payload.low_stock_amount = input.lowStockAmount;
+  if (!isVariable) {
+    if (input.regularPrice !== undefined) payload.regular_price = input.regularPrice;
+    if (input.salePrice !== undefined) payload.sale_price = input.salePrice;
+    if (input.manageStock !== undefined) payload.manage_stock = input.manageStock;
+    if (input.stockQuantity !== undefined) {
+      payload.stock_quantity = input.stockQuantity;
+    }
+    if (input.lowStockAmount !== undefined) {
+      payload.low_stock_amount = input.lowStockAmount;
+    }
+  } else {
+    payload.manage_stock = false;
   }
   if (input.description !== undefined) payload.description = input.description;
   if (input.imageUrl !== undefined) {
@@ -358,8 +363,8 @@ function productPayload(input: ProductCreateInput | ProductUpdateInput) {
   if (input.categoryIds !== undefined) {
     payload.categories = input.categoryIds.map((id) => ({ id }));
   }
-  if ("type" in input) payload.type = source.type;
-  if ("attributes" in input && input.attributes) {
+  if ("type" in input && source.type !== undefined) payload.type = source.type;
+  if ("attributes" in input && input.attributes !== undefined) {
     payload.attributes = input.attributes;
   }
 
@@ -373,38 +378,62 @@ export async function createProduct(
     ...productPayload(input),
     type: input.type,
     status: input.status,
-    manage_stock: input.manageStock,
-    ...(input.manageStock ? { stock_quantity: input.stockQuantity ?? 0 } : {}),
     ...(input.type === "variable"
-      ? { attributes: input.attributes ?? [] }
-      : {}),
+      ? { manage_stock: false, attributes: input.attributes ?? [] }
+      : {
+          manage_stock: input.manageStock,
+          ...(input.manageStock ? { stock_quantity: input.stockQuantity ?? 0 } : {}),
+        }),
   };
   const product = await wooWrite<WooProduct>("/products", "POST", payload);
   const warnings: string[] = [];
   let variationsCreated = 0;
 
   if (input.type === "variable" && (input.variants?.length ?? 0) > 0) {
-    for (const variant of input.variants ?? []) {
+    const items = (input.variants ?? []).map((variant) => {
+      const manageVarStock = variant.manageStock ?? input.manageStock;
+      const item: Record<string, unknown> = {
+        attributes: variant.attributes,
+        regular_price: variant.regularPrice ?? input.regularPrice ?? "",
+        sale_price: variant.salePrice ?? input.salePrice ?? "",
+        manage_stock: manageVarStock,
+      };
+      if (variant.sku?.trim()) {
+        item.sku = variant.sku.trim();
+      }
+      if (manageVarStock) {
+        item.stock_quantity = variant.stockQuantity ?? 0;
+        const threshold = variant.lowStockAmount ?? input.lowStockAmount;
+        if (threshold !== undefined) {
+          item.low_stock_amount = threshold;
+        }
+      }
+      if (variant.imageUrl?.trim()) {
+        item.image = { src: variant.imageUrl.trim() };
+      }
+      return item;
+    });
+
+    for (let i = 0; i < items.length; i += 50) {
+      const chunk = items.slice(i, i + 50);
       try {
-        await wooWrite<WooProductVariation>(
-          `/products/${product.id}/variations`,
-          "POST",
-          {
-            attributes: variant.attributes,
-            regular_price: variant.regularPrice ?? input.regularPrice,
-            sale_price: variant.salePrice ?? input.salePrice ?? "",
-            manage_stock: input.manageStock,
-            ...(input.manageStock
-              ? { stock_quantity: variant.stockQuantity }
-              : {}),
-          },
-        );
-        variationsCreated += 1;
+        const result = await wooWrite<{
+          create?: Array<WooProductVariation & { error?: { message?: string } }>;
+        }>(`/products/${product.id}/variations/batch`, "POST", {
+          create: chunk,
+        });
+        for (const created of result.create ?? []) {
+          if (created.error?.message) {
+            warnings.push(created.error.message);
+          } else if (created.id) {
+            variationsCreated += 1;
+          }
+        }
       } catch (error) {
         warnings.push(
           error instanceof Error
             ? error.message
-            : "A product variation could not be created.",
+            : "Product variations could not be created.",
         );
       }
     }
@@ -564,19 +593,32 @@ export async function deleteProduct(id: number) {
   return { deleted: true, id };
 }
 
-function variationPayload(input: ProductVariationInput) {
+function variationPayload(input: ProductVariationInput, isCreate = false) {
   const payload: Record<string, unknown> = {};
   if (input.attributes !== undefined) payload.attributes = input.attributes;
-  if (input.sku !== undefined) payload.sku = input.sku.trim();
+  if (input.sku !== undefined) {
+    const trimmedSku = input.sku.trim();
+    if (!isCreate || trimmedSku) {
+      payload.sku = trimmedSku;
+    }
+  }
   if (input.status !== undefined) payload.status = input.status;
   if (input.regularPrice !== undefined) payload.regular_price = input.regularPrice;
   if (input.salePrice !== undefined) payload.sale_price = input.salePrice;
   if (input.manageStock !== undefined) payload.manage_stock = input.manageStock;
-  if (input.stockQuantity !== undefined) payload.stock_quantity = input.stockQuantity;
-  if (input.lowStockAmount !== undefined) payload.low_stock_amount = input.lowStockAmount;
+  if (input.stockQuantity !== undefined && input.manageStock !== false) {
+    payload.stock_quantity = input.stockQuantity;
+  }
+  if (input.lowStockAmount !== undefined && input.manageStock !== false) {
+    payload.low_stock_amount = input.lowStockAmount;
+  }
   if (input.imageUrl !== undefined) {
     const trimmed = input.imageUrl.trim();
-    payload.image = trimmed ? { src: trimmed } : null;
+    if (trimmed) {
+      payload.image = { src: trimmed };
+    } else if (!isCreate) {
+      payload.image = null;
+    }
   }
   return payload;
 }
@@ -588,7 +630,7 @@ export async function createProductVariation(
   return wooWrite<WooProductVariation>(
     `/products/${productId}/variations`,
     "POST",
-    variationPayload(input),
+    variationPayload(input, true),
   );
 }
 
@@ -600,7 +642,7 @@ export async function updateProductVariation(
   return wooWrite<WooProductVariation>(
     `/products/${productId}/variations/${variationId}`,
     "PUT",
-    variationPayload(input),
+    variationPayload(input, false),
   );
 }
 

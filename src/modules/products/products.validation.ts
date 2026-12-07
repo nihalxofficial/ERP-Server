@@ -39,8 +39,10 @@ export const createProductBodySchema = z.object({
   attributes: z
     .array(
       z.object({
+        id: z.coerce.number().int().min(0).optional(),
         name: z.string().trim().min(1),
         options: z.array(z.string()),
+        position: z.coerce.number().int().min(0).optional(),
         variation: z.boolean().optional(),
         visible: z.boolean().optional(),
       }),
@@ -52,9 +54,13 @@ export const createProductBodySchema = z.object({
         attributes: z.array(
           z.object({ name: z.string(), option: z.string() }),
         ),
+        sku: z.string().optional(),
         regularPrice: z.string().optional(),
         salePrice: z.string().optional(),
+        manageStock: z.boolean().optional(),
         stockQuantity: z.coerce.number().int().min(0),
+        lowStockAmount: z.coerce.number().int().min(0).optional(),
+        imageUrl: z.string().optional(),
       }),
     )
     .optional(),
@@ -63,6 +69,7 @@ export const createProductBodySchema = z.object({
 export const updateProductBodySchema = z.object({
   name: z.string().trim().min(1).optional(),
   sku: z.string().optional(),
+  type: z.enum(["simple", "variable"]).optional(),
   status: productStatusSchema.optional(),
   regularPrice: z.string().optional(),
   salePrice: z.string().optional(),
@@ -72,6 +79,18 @@ export const updateProductBodySchema = z.object({
   description: z.string().optional(),
   imageUrl: z.string().optional(),
   categoryIds: z.array(z.coerce.number().int().positive()).optional(),
+  attributes: z
+    .array(
+      z.object({
+        id: z.coerce.number().int().min(0).optional(),
+        name: z.string().trim().min(1),
+        options: z.array(z.string()),
+        position: z.coerce.number().int().min(0).optional(),
+        variation: z.boolean().optional(),
+        visible: z.boolean().optional(),
+      }),
+    )
+    .optional(),
 });
 
 export const stockAdjustmentBodySchema = z.object({
