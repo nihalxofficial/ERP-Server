@@ -316,8 +316,12 @@ export async function createSteadfastOrder(
       note: input.note ?? "",
     });
   } catch (error) {
-    await prisma.courierBooking.deleteMany({
+    await prisma.courierBooking.updateMany({
       where: { invoice: input.invoice, status: "pending" },
+      data: {
+        status: "failed",
+        error: error instanceof Error ? error.message : "Booking failed",
+      },
     });
     throw error;
   }
@@ -469,7 +473,7 @@ export async function bookSteadfastForOrder(
   const invoice = order.number ?? String(order.id);
   const claim = await prisma.courierBooking.findUnique({
     where: { invoice },
-    select: { status: true, consignmentId: true },
+    select: { status: true, consignmentId: true, updatedAt: true },
   });
   if (claim?.consignmentId) {
     return {
@@ -478,9 +482,31 @@ export async function bookSteadfastForOrder(
     };
   }
   if (claim?.status === "pending") {
-    return { booked: false, reason: "Booking already in progress." };
+    const stale = Date.now() - claim.updatedAt.getTime() > 2 * 60 * 1000;
+    if (!stale) {
+      return { booked: false, reason: "Booking already in progress." };
+    }
   }
-  if (claim?.status === "failed") {
+  if (claim?.status === "failed" || claim?.status === "pending") {
+    try {
+      const existing = await getSteadfastTrackingStatus("invoice", invoice);
+      if (existing?.consignmentId) {
+        await prisma.courierBooking.update({
+          where: { invoice },
+          data: {
+            status: "booked",
+            consignmentId: existing.consignmentId,
+            trackingCode: existing.trackingCode || null,
+          },
+        });
+        return {
+          booked: true,
+          consignmentId: existing.consignmentId,
+        };
+      }
+    } catch {
+      // No existing parcel; safe to retry.
+    }
     await prisma.courierBooking.delete({ where: { invoice } });
   }
 
