@@ -106,8 +106,10 @@ async function ensureInitialStoreSeeded() {
   const webhookSecret = getWooCommerceWebhookSecret() ?? "";
   const autoBook = isSteadfastAutoBookEnabled();
 
-  await prisma.store.create({
+  try {
+    await prisma.store.create({
     data: {
+      id: 1,
       name: "Primary Store",
       domain: envWoo?.storeUrl ?? "",
       isActive: true,
@@ -135,7 +137,11 @@ async function ensureInitialStoreSeeded() {
         },
       },
     },
-  });
+    });
+  } catch (error) {
+    if ((error as { code?: string }).code === "P2002") return;
+    throw error;
+  }
 }
 
 function mapStore(
