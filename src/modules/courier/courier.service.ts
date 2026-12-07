@@ -165,6 +165,52 @@ export async function createReceivedLog(input: {
   return item;
 }
 
+export async function reconcileCourierStatuses(limit = 20) {
+  const bookings = await prisma.courierBooking.findMany({
+    where: {
+      consignmentId: { not: null },
+      orderId: { not: null },
+      status: { in: ["booked", "linked"] },
+    },
+    orderBy: { lastSyncedAt: "asc" },
+    take: Math.min(Math.max(limit, 1), 50),
+  });
+
+  let updated = 0;
+  let failed = 0;
+
+  for (const booking of bookings) {
+    try {
+      const tracking = await getSteadfastTrackingStatus(
+        "cid",
+        booking.consignmentId!,
+      );
+      await prisma.courierBooking.update({
+        where: { id: booking.id },
+        data: {
+          lastStatus: tracking.deliveryStatus,
+          lastSyncedAt: new Date(),
+          trackingCode: tracking.trackingCode ?? booking.trackingCode,
+        },
+      });
+
+      if (booking.orderId) {
+        await wooWrite(`/orders/${booking.orderId}`, "PUT", {
+          meta_data: [
+            { key: STATUS_META, value: tracking.deliveryStatus },
+            { key: TRACKING_META, value: tracking.trackingCode ?? booking.trackingCode ?? "" },
+          ],
+        });
+      }
+      updated += 1;
+    } catch {
+      failed += 1;
+    }
+  }
+
+  return { checked: bookings.length, updated, failed };
+}
+
 export async function getCourierBookingsData(
   filter: CourierStateFilter = "all",
   page = 1,

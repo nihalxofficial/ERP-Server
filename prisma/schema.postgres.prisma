@@ -222,6 +222,8 @@ model CourierBooking {
   consignmentId String?
   trackingCode  String?
   error         String?
+  lastStatus    String?
+  lastSyncedAt  DateTime?
   createdAt     DateTime @default(now())
   updatedAt     DateTime @updatedAt
   @@index([orderId])

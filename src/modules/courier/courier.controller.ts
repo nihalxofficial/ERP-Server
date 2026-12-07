@@ -1,4 +1,6 @@
 import asyncHandler from "../../utils/asyncHandler";
+import { timingSafeEqual } from "node:crypto";
+import { createAppError } from "../../middlewares/errorHandler";
 import { success } from "../../utils/apiResponse";
 import * as courierService from "./courier.service";
 import type {
@@ -60,4 +62,20 @@ export const bookParcel = asyncHandler(async (req, res) => {
 
 export const createReceived = asyncHandler(async (req, res) => {
   success(res, await courierService.createReceivedLog(req.body), 201);
+});
+
+
+export const reconcileCron = asyncHandler(async (req, res) => {
+  const expected = (process.env.CRON_SECRET ?? "").trim();
+  const provided = String(
+    req.headers["x-backup-key"] ??
+      req.headers.authorization?.replace(/^Bearer\s+/i, "") ??
+      "",
+  ).trim();
+  const a = Buffer.from(provided);
+  const b = Buffer.from(expected);
+  if (!expected || a.length !== b.length || !timingSafeEqual(a, b)) {
+    throw createAppError("Invalid reconcile secret.", 401);
+  }
+  success(res, await courierService.reconcileCourierStatuses(30));
 });

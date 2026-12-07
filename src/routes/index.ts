@@ -10,6 +10,7 @@ import activityRoutes from "../modules/activity/activity.routes";
 import { runCronBackup } from "../modules/backups/backups.controller";
 import backupsRoutes from "../modules/backups/backups.routes";
 import courierRoutes from "../modules/courier/courier.routes";
+import * as courierController from "../modules/courier/courier.controller";
 import customersRoutes from "../modules/customers/customers.routes";
 import dashboardRoutes from "../modules/dashboard/dashboard.routes";
 import expensesRoutes from "../modules/expenses/expenses.routes";
@@ -35,6 +36,7 @@ router.get("/health", (_req, res) => {
 router.use("/webhooks", webhooksRoutes);
 // Secret-verified by backup cron controller for Vercel/cPanel scheduled runs.
 router.all("/backups/cron", runCronBackup);
+router.all("/courier/reconcile", courierController.reconcileCron);
 
 router.use(requireAuth, requireRole("admin", "employee"));
 router.use(logActivity);
