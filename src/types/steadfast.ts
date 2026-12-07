@@ -124,6 +124,7 @@ export interface SteadfastCreateOrderInput {
   recipientAddress: string;
   codAmount: number;
   note?: string;
+  orderId?: number;
 }
 
 export interface SteadfastCreateOrderResult {

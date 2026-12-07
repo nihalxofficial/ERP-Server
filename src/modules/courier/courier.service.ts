@@ -64,14 +64,14 @@ function customerName(order: WooOrder): string {
 }
 
 function customerAddress(order: WooOrder): string {
-  const billing = order.billing ?? order.shipping;
+  const address = order.shipping ?? order.billing;
   return [
-    billing?.address_1,
-    billing?.address_2,
-    billing?.city,
-    billing?.state,
-    billing?.postcode,
-    billing?.country,
+    address?.address_1,
+    address?.address_2,
+    address?.city,
+    address?.state,
+    address?.postcode,
+    address?.country,
   ]
     .filter(Boolean)
     .join(", ");
@@ -248,7 +248,10 @@ export async function getUnbookedWooOrders(): Promise<UnbookedWooOrder[]> {
         customerName: customerName(order),
         phone: (order.billing?.phone ?? "").trim(),
         address: customerAddress(order),
-        codAmount: Number(order.total) || 0,
+        codAmount:
+          (order.payment_method ?? "").toLowerCase() === "cod"
+            ? Number(order.total) || 0
+            : 0,
         dateCreated: order.date_created,
       }));
   } catch {
@@ -270,14 +273,42 @@ export async function listReturnRequests(page = 1) {
 export async function createSteadfastOrder(
   input: SteadfastCreateOrderInput,
 ): Promise<SteadfastCreateOrderResult> {
-  const data = await steadfastWrite<Record<string, unknown>>("/create_order", {
-    invoice: input.invoice,
-    recipient_name: input.recipientName,
-    recipient_phone: input.recipientPhone,
-    recipient_address: input.recipientAddress,
-    cod_amount: input.codAmount,
-    note: input.note ?? "",
+  const existing = await prisma.courierBooking.findUnique({
+    where: { invoice: input.invoice },
+    select: { consignmentId: true, trackingCode: true, status: true },
   });
+  if (existing) {
+    throw new Error(
+      `Invoice ${input.invoice} is already ${existing.status}${
+        existing.consignmentId ? ` (${existing.consignmentId})` : ""
+      }.`,
+    );
+  }
+
+  await prisma.courierBooking.create({
+    data: {
+      invoice: input.invoice,
+      orderId: input.orderId ?? null,
+      status: "pending",
+    },
+  });
+
+  let data: Record<string, unknown>;
+  try {
+    data = await steadfastWrite<Record<string, unknown>>("/create_order", {
+      invoice: input.invoice,
+      recipient_name: input.recipientName,
+      recipient_phone: input.recipientPhone,
+      recipient_address: input.recipientAddress,
+      cod_amount: input.codAmount,
+      note: input.note ?? "",
+    });
+  } catch (error) {
+    await prisma.courierBooking.deleteMany({
+      where: { invoice: input.invoice, status: "pending" },
+    });
+    throw error;
+  }
 
   const consignment = (data.consignment ?? data.data ?? data) as Record<
     string,
@@ -294,8 +325,22 @@ export async function createSteadfastOrder(
   if (!consignmentId) {
     const msg =
       typeof data.message === "string" ? data.message : "No consignment returned";
+    await prisma.courierBooking.update({
+      where: { invoice: input.invoice },
+      data: { status: "failed", error: msg },
+    });
     throw new Error(`SteadFast booking failed: ${msg}`);
   }
+
+  await prisma.courierBooking.update({
+    where: { invoice: input.invoice },
+    data: {
+      status: "booked",
+      consignmentId,
+      trackingCode: trackingCode || null,
+      error: null,
+    },
+  });
 
   return { consignmentId, trackingCode, status };
 }
@@ -303,32 +348,31 @@ export async function createSteadfastOrder(
 export async function createSteadfastBulkOrders(
   items: SteadfastCreateOrderInput[],
 ) {
-  const payload = items.map((item) => ({
-    invoice: item.invoice,
-    recipient_name: item.recipientName,
-    recipient_phone: item.recipientPhone,
-    recipient_address: item.recipientAddress,
-    cod_amount: item.codAmount,
-    note: item.note ?? "",
-  }));
+  const results: Array<{
+    invoice: string;
+    status: string;
+    consignmentId?: string;
+    trackingCode?: string;
+    error?: string;
+  }> = [];
 
-  const data = await steadfastWrite<
-    Array<Record<string, unknown>> | { data?: Array<Record<string, unknown>> }
-  >("/create_order/bulk-order/extended", { data: payload });
-
-  const rows = Array.isArray(data) ? data : (data.data ?? []);
-  const results = rows.map((row) => {
-    const ok = String(row.status ?? "") === "success";
-    return {
-      invoice: String(row.invoice ?? ""),
-      status: ok ? "success" : "error",
-      consignmentId: row.consignment_id ? String(row.consignment_id) : undefined,
-      trackingCode: row.tracking_code ? String(row.tracking_code) : undefined,
-      error: ok
-        ? undefined
-        : String(row.error ?? row.message ?? "Booking failed"),
-    };
-  });
+  for (const item of items) {
+    try {
+      const booking = await createSteadfastOrder(item);
+      results.push({
+        invoice: item.invoice,
+        status: "success",
+        consignmentId: booking.consignmentId,
+        trackingCode: booking.trackingCode,
+      });
+    } catch (error) {
+      results.push({
+        invoice: item.invoice,
+        status: "error",
+        error: error instanceof Error ? error.message : "Booking failed",
+      });
+    }
+  }
 
   return {
     total: results.length,
@@ -410,6 +454,24 @@ export async function bookSteadfastForOrder(
     return { booked: false, reason: "Order is already booked." };
   }
 
+  const invoice = order.number ?? String(order.id);
+  const claim = await prisma.courierBooking.findUnique({
+    where: { invoice },
+    select: { status: true, consignmentId: true },
+  });
+  if (claim?.consignmentId) {
+    return {
+      booked: false,
+      reason: "Order already has a SteadFast consignment.",
+    };
+  }
+  if (claim?.status === "pending") {
+    return { booked: false, reason: "Booking already in progress." };
+  }
+  if (claim?.status === "failed") {
+    await prisma.courierBooking.delete({ where: { invoice } });
+  }
+
   const billing = order.billing ?? order.shipping;
   const phone = billing?.phone ?? "";
   const address = customerAddress(order);
@@ -426,7 +488,8 @@ export async function bookSteadfastForOrder(
   const codAmount = paymentMethod && paymentMethod !== "cod" ? 0 : total;
 
   const booking = await createSteadfastOrder({
-    invoice: order.number ?? String(order.id),
+    invoice,
+    orderId: order.id,
     recipientName: customerName(order),
     recipientPhone: phone,
     recipientAddress: address,

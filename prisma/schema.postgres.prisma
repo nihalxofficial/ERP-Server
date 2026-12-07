@@ -214,6 +214,19 @@ model CustomerNote {
   @@index([phone])
 }
 
+model CourierBooking {
+  id            Int      @id @default(autoincrement())
+  invoice       String   @unique
+  orderId       Int?
+  status        String   @default("pending")
+  consignmentId String?
+  trackingCode  String?
+  error         String?
+  createdAt     DateTime @default(now())
+  updatedAt     DateTime @updatedAt
+  @@index([orderId])
+}
+
 model ReceivedLog {
   id            Int      @id @default(autoincrement())
   consignmentId String?
