@@ -192,6 +192,11 @@ export async function createBackup(
   const now = new Date();
   const fileName = formatFileName(now);
 
+  if (!process.env.ENCRYPTION_KEY?.trim()) {
+    throw createAppError("ENCRYPTION_KEY is required for backups.", 500);
+  }
+
+
   try {
     const [
       stores,
@@ -216,6 +221,9 @@ export async function createBackup(
       employeeTasks,
       userAttendances,
       notifications,
+      users,
+      accounts,
+      sessions,
       activityLogs,
     ] = await Promise.all([
       prisma.store.findMany(),
@@ -240,6 +248,9 @@ export async function createBackup(
       prisma.employeeTask.findMany(),
       prisma.userAttendance.findMany(),
       prisma.notification.findMany(),
+      prisma.user.findMany(),
+      prisma.account.findMany(),
+      prisma.session.findMany(),
       prisma.activityLog.findMany({ orderBy: { id: "desc" } }),
     ]);
 
@@ -266,6 +277,9 @@ export async function createBackup(
       employeeTasks,
       userAttendances,
       notifications,
+      users,
+      accounts,
+      sessions,
       activityLogs,
     };
 
@@ -375,6 +389,10 @@ export async function restoreFromSnapshot(
   await prisma.$transaction(
     async (tx) => {
       // Clear child tables before parent tables
+      await tx.session.deleteMany();
+      await tx.account.deleteMany();
+      await tx.user.deleteMany();
+
       await tx.wooCommerceStore.deleteMany();
       await tx.steadFastStore.deleteMany();
       await tx.shopifyStore.deleteMany();
@@ -476,6 +494,12 @@ export async function restoreFromSnapshot(
       );
       await insert("notifications", (data) =>
         tx.notification.createMany({ data: data as never }),
+      );
+      await insert("users", (data) =>
+        tx.user.createMany({ data: data as never }),
+      );
+      await insert("accounts", (data) =>
+        tx.account.createMany({ data: data as never }),
       );
       await insert("activityLogs", (data) =>
         tx.activityLog.createMany({ data: data as never }),

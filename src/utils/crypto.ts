@@ -7,9 +7,11 @@ import {
 
 const PREFIX = "enc:v1:";
 
-function getEncryptionKey(): Buffer | null {
+function getEncryptionKey(): Buffer {
   const raw = process.env.ENCRYPTION_KEY?.trim();
-  if (!raw) return null;
+  if (!raw) {
+    throw new Error("ENCRYPTION_KEY is required to save or read secrets.");
+  }
   return createHash("sha256").update(raw, "utf8").digest();
 }
 
@@ -19,7 +21,6 @@ export function encryptSecret(plainText: string): string {
   if (trimmed.startsWith(PREFIX)) return trimmed;
 
   const key = getEncryptionKey();
-  if (!key) return trimmed;
 
   const iv = randomBytes(12);
   const cipher = createCipheriv("aes-256-gcm", key, iv);
@@ -38,7 +39,6 @@ export function decryptSecret(value?: string | null): string {
   if (!raw.startsWith(PREFIX)) return raw;
 
   const key = getEncryptionKey();
-  if (!key) return "";
 
   const parts = raw.slice(PREFIX.length).split(":");
   if (parts.length !== 3) return "";
