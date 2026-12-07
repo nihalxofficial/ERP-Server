@@ -574,6 +574,10 @@ function variationPayload(input: ProductVariationInput) {
   if (input.manageStock !== undefined) payload.manage_stock = input.manageStock;
   if (input.stockQuantity !== undefined) payload.stock_quantity = input.stockQuantity;
   if (input.lowStockAmount !== undefined) payload.low_stock_amount = input.lowStockAmount;
+  if (input.imageUrl !== undefined) {
+    const trimmed = input.imageUrl.trim();
+    payload.image = trimmed ? { src: trimmed } : null;
+  }
   return payload;
 }
 

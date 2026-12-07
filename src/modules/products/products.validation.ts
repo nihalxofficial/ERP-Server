@@ -107,6 +107,7 @@ export const variationBodySchema = z.object({
   manageStock: z.boolean().optional(),
   stockQuantity: z.coerce.number().int().min(0).optional(),
   lowStockAmount: z.coerce.number().int().min(0).optional(),
+  imageUrl: z.string().optional(),
 });
 
 export const categoryCreateBodySchema = z.object({

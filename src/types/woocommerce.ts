@@ -139,6 +139,7 @@ export interface WooProductVariation {
   manage_stock?: boolean;
   stock_quantity?: number | null;
   stock_status?: string;
+  image?: { id?: number; src?: string } | null;
   attributes: WooProductVariationAttribute[];
 }
 
@@ -220,6 +221,7 @@ export interface ProductVariationInput {
   manageStock?: boolean;
   stockQuantity?: number;
   lowStockAmount?: number;
+  imageUrl?: string;
 }
 
 export interface ProductStats {
