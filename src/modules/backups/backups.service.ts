@@ -387,12 +387,13 @@ export async function restoreFromSnapshot(
   }
 
   for (const key of [
-    "users",
-    "accounts",
-    "stores",
-    "roles",
-    "rolePermissions",
-    "activityLogs",
+    "stores", "wooStores", "sfStores", "shopifyStores",
+    "roles", "rolePermissions", "settings", "expenses",
+    "productCosts", "reminders", "orderNotes", "stockLogs",
+    "lowStockAlerts", "orderAssignments", "orderActivities",
+    "customerNotes", "receivedLogs", "employees", "attendances",
+    "employeeTasks", "userAttendances", "notifications",
+    "courierBookings", "users", "accounts", "sessions", "activityLogs",
   ]) {
     if (!Array.isArray(t[key])) {
       throw createAppError(`Backup is missing required table: ${key}.`, 422);
