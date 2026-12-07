@@ -19,9 +19,15 @@ export const getNotes = asyncHandler(async (req, res) => {
 });
 
 export const createNote = asyncHandler(async (req, res) => {
+  const actor = (req as import("../../middlewares/auth").AuthenticatedRequest)
+    .user!;
   success(
     res,
-    await customersService.createCustomerNote(String(req.params.id), req.body),
+    await customersService.createCustomerNote(String(req.params.id), {
+      ...req.body,
+      createdBy: actor.name,
+      createdById: actor.id,
+    }),
     201,
   );
 });

@@ -56,7 +56,14 @@ export const updateOrder = asyncHandler(async (req, res) => {
 
 export const createOrderNote = asyncHandler(async (req, res) => {
   const id = parseId(String(req.params.id));
-  const data = await ordersService.createOrderNote(id, req.body);
+  const actor = (req as import("../../middlewares/auth").AuthenticatedRequest)
+    .user!;
+  const data = await ordersService.createOrderNote(id, {
+    ...req.body,
+    actorId: actor.id,
+    actorName: actor.name,
+    actorRole: actor.role,
+  });
   success(res, data, 201);
 });
 
@@ -67,24 +74,48 @@ export const getAssignments = asyncHandler(async (req, res) => {
 
 export const createAssignment = asyncHandler(async (req, res) => {
   const id = parseId(String(req.params.id));
-  success(res, await ordersService.createOrderAssignment(id, req.body), 201);
+  const actor = (req as import("../../middlewares/auth").AuthenticatedRequest)
+    .user!;
+  success(
+    res,
+    await ordersService.createOrderAssignment(id, {
+      ...req.body,
+      actorId: actor.id,
+      actorName: actor.name,
+      actorRole: actor.role,
+    }),
+    201,
+  );
 });
 
 export const updateAssignment = asyncHandler(async (req, res) => {
   const id = parseId(String(req.params.id));
   const assignmentId = parseId(String(req.params.assignmentId));
+  const actor = (req as import("../../middlewares/auth").AuthenticatedRequest)
+    .user!;
   success(
     res,
-    await ordersService.updateOrderAssignment(id, assignmentId, req.body),
+    await ordersService.updateOrderAssignment(id, assignmentId, {
+      ...req.body,
+      actorId: actor.id,
+      actorName: actor.name,
+      actorRole: actor.role,
+    }),
   );
 });
 
 export const deleteAssignment = asyncHandler(async (req, res) => {
   const id = parseId(String(req.params.id));
   const assignmentId = parseId(String(req.params.assignmentId));
+  const actor = (req as import("../../middlewares/auth").AuthenticatedRequest)
+    .user!;
   success(
     res,
-    await ordersService.deleteOrderAssignment(id, assignmentId, req.body),
+    await ordersService.deleteOrderAssignment(id, assignmentId, {
+      actorId: actor.id,
+      actorName: actor.name,
+      actorRole: actor.role,
+    }),
   );
 });
 

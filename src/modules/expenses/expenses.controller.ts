@@ -9,7 +9,12 @@ export const getExpenses = asyncHandler(async (_req, res) => {
 });
 
 export const createExpense = asyncHandler(async (req, res) => {
-  const data = await expensesService.createExpense(req.body);
+  const actor = (req as import("../../middlewares/auth").AuthenticatedRequest)
+    .user!;
+  const data = await expensesService.createExpense({
+    ...req.body,
+    createdBy: actor.name,
+  });
   success(res, data, 201);
 });
 

@@ -114,6 +114,13 @@ export async function updateRolePermissions(
   role: string,
   values: Record<string, boolean>,
 ) {
+  if (!["admin", "employee", "user"].includes(role)) {
+    throw new Error("Invalid role.");
+  }
+  if (role === "admin" && values.managePermissions === false) {
+    throw new Error("Admin cannot remove managePermissions from itself.");
+  }
+
   const data = Object.fromEntries(
     KEYS.filter((key) => typeof values[key] === "boolean").map((key) => [
       key,

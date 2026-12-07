@@ -9,13 +9,15 @@ export const listUsers = asyncHandler(async (req, res) => {
 export const updateUserRole = asyncHandler(async (req, res) => {
   const id = String(req.params.id || "").trim();
   const role = String(req.body?.role || "").trim();
+  const actor = (req as import("../../middlewares/auth").AuthenticatedRequest)
+    .user!;
 
-  success(res, await usersService.updateUserRole(id, role));
+  success(res, await usersService.updateUserRole(id, role, actor.id));
 });
 
 export const updateUserDetails = asyncHandler(async (req, res) => {
   const actor = (req as import("../../middlewares/auth").AuthenticatedRequest)
-    .user;
+    .user!;
   success(
     res,
     await usersService.updateUserDetails(String(req.params.id), req.body, actor),
@@ -27,11 +29,19 @@ export const getAttendance = asyncHandler(async (req, res) => {
 });
 
 export const createCheckIn = asyncHandler(async (req, res) => {
-  success(res, await usersService.checkIn(String(req.body.userId), req.body.note), 201);
+  const actor = (req as import("../../middlewares/auth").AuthenticatedRequest)
+    .user!;
+  const targetId =
+    actor?.role === "admin" ? String(req.body.userId || actor.id) : actor.id;
+  success(res, await usersService.checkIn(targetId, req.body.note), 201);
 });
 
 export const createCheckOut = asyncHandler(async (req, res) => {
-  success(res, await usersService.checkOut(String(req.body.userId)));
+  const actor = (req as import("../../middlewares/auth").AuthenticatedRequest)
+    .user!;
+  const targetId =
+    actor?.role === "admin" ? String(req.body.userId || actor.id) : actor.id;
+  success(res, await usersService.checkOut(targetId));
 });
 
 export const getTasks = asyncHandler(async (req, res) => {
@@ -39,12 +49,23 @@ export const getTasks = asyncHandler(async (req, res) => {
 });
 
 export const createTask = asyncHandler(async (req, res) => {
-  success(res, await usersService.createTask(req.body), 201);
+  const actor = (req as import("../../middlewares/auth").AuthenticatedRequest)
+    .user!;
+  success(
+    res,
+    await usersService.createTask({
+      ...req.body,
+      createdBy: actor.name,
+      createdById: actor.id,
+      createdByRole: actor.role,
+    }),
+    201,
+  );
 });
 
 export const updateTask = asyncHandler(async (req, res) => {
   const actor = (req as import("../../middlewares/auth").AuthenticatedRequest)
-    .user;
+    .user!;
   success(
     res,
     await usersService.updateTaskStatus(

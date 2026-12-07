@@ -115,9 +115,16 @@ export async function listUsers(rawQuery: Record<string, unknown>) {
   };
 }
 
-export async function updateUserRole(id: string, role: string) {
+export async function updateUserRole(
+  id: string,
+  role: string,
+  actorId?: string,
+) {
   if (!["user", "employee"].includes(role)) {
-    throw new Error("Only User and Employee roles can be assigned.");
+    throw createAppError("Only User and Employee roles can be assigned.", 422);
+  }
+  if (actorId && actorId === id) {
+    throw createAppError("You cannot change your own role.", 403);
   }
 
   const target = await prisma.user.findUnique({
@@ -126,11 +133,11 @@ export async function updateUserRole(id: string, role: string) {
   });
 
   if (!target) {
-    throw new Error("User not found.");
+    throw createAppError("User not found.", 404);
   }
 
   if (target.role === "admin") {
-    throw new Error("Admin roles cannot be changed.");
+    throw createAppError("Admin roles cannot be changed.", 403);
   }
 
   return prisma.user.update({
@@ -152,6 +159,18 @@ export async function updateUserDetails(
   },
   actor?: { id?: string; name?: string; role?: string },
 ) {
+  const target = await prisma.user.findUnique({
+    where: { id },
+    select: { role: true },
+  });
+  if (!target) throw createAppError("User not found.", 404);
+  if (target.role === "admin") {
+    throw createAppError("Admin profiles cannot be modified here.", 403);
+  }
+  if (actor?.id === id && input.status && input.status !== "active") {
+    throw createAppError("You cannot suspend your own account.", 403);
+  }
+
   const data: Record<string, string | null> = {};
   if (input.name !== undefined) data.name = input.name.trim();
   if (input.phone !== undefined) data.phone = input.phone.trim() || null;
