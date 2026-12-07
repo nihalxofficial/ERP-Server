@@ -250,7 +250,12 @@ export async function getAccountsData(
   let costedRevenue = 0;
   let cogs = 0;
 
-  for (const order of orderData.orders) {
+  const COUNTED_STATUSES = new Set(["processing", "completed", "on-hold"]);
+  const countedOrders = orderData.orders.filter((order) =>
+    COUNTED_STATUSES.has(order.status),
+  );
+
+  for (const order of countedOrders) {
     const month = order.date_created.slice(0, 7);
     const monthEntry = monthly.get(month) ?? {
       orders: 0,
