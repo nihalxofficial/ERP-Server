@@ -492,6 +492,39 @@ export async function createOrderNote(id: number, input: OrderNoteInput) {
   return note;
 }
 
+export async function reconcileWooOrders() {
+  let checked = 0;
+  let booked = 0;
+  let failed = 0;
+
+  const { orders } = await getOrdersPage({
+    page: 1,
+    perPage: 50,
+    status: "processing",
+  });
+
+  for (const order of orders) {
+    checked += 1;
+    try {
+      const result = await bookSteadfastForOrder(order.id);
+      if (result.booked) booked += 1;
+    } catch {
+      failed += 1;
+    }
+  }
+
+  await prisma.activityLog.create({
+    data: {
+      actor: "System",
+      action: "woo_reconcile",
+      entity: "order",
+      meta: { checked, booked, failed },
+    },
+  });
+
+  return { checked, booked, failed };
+}
+
 export async function listOrderAssignments(orderId: number) {
   return prisma.orderAssignment.findMany({
     where: { orderId },

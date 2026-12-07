@@ -3,6 +3,7 @@ import { timingSafeEqual } from "node:crypto";
 import { createAppError } from "../../middlewares/errorHandler";
 import { success } from "../../utils/apiResponse";
 import * as courierService from "./courier.service";
+import * as ordersService from "../orders/orders.service";
 import type {
   CourierStateFilter,
   SteadfastCreateOrderInput,
@@ -77,5 +78,9 @@ export const reconcileCron = asyncHandler(async (req, res) => {
   if (!expected || a.length !== b.length || !timingSafeEqual(a, b)) {
     throw createAppError("Invalid reconcile secret.", 401);
   }
-  success(res, await courierService.reconcileCourierStatuses(30));
+  const [steadfast, orders] = await Promise.all([
+    courierService.reconcileCourierStatuses(30),
+    ordersService.reconcileWooOrders(),
+  ]);
+  success(res, { steadfast, orders });
 });
