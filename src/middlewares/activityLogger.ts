@@ -277,25 +277,33 @@ export function logActivity(
     return;
   }
 
-  res.on("finish", () => {
-    if (res.statusCode >= 400) return;
+  const originalJson = res.json.bind(res);
+  let logged = false;
+
+  res.json = ((body: unknown) => {
+    if (logged || res.statusCode >= 400) {
+      return originalJson(body);
+    }
+    logged = true;
 
     const user = (req as AuthenticatedRequest).user;
-    if (!user) return;
+    if (!user) {
+      return originalJson(body);
+    }
 
     const cleanPath = req.originalUrl.split("?")[0];
     const path = cleanPath.replace(/^\/api/, "");
     const segments = cleanPath.split("/").filter(Boolean);
     const root = segments[1] ?? "";
     const entity = ENTITY_MAP[root] ?? root;
-    const body =
+    const bodyData =
       req.body && typeof req.body === "object"
         ? (req.body as Record<string, unknown>)
         : {};
-    const { action, detail } = describeMutation(req.method, path, body);
+    const { action, detail } = describeMutation(req.method, path, bodyData);
     const entityId =
-      text(body.orderId) ||
-      text(body.userId) ||
+      text(bodyData.orderId) ||
+      text(bodyData.userId) ||
       segments[2] ||
       null;
 
@@ -311,8 +319,11 @@ export function logActivity(
           meta: { detail, method: req.method, path },
         },
       })
-      .catch(() => undefined);
-  });
+      .catch(() => undefined)
+      .finally(() => originalJson(body));
+
+    return res;
+  }) as Response["json"];
 
   next();
 }

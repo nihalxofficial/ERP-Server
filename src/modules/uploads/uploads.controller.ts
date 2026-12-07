@@ -1,7 +1,19 @@
+import { basename } from "node:path";
 import type { Request, Response } from "express";
 import { resolveWooCommerceConfig } from "../stores/stores.service";
 import { success } from "../../utils/apiResponse";
 import asyncHandler from "../../utils/asyncHandler";
+
+function validImageSignature(buffer: Buffer): boolean {
+  if (buffer.length < 12) return false;
+  const jpg = buffer[0] === 0xff && buffer[1] === 0xd8;
+  const png = buffer.subarray(0, 8).equals(Buffer.from([0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a]));
+  const gif = buffer.subarray(0, 3).toString() === "GIF";
+  const webp =
+    buffer.subarray(0, 4).toString() === "RIFF" &&
+    buffer.subarray(8, 12).toString() === "WEBP";
+  return jpg || png || gif || webp;
+}
 
 const ALLOWED_TYPES = new Set([
   "image/jpeg",
@@ -17,31 +29,35 @@ export const uploadImage = asyncHandler(
 
     if (!username || !password) {
       return res.status(503).json({
-        error: "WordPress upload is not configured.",
+        success: false,
+        message: "WordPress upload is not configured.",
       });
     }
 
     const file = (req as Request & { file?: Express.Multer.File }).file;
 
     if (!file) {
-      return res.status(422).json({ error: "Image file is required." });
+      return res.status(422).json({ success: false, message: "Image file is required." });
     }
 
     if (!ALLOWED_TYPES.has(file.mimetype)) {
       return res
         .status(422)
-        .json({ error: "Use a JPG, PNG, WEBP, or GIF image." });
+        .json({ success: false, message: "Use a JPG, PNG, WEBP, or GIF image." });
     }
 
     try {
       const storeUrl = (await resolveWooCommerceConfig()).storeUrl.replace(/\/+$/, "");
+      const safeName = basename(file.originalname || "image")
+        .replace(/[\\r\\n"]/g, "_")
+        .slice(0, 120);
       const auth = Buffer.from(`${username}:${password}`).toString("base64");
 
       const response = await fetch(`${storeUrl}/wp-json/wp/v2/media`, {
         method: "POST",
         headers: {
           Authorization: `Basic ${auth}`,
-          "Content-Disposition": `attachment; filename="${file.originalname}"`,
+          "Content-Disposition": `attachment; filename="${safeName}"`,
           "Content-Type": file.mimetype,
         },
         body: new Uint8Array(file.buffer),

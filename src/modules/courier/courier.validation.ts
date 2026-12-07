@@ -58,3 +58,20 @@ export const courierPickupBodySchema = z.object({
   address: z.string().trim().min(1, "Pickup address is required."),
   note: z.string().trim().optional(),
 });
+
+
+export const courierReceivedBodySchema = z
+  .object({
+    consignmentId: z.string().trim().optional(),
+    trackingCode: z.string().trim().optional(),
+    invoice: z.string().trim().optional(),
+    orderId: z.coerce.number().int().positive().optional(),
+    receiverName: z.string().trim().optional(),
+    batchId: z.string().trim().optional(),
+    returnCharge: z.coerce.number().min(0).optional().default(0),
+    stockRestored: z.boolean().optional().default(false),
+    note: z.string().trim().optional(),
+  })
+  .refine((data) => Boolean(data.consignmentId || data.invoice), {
+    message: "Consignment ID or invoice is required.",
+  });

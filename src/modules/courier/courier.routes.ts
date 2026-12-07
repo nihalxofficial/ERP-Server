@@ -6,6 +6,7 @@ import {
   courierBookBodySchema,
   courierBookingsQuerySchema,
   courierPickupBodySchema,
+  courierReceivedBodySchema,
   courierReturnBodySchema,
   courierReturnsQuerySchema,
   courierTrackQuerySchema,

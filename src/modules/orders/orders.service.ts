@@ -393,7 +393,10 @@ export async function updateOrder(id: number, input: OrderUpdateInput) {
   if (input.status) payload.status = input.status;
 
   const billing = billingPayload(input);
-  if (Object.keys(billing).length > 0) payload.billing = billing;
+  if (Object.keys(billing).length > 0) {
+    payload.billing = billing;
+    payload.shipping = billing;
+  }
   if (input.customerNote !== undefined) payload.customer_note = input.customerNote;
 
   await wooWrite<WooOrder>(`/orders/${id}`, "PUT", payload);

@@ -1,6 +1,7 @@
 import type { Prisma } from "../../generated/prisma/client";
 import { createAppError } from "../../middlewares/errorHandler";
 import { prisma } from "../../prisma";
+import { dateKeyInTimeZone, zonedDayRange } from "../../utils/timezone";
 
 const ROLES = ["user", "employee", "admin"];
 const STATUSES = ["active", "suspended"];
@@ -291,10 +292,10 @@ export async function listTasks(query: Record<string, unknown>) {
       ...(status && status !== "all" ? { status } : {}),
       ...(date && /^\d{4}-\d{2}-\d{2}$/.test(date)
         ? {
-            createdAt: {
-              gte: new Date(`${date}T00:00:00.000Z`),
-              lte: new Date(`${date}T23:59:59.999Z`),
-            },
+            createdAt: (() => {
+              const range = zonedDayRange(date);
+              return { gte: range.start, lte: range.end };
+            })(),
           }
         : {}),
     },

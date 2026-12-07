@@ -83,15 +83,28 @@ function toValues(row: Record<string, unknown>) {
   return Object.fromEntries(KEYS.map((key) => [key, Boolean(row[key])]));
 }
 
+const permissionCache = new Map<
+  string,
+  { expires: number; values: Record<string, boolean> }
+>();
+
 export async function getRolePermissions(
   role: string,
 ): Promise<Record<string, boolean>> {
-  const row = await prisma.rolePermission.upsert({
-    where: { role },
-    update: role === "admin" ? { manageStore: true, manageBackup: true } : {},
-    create: { role, ...defaults(role) },
-  });
-  return toValues(row as unknown as Record<string, unknown>);
+  if (role === "admin") return defaults("admin");
+
+  const cached = permissionCache.get(role);
+  if (cached && cached.expires > Date.now()) return cached.values;
+
+  let row = await prisma.rolePermission.findUnique({ where: { role } });
+  if (!row) {
+    row = await prisma.rolePermission.create({
+      data: { role, ...defaults(role) },
+    });
+  }
+  const values = toValues(row as unknown as Record<string, unknown>);
+  permissionCache.set(role, { expires: Date.now() + 60_000, values });
+  return values;
 }
 
 export async function listRolePermissions() {
@@ -134,6 +147,7 @@ export async function updateRolePermissions(
     create: { role, ...defaults(role), ...data },
   });
 
+  permissionCache.delete(role);
   return {
     role: row.role,
     values: toValues(row as unknown as Record<string, unknown>),
