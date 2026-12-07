@@ -300,7 +300,18 @@ export function logActivity(
       req.body && typeof req.body === "object"
         ? (req.body as Record<string, unknown>)
         : {};
-    const { action, detail } = describeMutation(req.method, path, bodyData);
+    const described = describeMutation(req.method, path, bodyData);
+    const failed = res.statusCode >= 400;
+    const errorBody =
+      body && typeof body === "object"
+        ? (body as Record<string, unknown>)
+        : {};
+    const errorMessage =
+      text(errorBody.message) || text(errorBody.error) || `HTTP ${res.statusCode}`;
+    const action = failed ? `${described.action} failed` : described.action;
+    const detail = failed
+      ? [described.detail, errorMessage].filter(Boolean).join(" · ")
+      : described.detail;
     const entityId =
       text(bodyData.orderId) ||
       text(bodyData.userId) ||

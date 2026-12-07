@@ -371,11 +371,18 @@ export async function createSteadfastOrder(
       note: input.note ?? "",
     });
   } catch (error) {
+    const message = error instanceof Error ? error.message : "Booking failed";
     await prisma.courierBooking.updateMany({
       where: { invoice: input.invoice, status: "pending" },
+      data: { status: "failed", error: message },
+    });
+    await prisma.activityLog.create({
       data: {
-        status: "failed",
-        error: error instanceof Error ? error.message : "Booking failed",
+        actor: "System",
+        action: "SteadFast booking failed",
+        entity: "courier",
+        entityId: String(input.orderId ?? input.invoice),
+        meta: { detail: message, invoice: input.invoice },
       },
     });
     throw error;

@@ -2,6 +2,7 @@ import type { Request } from "express";
 import asyncHandler from "../../utils/asyncHandler";
 import { success } from "../../utils/apiResponse";
 import * as webhooksService from "./webhooks.service";
+import { prisma } from "../../prisma";
 
 export const wooWebhook = asyncHandler(async (req, res) => {
   const rawReq = req as Request & { rawBody?: string };
@@ -11,6 +12,25 @@ export const wooWebhook = asyncHandler(async (req, res) => {
   const signature = String(req.headers["x-wc-webhook-signature"] ?? "");
   const topic = String(req.headers["x-wc-webhook-topic"] ?? "order.updated");
 
-  const data = await webhooksService.handleWooWebhook(rawBody, signature, topic);
-  success(res, data);
+  try {
+    const data = await webhooksService.handleWooWebhook(
+      rawBody,
+      signature,
+      topic,
+    );
+    success(res, data);
+  } catch (error) {
+    await prisma.activityLog.create({
+      data: {
+        actor: "System",
+        action: "Woo webhook failed",
+        entity: "order",
+        meta: {
+          topic,
+          message: error instanceof Error ? error.message : "Webhook failed",
+        },
+      },
+    });
+    throw error;
+  }
 });

@@ -3,6 +3,7 @@ import { resolveIntegrationAvailability } from "../stores/stores.service";
 import { createAppError } from "../../middlewares/errorHandler";
 import { bookSteadfastForOrder } from "../courier/courier.service";
 import type { WooOrder } from "../../types";
+import { prisma } from "../../prisma";
 
 function validSignature(payload: string, signature: string, secret: string) {
   const expected = createHmac("sha256", secret)
@@ -54,6 +55,23 @@ export async function handleWooWebhook(
           error instanceof Error ? error.message : "SteadFast booking failed.",
       };
     }
+  }
+
+  if (
+    order.status === "processing" &&
+    !booking.booked &&
+    booking.reason &&
+    !booking.reason.toLowerCase().includes("already")
+  ) {
+    await prisma.activityLog.create({
+      data: {
+        actor: "System",
+        action: "Woo auto-book failed",
+        entity: "order",
+        entityId: String(order.id),
+        meta: { detail: booking.reason },
+      },
+    });
   }
 
   return { received: true, booking };
