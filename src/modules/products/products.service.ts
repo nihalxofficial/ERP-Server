@@ -355,7 +355,9 @@ function productPayload(input: ProductCreateInput | ProductUpdateInput) {
     payload.manage_stock = false;
   }
   if (input.description !== undefined) payload.description = input.description;
-  if (input.imageUrl !== undefined) {
+  if (input.imageId) {
+    payload.images = [{ id: input.imageId }];
+  } else if (input.imageUrl !== undefined) {
     payload.images = input.imageUrl.trim()
       ? [{ src: input.imageUrl.trim() }]
       : [];
@@ -408,7 +410,9 @@ export async function createProduct(
           item.low_stock_amount = threshold;
         }
       }
-      if (variant.imageUrl?.trim()) {
+      if (variant.imageId) {
+        item.image = { id: variant.imageId };
+      } else if (variant.imageUrl?.trim()) {
         item.image = { src: variant.imageUrl.trim() };
       }
       return item;
@@ -612,7 +616,9 @@ function variationPayload(input: ProductVariationInput, isCreate = false) {
   if (input.lowStockAmount !== undefined && input.manageStock !== false) {
     payload.low_stock_amount = input.lowStockAmount;
   }
-  if (input.imageUrl !== undefined) {
+  if (input.imageId) {
+    payload.image = { id: input.imageId };
+  } else if (input.imageUrl !== undefined) {
     const trimmed = input.imageUrl.trim();
     if (trimmed) {
       payload.image = { src: trimmed };

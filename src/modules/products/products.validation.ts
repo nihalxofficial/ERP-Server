@@ -35,6 +35,7 @@ export const createProductBodySchema = z.object({
   lowStockAmount: z.coerce.number().int().min(0).optional(),
   description: z.string().optional(),
   imageUrl: z.string().optional(),
+  imageId: z.coerce.number().int().positive().nullable().optional(),
   categoryIds: z.array(z.coerce.number().int().positive()).optional(),
   attributes: z
     .array(
@@ -61,6 +62,7 @@ export const createProductBodySchema = z.object({
         stockQuantity: z.coerce.number().int().min(0),
         lowStockAmount: z.coerce.number().int().min(0).optional(),
         imageUrl: z.string().optional(),
+        imageId: z.coerce.number().int().positive().nullable().optional(),
       }),
     )
     .optional(),
@@ -78,6 +80,7 @@ export const updateProductBodySchema = z.object({
   lowStockAmount: z.coerce.number().int().min(0).optional(),
   description: z.string().optional(),
   imageUrl: z.string().optional(),
+  imageId: z.coerce.number().int().positive().nullable().optional(),
   categoryIds: z.array(z.coerce.number().int().positive()).optional(),
   attributes: z
     .array(
@@ -127,6 +130,7 @@ export const variationBodySchema = z.object({
   stockQuantity: z.coerce.number().int().min(0).optional(),
   lowStockAmount: z.coerce.number().int().min(0).optional(),
   imageUrl: z.string().optional(),
+  imageId: z.coerce.number().int().positive().nullable().optional(),
 });
 
 export const categoryCreateBodySchema = z.object({

@@ -222,6 +222,7 @@ export interface ProductVariationInput {
   stockQuantity?: number;
   lowStockAmount?: number;
   imageUrl?: string;
+  imageId?: number | null;
 }
 
 export interface ProductStats {
@@ -252,6 +253,7 @@ interface ProductVariantCreateInput {
   stockQuantity: number;
   lowStockAmount?: number;
   imageUrl?: string;
+  imageId?: number | null;
 }
 
 export interface ProductCreateInput {
@@ -266,6 +268,7 @@ export interface ProductCreateInput {
   lowStockAmount?: number;
   description?: string;
   imageUrl?: string;
+  imageId?: number | null;
   categoryIds?: number[];
   attributes?: WooProductAttribute[];
   variants?: ProductVariantCreateInput[];
@@ -283,6 +286,7 @@ export interface ProductUpdateInput {
   lowStockAmount?: number;
   description?: string;
   imageUrl?: string;
+  imageId?: number | null;
   categoryIds?: number[];
   attributes?: WooProductAttribute[];
 }
