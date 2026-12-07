@@ -65,6 +65,7 @@ router.post(
 router.post(
   "/received",
   requirePermission("scanReceive"),
+  validateBody(courierReceivedBodySchema),
   courierController.createReceived,
 );
 
