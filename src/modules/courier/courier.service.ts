@@ -55,6 +55,17 @@ function metaValue(order: WooOrder, key: string): string {
     : "";
 }
 
+function normalizeBdPhone(raw?: string | null): string {
+  let digits = String(raw ?? "").replace(/\D/g, "");
+  if (digits.startsWith("880")) digits = digits.slice(3);
+  if (digits.length === 10 && digits.startsWith("1")) digits = `0${digits}`;
+  return digits;
+}
+
+function isValidBdPhone(phone: string): boolean {
+  return /^01\d{9}$/.test(phone);
+}
+
 function customerName(order: WooOrder): string {
   const billing = order.billing ?? order.shipping;
   const name = [billing?.first_name, billing?.last_name]
@@ -247,7 +258,7 @@ export async function getUnbookedWooOrders(): Promise<UnbookedWooOrder[]> {
         id: order.id,
         number: order.number || String(order.id),
         customerName: customerName(order),
-        phone: (order.billing?.phone ?? "").trim(),
+        phone: normalizeBdPhone(order.billing?.phone),
         address: customerAddress(order),
         codAmount:
           (order.payment_method ?? "").toLowerCase() === "cod"
