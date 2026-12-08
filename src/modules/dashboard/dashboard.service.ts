@@ -12,6 +12,7 @@ import {
   getSalesReport,
 } from "../../utils/woocommerce";
 import { resolveIntegrationAvailability } from "../stores/stores.service";
+import { createAppError } from "../../middlewares/errorHandler";
 import { prisma } from "../../prisma";
 import type {
   CourierTrendPoint,
@@ -790,7 +791,7 @@ export async function getSteadfastRangeSnapshot(
 ): Promise<SteadfastRangeSnapshot> {
   const availability = await resolveIntegrationAvailability();
   if (!availability.steadfastConfigured) {
-    throw new Error("SteadFast is not configured.");
+    throw createAppError("SteadFast is not configured.", 503);
   }
 
   const cached = sfRangeCache.get(rangeKey);
@@ -840,7 +841,7 @@ export async function getWooRangeSnapshot(
 ): Promise<WooRangeSnapshot> {
   const availability = await resolveIntegrationAvailability();
   if (!availability.wooConfigured) {
-    throw new Error("WooCommerce is not configured.");
+    throw createAppError("WooCommerce is not configured.", 503);
   }
 
   const cached = wooRangeCache.get(rangeKey);

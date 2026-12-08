@@ -1,5 +1,6 @@
 import { getCurrencyDisplay, getStoreTimeZone } from "../../config/env";
 import { normalizeBdState } from "../../config/bd-districts";
+import { createAppError } from "../../middlewares/errorHandler";
 import { prisma } from "../../prisma";
 import { bookSteadfastForOrder } from "../courier/courier.service";
 import {
@@ -546,7 +547,7 @@ export async function createOrderAssignment(
 ) {
   const assigneeId = String(input.assigneeId ?? "").trim();
   if (!assigneeId) {
-    throw new Error("Assignee is required.");
+    throw createAppError("Assignee is required.", 422);
   }
 
   const assignment = await prisma.orderAssignment.create({
@@ -577,7 +578,7 @@ export async function updateOrderAssignment(
 ) {
   const status = String(input.status ?? "").trim();
   if (!["assigned", "in_progress", "completed", "cancelled"].includes(status)) {
-    throw new Error("Invalid assignment status.");
+    throw createAppError("Invalid assignment status.", 422);
   }
 
   const assignment = await prisma.orderAssignment.update({

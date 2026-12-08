@@ -336,10 +336,11 @@ export async function createSteadfastOrder(
     select: { consignmentId: true, trackingCode: true, status: true },
   });
   if (existing) {
-    throw new Error(
+    throw createAppError(
       `Invoice ${input.invoice} is already ${existing.status}${
         existing.consignmentId ? ` (${existing.consignmentId})` : ""
       }.`,
+      409,
     );
   }
 
@@ -407,7 +408,7 @@ export async function createSteadfastOrder(
       where: { invoice: input.invoice },
       data: { status: "failed", error: msg },
     });
-    throw new Error(`SteadFast booking failed: ${msg}`);
+    throw createAppError(`SteadFast booking failed: ${msg}`, 502);
   }
 
   await prisma.courierBooking.update({
@@ -606,10 +607,11 @@ export async function bookSteadfastForOrder(
       ],
     });
   } catch (error) {
-    throw new Error(
+    throw createAppError(
       `Booked consignment ${booking.consignmentId}, but could not save it to the order: ${
         error instanceof Error ? error.message : String(error)
       }`,
+      502,
     );
   }
 

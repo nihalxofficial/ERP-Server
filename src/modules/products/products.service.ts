@@ -716,7 +716,7 @@ export async function bulkUpdateProductStock(input: ProductBulkStockInput) {
       try {
         const product = await getProductById(id);
         if (product.type === "variable") {
-          throw new Error("Variable products manage stock per variation.");
+          throw createAppError("Variable products manage stock per variation.", 422);
         }
         const current = Number(product.stock_quantity ?? 0);
         const next =
@@ -725,7 +725,7 @@ export async function bulkUpdateProductStock(input: ProductBulkStockInput) {
             : input.action === "add"
               ? current + input.quantity
               : current - input.quantity;
-        if (next < 0) throw new Error("Stock cannot become negative.");
+        if (next < 0) throw createAppError("Stock cannot become negative.", 422);
         await updateProduct(id, { manageStock: true, stockQuantity: next }, true);
         await recordStockMovement({
           productId: id,

@@ -4,11 +4,17 @@ import { prisma } from "../prisma";
 
 export interface AppError extends Error {
   status?: number;
+  details?: unknown;
 }
 
-export function createAppError(message: string, status = 500): AppError {
+export function createAppError(
+  message: string,
+  status = 500,
+  details?: unknown,
+): AppError {
   const err = new Error(message) as AppError;
   err.status = status;
+  if (details !== undefined) err.details = details;
   return err;
 }
 
@@ -62,10 +68,14 @@ const errorHandler = async (
   }
 
   console.error(err.message);
-  res.status(err.status || 500).json({
+  const payload: { success: false; message: string; details?: unknown } = {
     success: false,
     message: err.status ? err.message : "Internal server error",
-  });
+  };
+  if (err.status && err.details !== undefined) {
+    payload.details = err.details;
+  }
+  res.status(err.status || 500).json(payload);
 };
 
 export default errorHandler;

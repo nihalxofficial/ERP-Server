@@ -1,5 +1,6 @@
 import { Buffer } from "node:buffer";
 import type { WooCommerceConfig } from "../config/env";
+import { createAppError } from "../middlewares/errorHandler";
 import { resolveWooCommerceConfig } from "../modules/stores/stores.service";
 import { serverFetch } from "./http";
 import type {
@@ -106,7 +107,7 @@ export async function getSalesReport(
   }
 
   if (!report) {
-    throw new Error("WooCommerce returned an empty sales report.");
+    throw createAppError("WooCommerce returned an empty sales report.", 502);
   }
 
   const totals: SalesReport["totals"] = {};
@@ -209,8 +210,9 @@ export async function getProductsPage(options: {
 
   if (!response.ok) {
     const message = await response.text();
-    throw new Error(
+    throw createAppError(
       `WooCommerce products request failed (${response.status}): ${message.slice(0, 200)}`,
+      502,
     );
   }
 
@@ -317,8 +319,9 @@ export async function getOrdersPage(options: {
   );
   if (!response.ok) {
     const message = await response.text();
-    throw new Error(
+    throw createAppError(
       `WooCommerce orders request failed (${response.status}): ${message.slice(0, 200)}`,
+      502,
     );
   }
 

@@ -1,4 +1,5 @@
 import { prisma } from "../../prisma";
+import { createAppError } from "../../middlewares/errorHandler";
 
 const PERMISSIONS = [
   { key: "viewDashboard", label: "View Dashboard" },
@@ -128,10 +129,13 @@ export async function updateRolePermissions(
   values: Record<string, boolean>,
 ) {
   if (!["admin", "employee", "user"].includes(role)) {
-    throw new Error("Invalid role.");
+    throw createAppError("Invalid role.", 422);
   }
   if (role === "admin" && values.managePermissions === false) {
-    throw new Error("Admin cannot remove managePermissions from itself.");
+    throw createAppError(
+      "Admin cannot remove managePermissions from itself.",
+      400,
+    );
   }
 
   const data = Object.fromEntries(

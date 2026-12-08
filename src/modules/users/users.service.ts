@@ -183,7 +183,7 @@ export async function updateUserDetails(
     data.employeeCode = input.employeeCode.trim() || null;
   if (input.status !== undefined) {
     if (!["active", "suspended"].includes(input.status)) {
-      throw new Error("Invalid account status.");
+      throw createAppError("Invalid account status.", 422);
     }
     data.status = input.status;
   }
@@ -316,7 +316,9 @@ export async function createTask(input: {
   createdByRole?: string;
 }) {
   const title = String(input.title ?? "").trim();
-  if (!title || !input.userId) throw new Error("Task title and assignee are required.");
+  if (!title || !input.userId) {
+    throw createAppError("Task title and assignee are required.", 422);
+  }
   const task = await prisma.employeeTask.create({
     data: {
       userId: input.userId,
@@ -336,7 +338,7 @@ export async function updateTaskStatus(
   actor?: { id: string; role: string },
 ) {
   if (!["todo", "in_progress", "done", "cancelled"].includes(status)) {
-    throw new Error("Invalid task status.");
+    throw createAppError("Invalid task status.", 422);
   }
 
   const existing = await prisma.employeeTask.findUnique({ where: { id } });
