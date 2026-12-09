@@ -1,4 +1,5 @@
 import type { SteadfastConfig } from "../config/env";
+import { createAppError } from "../middlewares/errorHandler";
 import { resolveSteadfastConfig } from "../modules/stores/stores.service";
 import { serverFetch } from "./http";
 import type {
@@ -143,10 +144,31 @@ export async function getSteadfastTrackingStatus(
         ? `/status_by_invoice/${encoded}`
         : `/status_by_trackingcode/${encoded}`;
 
-  const data = await serverFetch<Record<string, unknown>>(
-    `${baseUrl(config)}${path}`,
-    { headers: headers(config) },
-  );
+  let data: Record<string, unknown>;
+  try {
+    data = await serverFetch<Record<string, unknown>>(
+      `${baseUrl(config)}${path}`,
+      { headers: headers(config) },
+    );
+  } catch (error) {
+    const label =
+      mode === "cid"
+        ? "Consignment ID"
+        : mode === "invoice"
+          ? "Invoice / Order #"
+          : "Tracking Code";
+    const msg = error instanceof Error ? error.message : "";
+    if (/404|401|400|not found|invalid|unauthorized/i.test(msg)) {
+      throw createAppError(
+        `No parcel found for ${label} "${query.trim()}". Please check the value and try again.`,
+        404,
+      );
+    }
+    throw createAppError(
+      msg || `Unable to look up ${label} "${query.trim()}" on SteadFast.`,
+      502,
+    );
+  }
 
   let steps: SteadfastTrackingStep[] = [];
   if (mode === "invoice") {

@@ -18,7 +18,11 @@ export async function serverFetch<T>(
         ? String(data.message).trim()
         : "";
     const status =
-      response.status >= 400 && response.status < 500 ? response.status : 502;
+      response.status === 401 || response.status === 403
+        ? 502
+        : response.status >= 400 && response.status < 500
+          ? response.status
+          : 502;
     const message = /invalid or duplicated sku/i.test(rawMessage)
       ? "This SKU is already in use by another product or variation. Use a unique SKU or leave it blank."
       : rawMessage || `Request failed (HTTP ${response.status}).`;
