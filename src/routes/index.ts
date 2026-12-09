@@ -61,13 +61,9 @@ router.use("/expenses", expensesRoutes);
 router.use("/inventory", inventoryRoutes);
 router.use("/reminders", requirePermission("manageReminders"), remindersRoutes);
 router.use("/settings", settingsRoutes);
-router.use("/stores", requirePermission("manageStore"), storesRoutes);
-router.use("/backups", requirePermission("manageBackup"), backupsRoutes);
-router.use(
-  "/permissions",
-  requirePermission("managePermissions"),
-  permissionsRoutes,
-);
+router.use("/stores", requireRole("admin"), storesRoutes);
+router.use("/backups", requireRole("admin"), backupsRoutes);
+router.use("/permissions", requireRole("admin"), permissionsRoutes);
 router.use("/uploads", requirePermission("manageProduct"), uploadsRoutes);
 router.use("/users", usersRoutes);
 router.use("/activity", requirePermission("viewActivity"), activityRoutes);

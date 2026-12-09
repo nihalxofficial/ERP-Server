@@ -30,11 +30,7 @@ const PERMISSIONS = [
   { key: "manageExpense", label: "Manage Expenses" },
   { key: "deleteExpense", label: "Delete Expense" },
   { key: "viewReports", label: "View Reports" },
-  { key: "manageEmployees", label: "Manage Employees" },
-  { key: "managePermissions", label: "Manage Permissions" },
   { key: "viewActivity", label: "View Activity Log" },
-  { key: "manageBackup", label: "Manage Backup" },
-  { key: "manageStore", label: "Manage Stores" },
 ] as const;
 
 export type PermissionKey = (typeof PERMISSIONS)[number]["key"];
@@ -60,10 +56,6 @@ function defaults(role: string): Record<string, boolean> {
     for (const key of KEYS) {
       values[key] = !key.startsWith("delete");
     }
-    values.managePermissions = false;
-    values.manageEmployees = false;
-    values.manageBackup = false;
-    values.manageStore = false;
   }
 
   return values;
@@ -73,8 +65,7 @@ async function ensureDefaults() {
   for (const role of ["admin", "employee", "user"]) {
     await prisma.rolePermission.upsert({
       where: { role },
-      update:
-        role === "admin" ? { manageStore: true, manageBackup: true } : {},
+      update: {},
       create: { role, ...defaults(role) },
     });
   }
@@ -130,12 +121,6 @@ export async function updateRolePermissions(
 ) {
   if (!["admin", "employee", "user"].includes(role)) {
     throw createAppError("Invalid role.", 422);
-  }
-  if (role === "admin" && values.managePermissions === false) {
-    throw createAppError(
-      "Admin cannot remove managePermissions from itself.",
-      400,
-    );
   }
 
   const data = Object.fromEntries(

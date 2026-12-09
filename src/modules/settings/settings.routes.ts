@@ -1,5 +1,5 @@
 import { Router } from "express";
-import { requirePermission } from "../../middlewares/auth";
+import { requirePermission, requireRole } from "../../middlewares/auth";
 import { validateBody } from "../../middlewares/validate";
 import * as settingsController from "./settings.controller";
 import { updateSettingsSchema } from "./settings.validation";
@@ -8,7 +8,7 @@ const router = Router();
 
 router.get(
   "/",
-  requirePermission("managePermissions"),
+  requireRole("admin"),
   settingsController.getSettings,
 );
 router.get(
@@ -18,7 +18,7 @@ router.get(
 );
 router.patch(
   "/",
-  requirePermission("managePermissions"),
+  requireRole("admin"),
   validateBody(updateSettingsSchema),
   settingsController.updateSettings,
 );

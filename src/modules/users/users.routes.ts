@@ -1,18 +1,18 @@
 import { Router } from "express";
-import { requirePermission } from "../../middlewares/auth";
+import { requirePermission, requireRole } from "../../middlewares/auth";
 import * as usersController from "./users.controller";
 
 const router = Router();
 
-router.get("/", requirePermission("manageEmployees"), usersController.listUsers);
+router.get("/", requireRole("admin"), usersController.listUsers);
 router.patch(
   "/:id/role",
-  requirePermission("manageEmployees"),
+  requireRole("admin"),
   usersController.updateUserRole,
 );
 router.patch(
   "/:id",
-  requirePermission("manageEmployees"),
+  requireRole("admin"),
   usersController.updateUserDetails,
 );
 
@@ -39,7 +39,7 @@ router.get(
 );
 router.post(
   "/tasks",
-  requirePermission("manageEmployees"),
+  requireRole("admin"),
   usersController.createTask,
 );
 router.patch(
