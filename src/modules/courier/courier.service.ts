@@ -601,10 +601,25 @@ export async function resendSteadfastOrder(
     }
 
     if (!isTerminalParcelStatus(status)) {
-      throw createAppError(
-        `Order #${input.orderId} already has an active SteadFast parcel (CID ${existing.consignmentId}). Create a return request or resolve it in the SteadFast dashboard before resending.`,
-        409,
-      );
+      const reason = `Order #${input.orderId} already has an active SteadFast parcel (CID ${existing.consignmentId}). Create a return request or resolve it in the SteadFast dashboard before resending.`;
+
+      await prisma.activityLog.create({
+        data: {
+          actor: "System",
+          action: "Parcel resend blocked",
+          entity: "courier",
+          entityId: String(input.orderId),
+          meta: {
+            orderId: input.orderId,
+            invoice: input.invoice,
+            oldConsignmentId: existing.consignmentId,
+            oldStatus: status || "unknown",
+            reason,
+          },
+        },
+      });
+
+      throw createAppError(reason, 409);
     }
 
     await prisma.courierBooking.update({
@@ -614,6 +629,23 @@ export async function resendSteadfastOrder(
   }
 
   const booking = await createSteadfastOrder(input);
+
+  await prisma.activityLog.create({
+    data: {
+      actor: "System",
+      action: "Parcel resent",
+      entity: "courier",
+      entityId: String(input.orderId),
+      meta: {
+        orderId: input.orderId,
+        invoice: input.invoice,
+        oldConsignmentId: existing?.consignmentId ?? null,
+        oldStatus: existing?.lastStatus ?? null,
+        newConsignmentId: booking.consignmentId,
+        trackingCode: booking.trackingCode,
+      },
+    },
+  });
 
   if (input.orderId && booking.consignmentId) {
     try {

@@ -137,6 +137,18 @@ export async function updateRolePermissions(
   });
 
   permissionCache.delete(role);
+
+  const changed = Object.keys(data);
+  await prisma.activityLog.create({
+    data: {
+      actor: "Admin",
+      action: "Role permissions updated",
+      entity: "setting",
+      entityId: role,
+      meta: { role, changed },
+    },
+  });
+
   return {
     role: row.role,
     values: toValues(row as unknown as Record<string, unknown>),
