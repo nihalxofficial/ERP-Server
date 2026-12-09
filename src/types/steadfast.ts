@@ -142,6 +142,7 @@ export interface SteadfastCreateOrderInput {
   codAmount: number;
   note?: string;
   orderId?: number;
+  originalInvoice?: string;
 }
 
 export interface SteadfastCreateOrderResult {

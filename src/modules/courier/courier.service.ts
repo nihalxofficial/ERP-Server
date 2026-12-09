@@ -575,8 +575,15 @@ export async function resendSteadfastOrder(
     throw createAppError("Order ID is required to resend a parcel.", 422);
   }
 
-  const existing = await prisma.courierBooking.findFirst({
-    where: { orderId: input.orderId, consignmentId: { not: null } },
+  const conditions: Array<Record<string, unknown>> = [
+    { orderId: input.orderId },
+  ];
+  if (input.originalInvoice?.trim()) {
+    conditions.push({ invoice: input.originalInvoice.trim() });
+  }
+
+  let existing = await prisma.courierBooking.findFirst({
+    where: { OR: conditions, consignmentId: { not: null } },
     orderBy: { updatedAt: "desc" },
     select: {
       id: true,
@@ -584,6 +591,20 @@ export async function resendSteadfastOrder(
       lastStatus: true,
     },
   });
+
+  if (!existing) {
+    try {
+      const wooOrder = await getOrderById(input.orderId);
+      const metaCid =
+        metaValue(wooOrder, CONSIGNMENT_META) ||
+        metaValue(wooOrder, "steadfast_consignment_id");
+      if (metaCid) {
+        existing = { id: 0, consignmentId: metaCid, lastStatus: null };
+      }
+    } catch {
+      // Woo metadata lookup is best-effort.
+    }
+  }
 
   if (existing) {
     let status = existing.lastStatus ?? "";
@@ -622,10 +643,12 @@ export async function resendSteadfastOrder(
       throw createAppError(reason, 409);
     }
 
-    await prisma.courierBooking.update({
-      where: { id: existing.id },
-      data: { status: "superseded" },
-    });
+    if (existing.id > 0) {
+      await prisma.courierBooking.update({
+        where: { id: existing.id },
+        data: { status: "superseded" },
+      });
+    }
   }
 
   const booking = await createSteadfastOrder(input);

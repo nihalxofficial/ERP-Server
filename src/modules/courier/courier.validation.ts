@@ -31,6 +31,7 @@ const singleBookSchema = z.object({
   codAmount: z.coerce.number().min(0, "COD amount must be zero or more."),
   note: z.string().optional(),
   orderId: z.coerce.number().int().positive().optional(),
+  originalInvoice: z.string().trim().max(100).optional(),
 });
 
 export const courierBookBodySchema = z.union([
