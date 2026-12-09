@@ -6,7 +6,5 @@ export const updateBackupScheduleSchema = z.object({
 });
 
 export const restoreSnapshotSchema = z.object({
-  version: z.literal(1),
-  exportedAt: z.string().optional(),
-  tables: z.record(z.string(), z.array(z.record(z.string(), z.unknown()))),
+  content: z.string().min(1, "Backup content is required."),
 });

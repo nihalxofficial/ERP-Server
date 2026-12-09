@@ -40,7 +40,9 @@ export const restoreBackup = asyncHandler(async (req, res) => {
 });
 
 export const restoreBackupFile = asyncHandler(async (req, res) => {
-  const data = await backupsService.restoreFromSnapshot(req.body);
+  const data = await backupsService.restoreFromContent(
+    String(req.body?.content ?? ""),
+  );
   success(res, data);
 });
 

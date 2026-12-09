@@ -1,4 +1,4 @@
-import { gunzipSync, gzipSync } from "node:zlib";
+import { decryptSecret, encryptSecret } from "../../utils/crypto";
 import { createAppError } from "../../middlewares/errorHandler";
 import { prisma } from "../../prisma";
 import { invalidateStoreCache } from "../stores/stores.service";
@@ -225,7 +225,6 @@ export async function createBackup(
       courierBookings,
       users,
       accounts,
-      sessions,
       activityLogs,
     ] = await Promise.all([
       prisma.store.findMany(),
@@ -253,7 +252,6 @@ export async function createBackup(
       prisma.courierBooking.findMany(),
       prisma.user.findMany(),
       prisma.account.findMany(),
-      prisma.session.findMany(),
       prisma.activityLog.findMany({ orderBy: { id: "desc" } }),
     ]);
 
@@ -283,7 +281,6 @@ export async function createBackup(
       courierBookings,
       users,
       accounts,
-      sessions,
       activityLogs,
     };
 
@@ -299,7 +296,9 @@ export async function createBackup(
     };
 
     const jsonText = JSON.stringify(snapshot, null, 2);
-    const compressed = gzipSync(Buffer.from(jsonText, "utf8"));
+    const encrypted = encryptSecret(jsonText);
+    const payload = Buffer.from(encrypted, "utf8");
+    const compressed = payload;
 
     const created = await prisma.backupLog.create({
       data: {
@@ -353,11 +352,11 @@ export async function downloadBackup(id: number): Promise<{
     throw createAppError("Backup snapshot not found.", 404);
   }
 
-  const content = gunzipSync(Buffer.from(row.payload)).toString("utf8");
+  const content = Buffer.from(row.payload).toString("utf8");
   return {
-    fileName: row.fileName || `erp-backup-${row.id}.json`,
+    fileName: `${row.fileName || `erp-backup-${row.id}.json`}.enc`,
     content,
-    size: Buffer.byteLength(content, "utf8"),
+    size: row.size ?? Buffer.byteLength(content, "utf8"),
   };
 }
 
@@ -541,10 +540,30 @@ export async function restoreFromSnapshot(
   return { restoredRecords };
 }
 
+export async function restoreFromContent(content: string) {
+  const trimmed = content.trim();
+  if (!trimmed) {
+    throw createAppError("Backup content is empty.", 422);
+  }
+
+  let jsonText = trimmed;
+  if (trimmed.startsWith("enc:")) {
+    jsonText = decryptSecret(trimmed);
+  }
+
+  let snapshot: BackupSnapshot;
+  try {
+    snapshot = JSON.parse(jsonText) as BackupSnapshot;
+  } catch {
+    throw createAppError("Invalid backup file content.", 422);
+  }
+
+  return restoreFromSnapshot(snapshot);
+}
+
 export async function restoreBackupById(id: number) {
   const downloaded = await downloadBackup(id);
-  const snapshot = JSON.parse(downloaded.content) as BackupSnapshot;
-  return restoreFromSnapshot(snapshot);
+  return restoreFromContent(downloaded.content);
 }
 
 export async function runScheduledBackupIfDue(): Promise<{
