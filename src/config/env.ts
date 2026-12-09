@@ -81,6 +81,10 @@ export function getSteadfastPickupAddressId(): number {
   return Number.isInteger(value) && value > 0 ? value : 1;
 }
 
+export function getSteadfastWebhookToken(): string | null {
+  return read("STEADFAST_WEBHOOK_TOKEN") ?? null;
+}
+
 export function getSteadfastConfig(): SteadfastConfig {
   const status = getSteadfastStatus();
 

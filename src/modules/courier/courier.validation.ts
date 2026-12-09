@@ -30,6 +30,7 @@ const singleBookSchema = z.object({
   recipientAddress: z.string().trim().min(1, "Recipient address is required."),
   codAmount: z.coerce.number().min(0, "COD amount must be zero or more."),
   note: z.string().optional(),
+  orderId: z.coerce.number().int().positive().optional(),
 });
 
 export const courierBookBodySchema = z.union([

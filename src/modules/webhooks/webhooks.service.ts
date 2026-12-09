@@ -1,7 +1,9 @@
-import { createHmac, timingSafeEqual } from "node:crypto";
+import { createHash, createHmac, timingSafeEqual } from "node:crypto";
+import { getSteadfastWebhookToken } from "../../config/env";
 import { resolveIntegrationAvailability } from "../stores/stores.service";
 import { createAppError } from "../../middlewares/errorHandler";
 import { bookSteadfastForOrder } from "../courier/courier.service";
+import { wooWrite } from "../../utils/woocommerce";
 import type { WooOrder } from "../../types";
 import { prisma } from "../../prisma";
 
@@ -10,6 +12,19 @@ function validSignature(payload: string, signature: string, secret: string) {
     .update(payload)
     .digest("base64");
   const left = Buffer.from(signature);
+  const right = Buffer.from(expected);
+
+  return left.length === right.length && timingSafeEqual(left, right);
+}
+
+function validSteadfastSignature(
+  payload: string,
+  signature: string,
+  token: string,
+) {
+  const provided = signature.trim().replace(/^sha256=/i, "");
+  const expected = createHmac("sha256", token).update(payload).digest("hex");
+  const left = Buffer.from(provided);
   const right = Buffer.from(expected);
 
   return left.length === right.length && timingSafeEqual(left, right);
@@ -75,4 +90,118 @@ export async function handleWooWebhook(
   }
 
   return { received: true, booking };
+}
+
+export async function handleSteadfastWebhook(
+  rawBody: string,
+  signature: string,
+  idempotencyKey: string,
+) {
+  const token = getSteadfastWebhookToken();
+  if (!token) {
+    throw createAppError("STEADFAST_WEBHOOK_TOKEN is not configured.", 503);
+  }
+
+  if (!signature || !validSteadfastSignature(rawBody, signature, token)) {
+    throw createAppError("Invalid SteadFast webhook signature.", 401);
+  }
+
+  let payload: Record<string, unknown>;
+  try {
+    payload = JSON.parse(rawBody) as Record<string, unknown>;
+  } catch {
+    throw createAppError("Invalid JSON body.", 400);
+  }
+
+  const notificationType =
+    String(payload.notification_type ?? payload.event ?? "unknown").trim() ||
+    "unknown";
+  const dedupeKey =
+    idempotencyKey.trim() ||
+    createHash("sha256").update(rawBody).digest("hex");
+
+  const duplicate = await prisma.activityLog.findFirst({
+    where: { action: "SteadFast webhook", entityId: dedupeKey },
+    select: { id: true },
+  });
+  if (duplicate) {
+    return { received: true, duplicate: true, notificationType };
+  }
+
+  const invoice = String(payload.invoice ?? "").trim();
+  const consignmentId = payload.consignment_id
+    ? String(payload.consignment_id)
+    : payload.cid
+      ? String(payload.cid)
+      : "";
+  const trackingCode = payload.tracking_code
+    ? String(payload.tracking_code)
+    : "";
+  const status = String(
+    payload.delivery_status ?? payload.status ?? payload.tracking_status ?? "",
+  ).trim();
+
+  const deliveryEvent = [
+    "delivery_status",
+    "tracking_update",
+    "consignment_update",
+    "cancel_request",
+  ].includes(notificationType);
+
+  let matched = false;
+
+  if (deliveryEvent && (invoice || consignmentId)) {
+    const booking = await prisma.courierBooking.findFirst({
+      where: invoice ? { invoice } : { consignmentId },
+      select: { id: true, orderId: true },
+    });
+
+    if (booking) {
+      matched = true;
+      await prisma.courierBooking.update({
+        where: { id: booking.id },
+        data: {
+          ...(consignmentId ? { consignmentId } : {}),
+          ...(trackingCode ? { trackingCode } : {}),
+          ...(status ? { lastStatus: status } : {}),
+          lastSyncedAt: new Date(),
+        },
+      });
+
+      if (booking.orderId && (status || trackingCode)) {
+        try {
+          await wooWrite(`/orders/${booking.orderId}`, "PUT", {
+            meta_data: [
+              ...(status
+                ? [{ key: "_steadfast_status", value: status }]
+                : []),
+              ...(trackingCode
+                ? [{ key: "_steadfast_tracking_code", value: trackingCode }]
+                : []),
+            ],
+          });
+        } catch {
+          // The webhook is still valid even if the Woo metadata sync fails.
+        }
+      }
+    }
+  }
+
+  await prisma.activityLog.create({
+    data: {
+      actor: "SteadFast",
+      action: "SteadFast webhook",
+      entity: "courier",
+      entityId: dedupeKey,
+      meta: {
+        notificationType,
+        invoice: invoice || null,
+        consignmentId: consignmentId || null,
+        status: status || null,
+        matched,
+      },
+    },
+  });
+
+  return { received: true, notificationType, matched };
 }

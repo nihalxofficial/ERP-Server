@@ -300,31 +300,61 @@ export async function getUnbookedWooOrders(): Promise<UnbookedWooOrder[]> {
   const availability = await resolveIntegrationAvailability();
   if (!availability.wooConfigured) return [];
 
-  try {
-    const { orders } = await getOrdersPage({
-      page: 1,
-      perPage: 50,
-      status: "processing",
-    });
+  const perPage = 100;
+  const maxPages = 10;
+  const maxResults = 500;
+  const results: UnbookedWooOrder[] = [];
 
-    return orders
-      .filter(
-        (order) =>
-          !metaValue(order, CONSIGNMENT_META) &&
-          !metaValue(order, "steadfast_consignment_id"),
-      )
-      .map((order) => ({
-        id: order.id,
-        number: order.number || String(order.id),
-        customerName: customerName(order),
-        phone: normalizeBdPhone(order.billing?.phone),
-        address: customerAddress(order),
-        codAmount:
-          (order.payment_method ?? "").toLowerCase() === "cod"
-            ? Number(order.total) || 0
-            : 0,
-        dateCreated: order.date_created,
-      }));
+  try {
+    for (let page = 1; page <= maxPages; page++) {
+      const { orders } = await getOrdersPage({
+        page,
+        perPage,
+        status: "processing",
+      });
+      if (orders.length === 0) break;
+
+      const invoices = orders.map((order) => order.number || String(order.id));
+      const bookedClaims = invoices.length
+        ? await prisma.courierBooking.findMany({
+            where: {
+              invoice: { in: invoices },
+              consignmentId: { not: null },
+            },
+            select: { invoice: true },
+          })
+        : [];
+      const bookedInvoices = new Set(
+        bookedClaims.map((claim) => claim.invoice),
+      );
+
+      for (const order of orders) {
+        if (results.length >= maxResults) break;
+
+        const invoice = order.number || String(order.id);
+        if (metaValue(order, CONSIGNMENT_META)) continue;
+        if (metaValue(order, "steadfast_consignment_id")) continue;
+        if (bookedInvoices.has(invoice)) continue;
+
+        results.push({
+          id: order.id,
+          number: invoice,
+          customerName: customerName(order),
+          phone: normalizeBdPhone(order.billing?.phone),
+          address: customerAddress(order),
+          codAmount:
+            (order.payment_method ?? "").toLowerCase() === "cod"
+              ? Number(order.total) || 0
+              : 0,
+          dateCreated: order.date_created,
+        });
+      }
+
+      if (results.length >= maxResults) break;
+      if (orders.length < perPage) break;
+    }
+
+    return results;
   } catch {
     return [];
   }
@@ -440,6 +470,19 @@ export async function createSteadfastOrder(
 export async function createSteadfastBulkOrders(
   items: SteadfastCreateOrderInput[],
 ) {
+  if (items.length > 500) {
+    throw createAppError("Provide at most 500 parcels.", 422);
+  }
+
+  type BulkPayload = {
+    invoice: string;
+    recipient_name: string;
+    recipient_phone: string;
+    recipient_address: string;
+    cod_amount: number;
+    note?: string;
+  };
+
   const results: Array<{
     invoice: string;
     status: string;
@@ -448,26 +491,209 @@ export async function createSteadfastBulkOrders(
     error?: string;
   }> = [];
 
+  const invoices = items
+    .map((item) => item.invoice.trim())
+    .filter(Boolean);
+
+  const existing = invoices.length
+    ? await prisma.courierBooking.findMany({
+        where: { invoice: { in: invoices } },
+        select: { invoice: true, status: true, consignmentId: true },
+      })
+    : [];
+
+  const retryable = new Set(
+    existing
+      .filter(
+        (row) =>
+          !row.consignmentId &&
+          (row.status === "failed" || row.status === "pending"),
+      )
+      .map((row) => row.invoice),
+  );
+
+  if (retryable.size > 0) {
+    await prisma.courierBooking.deleteMany({
+      where: { invoice: { in: Array.from(retryable) } },
+    });
+  }
+
+  const blocked = new Map(
+    existing
+      .filter((row) => !retryable.has(row.invoice))
+      .map((row) => [row.invoice, row]),
+  );
+
+  const pending: Array<{
+    item: SteadfastCreateOrderInput;
+    payload: BulkPayload;
+  }> = [];
+
   for (const item of items) {
-    try {
-      const booking = await createSteadfastOrder(item);
+    const invoice = item.invoice.trim();
+    if (!invoice) {
       results.push({
-        invoice: item.invoice,
-        status: "success",
-        consignmentId: booking.consignmentId,
-        trackingCode: booking.trackingCode,
-      });
-    } catch (error) {
-      results.push({
-        invoice: item.invoice,
+        invoice: "",
         status: "error",
-        error: error instanceof Error ? error.message : "Booking failed",
+        error: "Invoice is required.",
+      });
+      continue;
+    }
+
+    const already = blocked.get(invoice);
+    if (already) {
+      results.push({
+        invoice,
+        status: "error",
+        error: `Invoice ${invoice} is already ${already.status}.`,
+      });
+      continue;
+    }
+
+    const name = item.recipientName.trim();
+    const phone = normalizeBdPhone(item.recipientPhone);
+    const address = item.recipientAddress.trim();
+
+    if (!name) {
+      results.push({
+        invoice,
+        status: "error",
+        error: "Recipient name is required.",
+      });
+      continue;
+    }
+    if (!isValidBdPhone(phone)) {
+      results.push({
+        invoice,
+        status: "error",
+        error: "Recipient phone is invalid.",
+      });
+      continue;
+    }
+    if (!address) {
+      results.push({
+        invoice,
+        status: "error",
+        error: "Recipient address is required.",
+      });
+      continue;
+    }
+
+    pending.push({
+      item: { ...item, recipientPhone: phone },
+      payload: {
+        invoice: invoice.slice(0, 100),
+        recipient_name: name.slice(0, 100),
+        recipient_phone: phone.slice(0, 40),
+        recipient_address: address.slice(0, 490),
+        cod_amount: Math.max(0, Number(item.codAmount) || 0),
+        ...(item.note?.trim()
+          ? { note: item.note.trim().slice(0, 480) }
+          : {}),
+      },
+    });
+  }
+
+  if (pending.length === 0) {
+    return {
+      total: items.length,
+      succeeded: 0,
+      failed: items.length,
+      results,
+    };
+  }
+
+  await prisma.courierBooking.createMany({
+    data: pending.map(({ item, payload }) => ({
+      invoice: payload.invoice,
+      orderId: item.orderId ?? null,
+      status: "pending",
+    })),
+    skipDuplicates: true,
+  });
+
+  let response: { data?: unknown };
+  try {
+    response = await steadfastWrite<{ data?: unknown }>(
+      "/create_order/bulk-order/extended",
+      { data: pending.map(({ payload }) => payload) },
+    );
+  } catch (error) {
+    const message =
+      error instanceof Error ? error.message : "Bulk booking failed.";
+    await prisma.courierBooking.updateMany({
+      where: {
+        invoice: { in: pending.map(({ payload }) => payload.invoice) },
+        consignmentId: null,
+      },
+      data: { status: "failed", error: message },
+    });
+    throw error;
+  }
+
+  const rows = Array.isArray(response.data) ? response.data : [];
+  const byInvoice = new Map<string, Record<string, unknown>>();
+
+  for (const row of rows) {
+    if (!row || typeof row !== "object") continue;
+    const record = row as Record<string, unknown>;
+    const invoice = String(record.invoice ?? "").trim();
+    if (invoice) byInvoice.set(invoice, record);
+  }
+
+  for (const { payload } of pending) {
+    const invoice = payload.invoice;
+    const row = byInvoice.get(invoice);
+
+    if (!row) {
+      const error = "SteadFast did not return a result for this invoice.";
+      results.push({ invoice, status: "error", error });
+      await prisma.courierBooking.update({
+        where: { invoice },
+        data: { status: "failed", error },
+      });
+      continue;
+    }
+
+    const status = String(row.status ?? "").toLowerCase();
+    const errorValue = row.error;
+    const error = Array.isArray(errorValue)
+      ? errorValue.join(" ")
+      : String(errorValue ?? "").trim();
+    const consignmentId = row.consignment_id
+      ? String(row.consignment_id)
+      : "";
+    const trackingCode = row.tracking_code ? String(row.tracking_code) : "";
+
+    if (status === "success" && consignmentId) {
+      results.push({
+        invoice,
+        status: "success",
+        consignmentId,
+        trackingCode,
+      });
+      await prisma.courierBooking.update({
+        where: { invoice },
+        data: {
+          status: "booked",
+          consignmentId,
+          trackingCode: trackingCode || null,
+          error: null,
+          lastStatus: "in_review",
+        },
+      });
+    } else {
+      const message = error || "SteadFast rejected this parcel.";
+      results.push({ invoice, status: "error", error: message });
+      await prisma.courierBooking.update({
+        where: { invoice },
+        data: { status: "failed", error: message },
       });
     }
   }
 
   return {
-    total: results.length,
+    total: items.length,
     succeeded: results.filter((item) => item.status === "success").length,
     failed: results.filter((item) => item.status !== "success").length,
     results,

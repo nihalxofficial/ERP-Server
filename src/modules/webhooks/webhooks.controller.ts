@@ -34,3 +34,33 @@ export const wooWebhook = asyncHandler(async (req, res) => {
     throw error;
   }
 });
+
+export const steadfastWebhook = asyncHandler(async (req, res) => {
+  const rawReq = req as Request & { rawBody?: string };
+  const rawBody =
+    rawReq.rawBody ??
+    (typeof req.body === "string" ? req.body : JSON.stringify(req.body ?? {}));
+  const signature = String(req.headers["x-signature"] ?? "");
+  const idempotencyKey = String(req.headers["idempotency-key"] ?? "");
+
+  try {
+    const data = await webhooksService.handleSteadfastWebhook(
+      rawBody,
+      signature,
+      idempotencyKey,
+    );
+    success(res, data);
+  } catch (error) {
+    await prisma.activityLog.create({
+      data: {
+        actor: "System",
+        action: "SteadFast webhook failed",
+        entity: "courier",
+        meta: {
+          message: error instanceof Error ? error.message : "Webhook failed",
+        },
+      },
+    });
+    throw error;
+  }
+});
