@@ -47,6 +47,25 @@ function cleanMessage(value: unknown, depth = 0): string {
   return "";
 }
 
+function validationDetails(data: unknown): string {
+  if (!data || typeof data !== "object" || Array.isArray(data)) return "";
+
+  const errors = (data as Record<string, unknown>).errors;
+  if (!errors || typeof errors !== "object" || Array.isArray(errors)) return "";
+
+  const parts: string[] = [];
+  for (const [field, value] of Object.entries(
+    errors as Record<string, unknown>,
+  )) {
+    const message = cleanMessage(value);
+    if (!message) continue;
+    parts.push(`${field.replace(/_/g, " ")}: ${message}`);
+    if (parts.length >= 3) break;
+  }
+
+  return parts.join(" ");
+}
+
 function apiLevelError(
   data: unknown,
 ): { message: string; status: number } | null {
@@ -63,7 +82,7 @@ function apiLevelError(
 
   if (!failed) return null;
 
-  const message = cleanMessage(data);
+  const message = validationDetails(data) || cleanMessage(data);
   const statusCode =
     typeof status === "number" && status >= 400 ? status : undefined;
 
@@ -106,15 +125,21 @@ export async function serverFetch<T>(
 
   if (!response.ok) {
     const rawMessage = cleanMessage(data);
+    const generic = /given data was invalid/i.test(rawMessage);
+    const skuMessage = /invalid or duplicated sku/i.test(rawMessage)
+      ? "This SKU is already in use by another product or variation. Use a unique SKU or leave it blank."
+      : "";
+    const message =
+      validationDetails(data) ||
+      skuMessage ||
+      (generic ? "" : rawMessage) ||
+      fallbackMessage(response.status);
     const status =
       response.status === 401 || response.status === 403
         ? 502
         : response.status >= 400 && response.status < 500
           ? response.status
           : 502;
-    const message = /invalid or duplicated sku/i.test(rawMessage)
-      ? "This SKU is already in use by another product or variation. Use a unique SKU or leave it blank."
-      : rawMessage || fallbackMessage(response.status);
     throw createAppError(message, status);
   }
 

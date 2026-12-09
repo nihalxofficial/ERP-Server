@@ -1,4 +1,4 @@
-import { getCurrencyDisplay } from "../../config/env";
+import { getCurrencyDisplay, getSteadfastPickupAddressId } from "../../config/env";
 import { createAppError } from "../../middlewares/errorHandler";
 import { resolveIntegrationAvailability } from "../stores/stores.service";
 import { prisma } from "../../prisma";
@@ -22,6 +22,7 @@ import type {
   SteadfastParcelStateKey,
   SteadfastParcelStates,
   SteadfastPickupRequestInput,
+  SteadfastPickupRequestResult,
   SteadfastReturnRequestInput,
   SteadfastReturnRequestItem,
   UnbookedWooOrder,
@@ -605,22 +606,38 @@ export async function listPoliceStations() {
 
 export async function createSteadfastPickupRequest(
   input: SteadfastPickupRequestInput,
-): Promise<{ status: string; message: string }> {
+): Promise<SteadfastPickupRequestResult> {
   const data = await steadfastWrite<Record<string, unknown>>(
     "/create_pickup_request",
     {
       police_station_id: input.policeStationId,
+      address_id: input.addressId ?? getSteadfastPickupAddressId(),
       address: input.address.trim(),
       contact_number: input.contactNumber.trim(),
-      ...(input.addressId ? { address_id: input.addressId } : {}),
       ...(input.estimQty !== undefined ? { estim_qty: input.estimQty } : {}),
       ...(input.note?.trim() ? { note: input.note.trim() } : {}),
     },
   );
 
+  const record =
+    data.data && typeof data.data === "object" && !Array.isArray(data.data)
+      ? (data.data as Record<string, unknown>)
+      : {};
+  const pickupId = Number(record.id);
+  const statusValue = record.req_status ?? data.status;
+
   return {
-    status: String(data.status ?? "success"),
+    status:
+      typeof statusValue === "string" && statusValue.trim()
+        ? statusValue.trim()
+        : "pending",
     message: String(data.message ?? "Pickup request submitted."),
+    ...(Number.isFinite(pickupId) && pickupId > 0 ? { pickupId } : {}),
+    ...(record.created_at ? { createdAt: String(record.created_at) } : {}),
+    ...(record.estim_qty !== undefined
+      ? { estimQty: Number(record.estim_qty) }
+      : {}),
+    ...(record.note ? { note: String(record.note) } : {}),
   };
 }
 

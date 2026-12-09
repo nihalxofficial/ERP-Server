@@ -223,6 +223,16 @@ export interface SteadfastPoliceStationOption {
   id: number;
   name: string;
   district: string;
+  searchTags?: string;
+}
+
+export interface SteadfastPickupRequestResult {
+  status: string;
+  message: string;
+  pickupId?: number;
+  createdAt?: string;
+  estimQty?: number;
+  note?: string;
 }
 
 export interface UnbookedWooOrder {

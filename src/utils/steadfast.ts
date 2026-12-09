@@ -62,12 +62,17 @@ export async function getSteadfastPoliceStations(): Promise<
     status?: string;
     data?: Array<{
       name?: string;
-      policestations?: Array<{ id?: number; name?: string }>;
+      policestations?: Array<{
+        id?: number;
+        name?: string;
+        status?: number;
+        search_tags?: string | null;
+      }>;
     }>;
   }>(`${baseUrl(config)}/police_stations`, { headers: headers(config) });
 
   const districts = Array.isArray(data.data) ? data.data : [];
-  const options: SteadfastPoliceStationOption[] = [];
+  const byId = new Map<number, SteadfastPoliceStationOption>();
 
   for (const district of districts) {
     const districtName = String(district.name ?? "").trim();
@@ -75,13 +80,21 @@ export async function getSteadfastPoliceStations(): Promise<
     for (const station of district.policestations ?? []) {
       const id = Number(station.id);
       const name = String(station.name ?? "").trim();
-      if (!Number.isFinite(id) || id <= 0 || !name) continue;
+      const status = Number(station.status ?? 1);
+      if (!Number.isFinite(id) || id <= 0 || !name || status !== 1) continue;
+      if (/test/i.test(name)) continue;
+      if (byId.has(id)) continue;
 
-      options.push({ id, name, district: districtName });
+      byId.set(id, {
+        id,
+        name,
+        district: districtName,
+        searchTags: String(station.search_tags ?? "").trim(),
+      });
     }
   }
 
-  return options.sort(
+  return Array.from(byId.values()).sort(
     (a, b) =>
       a.district.localeCompare(b.district) || a.name.localeCompare(b.name),
   );

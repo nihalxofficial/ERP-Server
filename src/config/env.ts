@@ -76,6 +76,11 @@ export function getSteadfastStatus(): IntegrationStatus {
   return { configured: missing.length === 0, missing };
 }
 
+export function getSteadfastPickupAddressId(): number {
+  const value = Number(read("STEADFAST_PICKUP_ADDRESS_ID"));
+  return Number.isInteger(value) && value > 0 ? value : 1;
+}
+
 export function getSteadfastConfig(): SteadfastConfig {
   const status = getSteadfastStatus();
 
