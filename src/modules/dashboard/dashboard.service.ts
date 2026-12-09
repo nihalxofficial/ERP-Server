@@ -546,9 +546,6 @@ function buildSteadfastMetrics(
   const delivered = stats?.delivered.count ?? 0;
   const partial = stats?.partial.count ?? 0;
   const cancelled = stats?.cancelled.count ?? 0;
-  const resolved = delivered + partial + cancelled;
-  const successRate =
-    stats && resolved > 0 ? roundOne((delivered / resolved) * 100) : null;
 
   return [
     {
@@ -568,13 +565,6 @@ function buildSteadfastMetrics(
       value: stats ? delivered : null,
       subtitle: stats ? money(stats.delivered.cod_amount, currencySymbol) : undefined,
       note: `Delivered in ${range.label}.`,
-      tone: "emerald",
-    },
-    {
-      label: "Delivery Success",
-      value: successRate,
-      subtitle: successRate !== null ? `${successRate}%` : undefined,
-      note: `Delivered share of resolved parcels in ${range.label}.`,
       tone: "emerald",
     },
     {
