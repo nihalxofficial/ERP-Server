@@ -296,7 +296,7 @@ export async function getOrdersPage(options: {
   totalPages: number;
 }> {
   const config = await resolveWooCommerceConfig();
-  const perPage = Math.min(Math.max(options.perPage ?? 20, 1), 50);
+  const perPage = Math.min(Math.max(options.perPage ?? 20, 1), 100);
   const page = Math.max(options.page ?? 1, 1);
   const query = new URLSearchParams({
     per_page: String(perPage),
