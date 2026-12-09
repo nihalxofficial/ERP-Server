@@ -334,11 +334,28 @@ export async function getSteadfastTrackingStatus(
     }
   }
 
+  const rawDeliveryStatus = String(
+    data.delivery_status ?? "unknown",
+  );
+  const returnFromDelivery = /_return_/i.test(rawDeliveryStatus);
+  const deliveryStatus = returnFromDelivery
+    ? rawDeliveryStatus.startsWith("cancelled_return_")
+      ? "cancelled"
+      : rawDeliveryStatus.startsWith("partial_delivered_return_")
+        ? "partial_delivered"
+        : rawDeliveryStatus
+    : rawDeliveryStatus;
+  const returnStatus = returnFromDelivery
+    ? rawDeliveryStatus
+    : data.return_status
+      ? String(data.return_status)
+      : undefined;
+
   return {
     query: query.trim(),
     mode,
-    deliveryStatus: String(data.delivery_status ?? "unknown"),
-    returnStatus: data.return_status ? String(data.return_status) : undefined,
+    deliveryStatus,
+    returnStatus,
     consignmentId: data.consignment_id
       ? String(data.consignment_id)
       : undefined,
