@@ -57,12 +57,16 @@ export const createOrderNote = asyncHandler(async (req, res) => {
   success(res, data, 201);
 });
 
+export const refundOrder = asyncHandler(async (req, res) => {
+  const id = parseId(String(req.params.id));
+  const data = await ordersService.refundOrder(id, req.body);
+  success(res, data, 201);
+});
+
 export const getAssignments = asyncHandler(async (req, res) => {
   const id = parseId(String(req.params.id));
   success(res, await ordersService.listOrderAssignments(id));
-});
-
-export const createAssignment = asyncHandler(async (req, res) => {
+});export const createAssignment = asyncHandler(async (req, res) => {
   const id = parseId(String(req.params.id));
   const actor = (req as import("../../middlewares/auth").AuthenticatedRequest)
     .user!;

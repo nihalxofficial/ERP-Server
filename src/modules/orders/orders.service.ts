@@ -454,6 +454,33 @@ export async function createOrderNote(id: number, input: OrderNoteInput) {
   return note;
 }
 
+export async function refundOrder(
+  id: number,
+  input: { amount: number; reason?: string; apiRefund?: boolean },
+) {
+  const refund = await wooWrite<Record<string, unknown>>(
+    `/orders/${id}/refunds`,
+    "POST",
+    {
+      amount: input.amount.toFixed(2),
+      reason: input.reason?.trim() || "",
+      api_refund: input.apiRefund ?? true,
+    },
+  );
+
+  await recordOrderActivity(id, {
+    action: "refund_created",
+    detail: `Refund ${input.amount}${
+      input.reason ? ` — ${input.reason}` : ""
+    }${input.apiRefund === false ? " (manual, gateway not called)" : ""}.`,
+  });
+
+  return {
+    id: Number(refund.id) || 0,
+    amount: Number(refund.amount) || input.amount,
+  };
+}
+
 export async function reconcileWooOrders() {
   let checked = 0;
   let booked = 0;

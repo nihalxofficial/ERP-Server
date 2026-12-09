@@ -50,3 +50,9 @@ export const orderNoteBodySchema = z.object({
   note: z.string().trim().min(1, "Note is required."),
   customerNote: z.boolean().optional().default(false),
 });
+
+export const refundOrderBodySchema = z.object({
+  amount: z.coerce.number().positive("Refund amount must be greater than zero."),
+  reason: z.string().trim().max(200).optional(),
+  apiRefund: z.boolean().optional().default(true),
+});
