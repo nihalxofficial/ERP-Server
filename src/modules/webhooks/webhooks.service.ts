@@ -34,6 +34,7 @@ export async function handleWooWebhook(
   rawBody: string,
   signature: string,
   topic: string,
+  deliveryId = "",
 ) {
   const secret = (await resolveIntegrationAvailability()).webhookSecret;
   if (!secret) {
@@ -53,6 +54,18 @@ export async function handleWooWebhook(
 
   if (!["order.created", "order.updated", "order.deleted"].includes(topic)) {
     return { received: true, ignored: true };
+  }
+
+  const dedupeKey =
+    deliveryId.trim() ||
+    createHash("sha256").update(rawBody).digest("hex");
+
+  const duplicate = await prisma.activityLog.findFirst({
+    where: { action: "Woo webhook", entityId: dedupeKey },
+    select: { id: true },
+  });
+  if (duplicate) {
+    return { received: true, duplicate: true };
   }
 
   let booking: { booked: boolean; consignmentId?: string; reason?: string } = {
@@ -88,6 +101,22 @@ export async function handleWooWebhook(
       },
     });
   }
+
+  await prisma.activityLog.create({
+    data: {
+      actor: "WooCommerce",
+      action: "Woo webhook",
+      entity: "order",
+      entityId: dedupeKey,
+      meta: {
+        topic,
+        orderId: order.id,
+        status: order.status,
+        booked: booking.booked,
+        reason: booking.reason ?? null,
+      },
+    },
+  });
 
   return { received: true, booking };
 }

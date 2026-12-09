@@ -9,14 +9,18 @@ export const wooWebhook = asyncHandler(async (req, res) => {
   const rawBody =
     rawReq.rawBody ??
     (typeof req.body === "string" ? req.body : JSON.stringify(req.body ?? {}));
-  const signature = String(req.headers["x-wc-webhook-signature"] ?? "");
+const signature = String(req.headers["x-wc-webhook-signature"] ?? "");
   const topic = String(req.headers["x-wc-webhook-topic"] ?? "order.updated");
+  const deliveryId = String(
+    req.headers["x-wc-webhook-delivery-id"] ?? "",
+  );
 
   try {
     const data = await webhooksService.handleWooWebhook(
       rawBody,
       signature,
       topic,
+      deliveryId,
     );
     success(res, data);
   } catch (error) {
