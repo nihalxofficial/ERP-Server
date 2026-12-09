@@ -182,6 +182,7 @@ export interface CourierBookingRow {
   status: string;
   stateLabel: string;
   createdAt: string;
+  webhookStatus?: string;
 }
 
 export interface CourierBookingsPageData {

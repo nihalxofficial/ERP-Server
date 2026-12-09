@@ -275,6 +275,25 @@ export async function getSteadfastPaymentDetail(
 // GET /fraud_check/score/{phone} - customer delivery & cancellation history
 // POST /create_order/bulk-order/extended - book up to 500 parcels
 
+export function splitTrackingStatus(raw: string): {
+  deliveryStatus: string;
+  returnStatus?: string;
+} {
+  const returnFromDelivery = /_return_/i.test(raw);
+  const deliveryStatus = returnFromDelivery
+    ? raw.startsWith("cancelled_return_")
+      ? "cancelled"
+      : raw.startsWith("partial_delivered_return_")
+        ? "partial_delivered"
+        : raw
+    : raw;
+
+  return {
+    deliveryStatus: deliveryStatus || "unknown",
+    ...(returnFromDelivery ? { returnStatus: raw } : {}),
+  };
+}
+
 // GET /status_with_return_status_by_cid/{id} | /status_by_invoice/{invoice} | /status_by_trackingcode/{code}
 export async function getSteadfastTrackingStatus(
   mode: "cid" | "invoice" | "tracking",
@@ -334,19 +353,10 @@ export async function getSteadfastTrackingStatus(
     }
   }
 
-  const rawDeliveryStatus = String(
-    data.delivery_status ?? "unknown",
-  );
-  const returnFromDelivery = /_return_/i.test(rawDeliveryStatus);
-  const deliveryStatus = returnFromDelivery
-    ? rawDeliveryStatus.startsWith("cancelled_return_")
-      ? "cancelled"
-      : rawDeliveryStatus.startsWith("partial_delivered_return_")
-        ? "partial_delivered"
-        : rawDeliveryStatus
-    : rawDeliveryStatus;
-  const returnStatus = returnFromDelivery
-    ? rawDeliveryStatus
+  const rawDeliveryStatus = String(data.delivery_status ?? "unknown");
+  const split = splitTrackingStatus(rawDeliveryStatus);
+  const returnStatus = split.returnStatus
+    ? split.returnStatus
     : data.return_status
       ? String(data.return_status)
       : undefined;
@@ -354,7 +364,7 @@ export async function getSteadfastTrackingStatus(
   return {
     query: query.trim(),
     mode,
-    deliveryStatus,
+    deliveryStatus: split.deliveryStatus,
     returnStatus,
     consignmentId: data.consignment_id
       ? String(data.consignment_id)

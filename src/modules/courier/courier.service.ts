@@ -10,6 +10,7 @@ import {
   getSteadfastReturnRequestDetail,
   getSteadfastReturnRequests,
   getSteadfastTrackingStatus,
+  splitTrackingStatus,
   steadfastWrite,
 } from "../../utils/steadfast";
 import { getOrderById, getOrdersPage, wooWrite } from "../../utils/woocommerce";
@@ -24,8 +25,9 @@ import type {
   SteadfastParcelStates,
   SteadfastPickupRequestInput,
   SteadfastPickupRequestResult,
-  SteadfastReturnRequestInput,
+SteadfastReturnRequestInput,
   SteadfastReturnRequestItem,
+  SteadfastTrackingStep,
   UnbookedWooOrder,
   WooOrder,
   WooOrderMeta,
@@ -214,6 +216,35 @@ export async function reconcileCourierStatuses(limit = 20) {
   return { checked: bookings.length, updated, failed };
 }
 
+async function attachWebhookStatus(
+  rows: CourierBookingRow[],
+): Promise<CourierBookingRow[]> {
+  const ids = Array.from(
+    new Set(rows.map((row) => row.consignmentId).filter(Boolean)),
+  );
+  if (ids.length === 0) return rows;
+
+  try {
+    const claims = await prisma.courierBooking.findMany({
+      where: { consignmentId: { in: ids } },
+      select: { consignmentId: true, lastStatus: true },
+    });
+    const statusByConsignment = new Map(
+      claims.map((claim) => [
+        claim.consignmentId ?? "",
+        claim.lastStatus ?? "",
+      ]),
+    );
+
+    return rows.map((row) => {
+      const webhookStatus = statusByConsignment.get(row.consignmentId);
+      return webhookStatus ? { ...row, webhookStatus } : row;
+    });
+  } catch {
+    return rows;
+  }
+}
+
 export async function getCourierBookingsData(
   filter: CourierStateFilter = "all",
   page = 1,
@@ -240,7 +271,9 @@ export async function getCourierBookingsData(
     return {
       balance,
       states,
-      bookings: (list.data ?? []).map((item) => mapParcel(item, filter)),
+      bookings: await attachWebhookStatus(
+        (list.data ?? []).map((item) => mapParcel(item, filter)),
+      ),
       filter,
       page: list.meta?.current_page ?? page,
       totalPages: list.meta?.last_page ?? 1,
@@ -278,7 +311,9 @@ export async function getCourierBookingsData(
     }
   });
 
-  const combined = Array.from(combinedByConsignment.values());
+  const combined = await attachWebhookStatus(
+    Array.from(combinedByConsignment.values()),
+  );
 
   combined.sort(
     (a, b) => new Date(b.createdAt).getTime() - new Date(a.createdAt).getTime(),
@@ -365,7 +400,50 @@ export async function trackParcel(
   mode: "cid" | "invoice" | "tracking",
   q: string,
 ) {
-  return getSteadfastTrackingStatus(mode, q);
+  const query = q.trim();
+  const local = query
+    ? await prisma.courierBooking.findFirst({
+        where:
+          mode === "cid"
+            ? { consignmentId: query }
+            : mode === "invoice"
+              ? { invoice: query }
+              : { trackingCode: query },
+        select: {
+          invoice: true,
+          consignmentId: true,
+          trackingCode: true,
+          lastStatus: true,
+        },
+      })
+    : null;
+
+  if (local?.lastStatus) {
+    const split = splitTrackingStatus(local.lastStatus);
+    let steps: SteadfastTrackingStep[] = [];
+
+    if (mode === "invoice") {
+      try {
+        const live = await getSteadfastTrackingStatus("invoice", query);
+        steps = live.steps;
+      } catch {
+        steps = [];
+      }
+    }
+
+    return {
+      query,
+      mode,
+      deliveryStatus: split.deliveryStatus,
+      returnStatus: split.returnStatus,
+      consignmentId: local.consignmentId ?? undefined,
+      trackingCode: local.trackingCode ?? undefined,
+      invoice: local.invoice ?? undefined,
+      steps,
+    };
+  }
+
+  return getSteadfastTrackingStatus(mode, query);
 }
 
 export async function listReturnRequests(page = 1) {
