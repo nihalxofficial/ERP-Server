@@ -39,6 +39,13 @@ export const createReturn = asyncHandler(async (req, res) => {
   success(res, data, 201);
 });
 
+export const getReturnRequestDetail = asyncHandler(async (req, res) => {
+  const data = await courierService.getReturnRequestDetail(
+    String(req.params.id),
+  );
+  success(res, data);
+});
+
 export const getPoliceStations = asyncHandler(async (_req, res) => {
   const data = await courierService.listPoliceStations();
   success(res, data);

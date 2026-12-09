@@ -215,9 +215,36 @@ export interface SteadfastTrackingResult {
 export interface SteadfastReturnRequestItem {
   id: number;
   consignmentId: string;
+  invoice?: string;
+  trackingCode?: string;
   reason: string;
   status: string;
   createdAt: string;
+  updatedAt?: string;
+}
+
+export interface SteadfastReturnRequestParcel {
+  consignmentId: string;
+  invoice: string;
+  trackingCode: string;
+  recipientName: string;
+  recipientPhone: string;
+  recipientAddress: string;
+  codAmount: number;
+  deliveryStatus: string;
+  returnStatus: string;
+}
+
+export interface SteadfastReturnRequestDetail {
+  id: number;
+  consignmentId: string;
+  invoice: string;
+  trackingCode: string;
+  reason: string;
+  status: string;
+  createdAt: string;
+  updatedAt: string;
+  parcel: SteadfastReturnRequestParcel;
 }
 
 export interface SteadfastReturnRequestInput {

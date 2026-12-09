@@ -10,7 +10,9 @@ import type {
   SteadfastPaymentItem,
   SteadfastPaymentParcel,
   SteadfastPoliceStationOption,
+  SteadfastReturnRequestDetail,
   SteadfastReturnRequestItem,
+  SteadfastReturnRequestParcel,
   SteadfastStats,
   SteadfastTrackingResult,
   SteadfastTrackingStep,
@@ -355,9 +357,12 @@ export async function getSteadfastReturnRequests(
     data?: Array<{
       id?: number;
       consignment_id?: string | number;
+      invoice?: string | number;
+      tracking_code?: string;
       reason?: string;
       status?: string;
       created_at?: string;
+      updated_at?: string;
     }>;
   }>(`${baseUrl(config)}/get_return_requests?page=${page}`, {
     headers: headers(config),
@@ -366,10 +371,86 @@ export async function getSteadfastReturnRequests(
   return (data.data ?? []).map((item) => ({
     id: Number(item.id) || 0,
     consignmentId: String(item.consignment_id ?? ""),
+    invoice: item.invoice ? String(item.invoice) : undefined,
+    trackingCode: item.tracking_code ? String(item.tracking_code) : undefined,
     reason: item.reason ?? "-",
     status: item.status ?? "pending",
     createdAt: item.created_at ?? "",
+    updatedAt: item.updated_at ? String(item.updated_at) : undefined,
   }));
+}
+
+// GET /get_return_request/{id} - one return request with its parcel
+export async function getSteadfastReturnRequestDetail(
+  id: number | string,
+): Promise<SteadfastReturnRequestDetail> {
+  const numericId = String(id).replace(/\D/g, "");
+  if (!numericId) {
+    throw createAppError("Return request ID is invalid.", 422);
+  }
+
+  const config = await resolveSteadfastConfig();
+  const data = await serverFetch<Record<string, unknown>>(
+    `${baseUrl(config)}/get_return_request/${numericId}`,
+    { headers: headers(config) },
+  );
+
+  const root = asRecord(data) ?? {};
+  const nested = asRecord(root.data);
+  const nestedRequest = asRecord(nested?.return_request);
+  const record =
+    asRecord(root.return_request) ?? nestedRequest ?? nested ?? root;
+  const parcelRecord =
+    asRecord(record.parcel) ??
+    asRecord(record.consignment) ??
+    asRecord(record.order) ??
+    asRecord(record.parcel_data) ??
+    asRecord(record.consignment_data) ??
+    record;
+
+  const parcel: SteadfastReturnRequestParcel = {
+    consignmentId: asString(
+      parcelRecord.consignment_id ?? record.consignment_id,
+    ),
+    invoice: asString(parcelRecord.invoice ?? record.invoice),
+    trackingCode: asString(
+      parcelRecord.tracking_code ?? record.tracking_code,
+    ),
+    recipientName: asString(
+      parcelRecord.recipient_name ??
+        parcelRecord.customer_name ??
+        parcelRecord.name,
+    ),
+    recipientPhone: asString(
+      parcelRecord.recipient_phone ?? parcelRecord.phone,
+    ),
+    recipientAddress: asString(
+      parcelRecord.recipient_address ?? parcelRecord.address,
+    ),
+    codAmount: asNumber(parcelRecord.cod_amount ?? parcelRecord.cod),
+    deliveryStatus: asString(
+      parcelRecord.delivery_status ?? record.delivery_status,
+    ),
+    returnStatus: asString(
+      parcelRecord.return_status ?? record.return_status,
+    ),
+  };
+
+  return {
+    id: Number(record.id ?? numericId) || Number(numericId),
+    consignmentId: asString(
+      record.consignment_id ?? parcel.consignmentId,
+    ),
+    invoice: asString(record.invoice ?? parcel.invoice),
+    trackingCode: asString(
+      record.tracking_code ?? parcel.trackingCode,
+    ),
+    reason: asString(record.reason),
+    status: asString(record.status) || "pending",
+    createdAt: asString(record.created_at),
+    updatedAt: asString(record.updated_at),
+    parcel,
+  };
 }
 
 

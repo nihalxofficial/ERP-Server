@@ -37,6 +37,11 @@ router.get(
   validateQuery(courierReturnsQuerySchema),
   courierController.getReturns,
 );
+router.get(
+  "/returns/:id",
+  requirePermission("manageReturns"),
+  courierController.getReturnRequestDetail,
+);
 router.post(
   "/returns",
   requirePermission("manageReturns"),

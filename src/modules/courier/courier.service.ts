@@ -7,6 +7,7 @@ import {
   getSteadfastParcelsByState,
   getSteadfastParcelStates,
   getSteadfastPoliceStations,
+  getSteadfastReturnRequestDetail,
   getSteadfastReturnRequests,
   getSteadfastTrackingStatus,
   steadfastWrite,
@@ -369,6 +370,10 @@ export async function trackParcel(
 
 export async function listReturnRequests(page = 1) {
   return getSteadfastReturnRequests(page);
+}
+
+export async function getReturnRequestDetail(id: number | string) {
+  return getSteadfastReturnRequestDetail(id);
 }
 
 export async function createSteadfastOrder(
