@@ -3,6 +3,7 @@ import {
   getSteadfastParcelStates,
   getSteadfastParcelsByState,
   getSteadfastPayments,
+  getSteadfastReturnRequests,
   getSteadfastStats,
 } from "../../utils/steadfast";
 import {
@@ -538,6 +539,7 @@ function buildSteadfastMetrics(
   states: SteadfastParcelStates | null,
   stats: SteadfastStats | null,
   statsToday: SteadfastStats | null,
+  activeReturnRequests: number | null,
   range: DashboardRange,
   currencySymbol: string,
 ): SteadfastMetric[] {
@@ -601,6 +603,13 @@ function buildSteadfastMetrics(
       value: states ? states.delivery_processing.count : null,
       note: "Live delivery processing parcels.",
       tone: "amber",
+    },
+    {
+      label: "Active Returns",
+      value: activeReturnRequests,
+      subtitle: "Pending / processing",
+      note: "Active SteadFast return requests, including pending requests.",
+      tone: "rose",
     },
   ];
 }
@@ -963,6 +972,7 @@ export async function getDashboardData(
   let stats: SteadfastStats | null = null;
   let statsToday: SteadfastStats | null = null;
   let payments: SteadfastPaymentItem[] = [];
+  let activeReturnRequests: number | null = null;
   const parcelLists: Array<{
     state: SteadfastParcelStateKey;
     items: SteadfastParcelItem[];
@@ -982,6 +992,7 @@ export async function getDashboardData(
       getSteadfastStats(range.startDate, range.endDate),
       getSteadfastStats(todayKey, todayKey),
       getSteadfastPayments(),
+      getSteadfastReturnRequests(),
       ...stateKeys.map((state) => getSteadfastParcelsByState(state, 1)),
     ]);
 
@@ -991,6 +1002,7 @@ export async function getDashboardData(
       statsResult,
       todayResult,
       paymentsResult,
+      returnsResult,
       ...listResults
     ] = results;
 
@@ -1001,6 +1013,15 @@ export async function getDashboardData(
     statsToday = todayResult.status === "fulfilled" ? todayResult.value : null;
     payments =
       paymentsResult.status === "fulfilled" ? paymentsResult.value : [];
+    activeReturnRequests =
+      returnsResult.status === "fulfilled"
+        ? returnsResult.value.filter(
+            (item) =>
+              !["completed", "cancelled"].includes(
+                item.status.toLowerCase(),
+              ),
+          ).length
+        : null;
 
     if (balanceResult.status === "rejected") {
       warnings.push(`SF balance: ${errorMessage(balanceResult.reason)}`);
@@ -1016,6 +1037,9 @@ export async function getDashboardData(
     }
     if (paymentsResult.status === "rejected") {
       warnings.push(`SF payouts: ${errorMessage(paymentsResult.reason)}`);
+    }
+    if (returnsResult.status === "rejected") {
+      warnings.push(`SF return requests: ${errorMessage(returnsResult.reason)}`);
     }
 
     stateKeys.forEach((state, index) => {
@@ -1091,6 +1115,7 @@ export async function getDashboardData(
         parcelStates,
         stats,
         statsToday,
+        activeReturnRequests,
         range,
         currencySymbol,
       )

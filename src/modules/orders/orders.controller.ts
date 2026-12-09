@@ -25,16 +25,6 @@ export const getOrders = asyncHandler(async (req, res) => {
   success(res, data);
 });
 
-export const getOrderProducts = asyncHandler(async (_req, res) => {
-  const data = await ordersService.getOrderProducts();
-  success(res, data);
-});
-
-export const createOrder = asyncHandler(async (req, res) => {
-  const data = await ordersService.createOrder(req.body);
-  success(res, data, 201);
-});
-
 export const bulkUpdate = asyncHandler(async (req, res) => {
   const data = await ordersService.bulkUpdateOrders(req.body);
   success(res, data);

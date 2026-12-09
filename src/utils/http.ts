@@ -1,5 +1,89 @@
 import { createAppError } from "../middlewares/errorHandler";
 
+const HTML_PATTERN = /<!doctype|<html[\s>]|<\/?body[\s>]|<\/?div[\s>]/i;
+
+function looksLikeHtml(value: string): boolean {
+  return HTML_PATTERN.test(value);
+}
+
+function cleanMessage(value: unknown, depth = 0): string {
+  if (depth > 4) return "";
+
+  if (typeof value === "string") {
+    const text = value.trim();
+    if (!text || looksLikeHtml(text)) return "";
+    return text.length > 300 ? `${text.slice(0, 300)}…` : text;
+  }
+
+  if (Array.isArray(value)) {
+    for (const item of value) {
+      const message = cleanMessage(item, depth + 1);
+      if (message) return message;
+    }
+    return "";
+  }
+
+  if (value && typeof value === "object") {
+    const record = value as Record<string, unknown>;
+    const keys = [
+      "message",
+      "error",
+      "detail",
+      "details",
+      "reason",
+      "title",
+      "errors",
+      "data",
+      "status",
+    ];
+    for (const key of keys) {
+      if (key in record) {
+        const message = cleanMessage(record[key], depth + 1);
+        if (message) return message;
+      }
+    }
+  }
+
+  return "";
+}
+
+function apiLevelError(
+  data: unknown,
+): { message: string; status: number } | null {
+  if (!data || typeof data !== "object" || Array.isArray(data)) return null;
+
+  const record = data as Record<string, unknown>;
+  const status = record.status;
+  const failed =
+    record.success === false ||
+    record.ok === false ||
+    (typeof status === "number" && status >= 400) ||
+    (typeof status === "string" &&
+      /^(error|failed|fail|rejected)$/i.test(status.trim()));
+
+  if (!failed) return null;
+
+  const message = cleanMessage(data);
+  const statusCode =
+    typeof status === "number" && status >= 400 ? status : undefined;
+
+  return {
+    message: message || "The external service rejected the request.",
+    status:
+      statusCode && statusCode >= 400 && statusCode < 500 ? statusCode : 502,
+  };
+}
+
+function fallbackMessage(status: number): string {
+  if (status === 401 || status === 403) {
+    return "The external service rejected the integration credentials. Check the store settings and reconnect.";
+  }
+  if (status >= 400 && status < 500) {
+    return "The external service rejected the request. Check the entered details and try again.";
+  }
+  return "The external service is unavailable right now. Please try again.";
+}
+
 export async function serverFetch<T>(
   url: string,
   init: RequestInit = {},
@@ -10,13 +94,18 @@ export async function serverFetch<T>(
     signal: AbortSignal.timeout(30_000),
   });
 
-  const data = (await response.json().catch(() => null)) as unknown;
+  const rawBody = await response.text().catch(() => "");
+  let data: unknown = null;
+  if (rawBody.trim()) {
+    try {
+      data = JSON.parse(rawBody) as unknown;
+    } catch {
+      data = rawBody;
+    }
+  }
 
   if (!response.ok) {
-    const rawMessage =
-      data && typeof data === "object" && "message" in data
-        ? String(data.message).trim()
-        : "";
+    const rawMessage = cleanMessage(data);
     const status =
       response.status === 401 || response.status === 403
         ? 502
@@ -25,8 +114,13 @@ export async function serverFetch<T>(
           : 502;
     const message = /invalid or duplicated sku/i.test(rawMessage)
       ? "This SKU is already in use by another product or variation. Use a unique SKU or leave it blank."
-      : rawMessage || `Request failed (HTTP ${response.status}).`;
+      : rawMessage || fallbackMessage(response.status);
     throw createAppError(message, status);
+  }
+
+  const rejected = apiLevelError(data);
+  if (rejected) {
+    throw createAppError(rejected.message, rejected.status);
   }
 
   return data as T;

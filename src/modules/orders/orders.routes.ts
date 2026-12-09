@@ -4,7 +4,6 @@ import { validateBody, validateQuery } from "../../middlewares/validate";
 import * as ordersController from "./orders.controller";
 import {
   bulkOrderBodySchema,
-  createOrderBodySchema,
   orderNoteBodySchema,
   ordersQuerySchema,
   updateOrderBodySchema,
@@ -17,17 +16,6 @@ router.get(
   requirePermission("viewOrders"),
   validateQuery(ordersQuerySchema),
   ordersController.getOrders,
-);
-router.get(
-  "/products",
-  requirePermission("viewOrders"),
-  ordersController.getOrderProducts,
-);
-router.post(
-  "/",
-  requirePermission("manageOrder"),
-  validateBody(createOrderBodySchema),
-  ordersController.createOrder,
 );
 router.post(
   "/bulk",

@@ -251,20 +251,31 @@ export async function getCourierBookingsData(
     "in_review",
     "delivery_processing",
     "cod_processing",
+    "return_requests",
   ];
   const stateLists = await Promise.allSettled(
     activeStates.map((state) => getSteadfastParcelsByState(state, 1)),
   );
 
-  const combined: CourierBookingRow[] = [];
+  const combinedByConsignment = new Map<string, CourierBookingRow>();
   stateLists.forEach((result, index) => {
     if (result.status === "fulfilled") {
       const stateKey = activeStates[index];
-      combined.push(
-        ...(result.value.data ?? []).map((item) => mapParcel(item, stateKey)),
-      );
+      for (const item of result.value.data ?? []) {
+        const row = mapParcel(item, stateKey);
+        const key =
+          row.consignmentId ||
+          row.invoice ||
+          `${row.recipientPhone}:${row.createdAt}`;
+        const existing = combinedByConsignment.get(key);
+        if (!existing || stateKey === "return_requests") {
+          combinedByConsignment.set(key, row);
+        }
+      }
     }
   });
+
+  const combined = Array.from(combinedByConsignment.values());
 
   combined.sort(
     (a, b) => new Date(b.createdAt).getTime() - new Date(a.createdAt).getTime(),
@@ -461,13 +472,47 @@ export async function createSteadfastBulkOrders(
   };
 }
 
+function isDuplicateReturnMessage(message: string): boolean {
+  return /(already|duplicate|exists)/i.test(message);
+}
+
+function normalizeReturnRequestError(error: unknown): Error {
+  const message = error instanceof Error ? error.message.trim() : "";
+
+  if (isDuplicateReturnMessage(message)) {
+    return createAppError(
+      "A return request already exists for this parcel. Track it from the return queue below.",
+      409,
+    );
+  }
+
+  if (/unavailable|timed? ?out|failed to fetch|network|ECONN/i.test(message)) {
+    return createAppError(
+      "Could not reach SteadFast to create the return request. Check the connection and try again.",
+      502,
+    );
+  }
+
+  if (!message || /HTTP \d+|rejected the request|credentials/i.test(message)) {
+    return createAppError(
+      "Return request could not be created. The parcel may already have an active return request, or it may not be eligible for return.",
+      422,
+    );
+  }
+
+  return error instanceof Error
+    ? error
+    : createAppError("Return request could not be created.", 422);
+}
+
 export async function createSteadfastReturnRequest(
   input: SteadfastReturnRequestInput,
 ): Promise<SteadfastReturnRequestItem> {
-  const payload: Record<string, string> = {};
+  const payload: Record<string, string | number> = {};
 
   if (input.consignmentId?.trim()) {
-    payload.consignment_id = input.consignmentId.trim();
+    const value = input.consignmentId.trim();
+    payload.consignment_id = /^\d+$/.test(value) ? Number(value) : value;
   } else if (input.invoice?.trim()) {
     payload.invoice = input.invoice.trim();
   } else if (input.trackingCode?.trim()) {
@@ -475,17 +520,81 @@ export async function createSteadfastReturnRequest(
   }
   if (input.reason?.trim()) payload.reason = input.reason.trim();
 
-  const data = await steadfastWrite<Record<string, unknown>>(
-    "/create_return_request",
-    payload,
+  let data: Record<string, unknown>;
+  try {
+    data = await steadfastWrite<Record<string, unknown>>(
+      "/create_return_request",
+      payload,
+    );
+  } catch (error) {
+    throw normalizeReturnRequestError(error);
+  }
+
+  if (!data || typeof data !== "object" || Array.isArray(data)) {
+    throw createAppError(
+      "Return request could not be created. SteadFast returned an unexpected response. Please try again.",
+      502,
+    );
+  }
+
+  const record =
+    data.data && typeof data.data === "object" && !Array.isArray(data.data)
+      ? (data.data as Record<string, unknown>)
+      : data;
+
+  const message = String(data.message ?? record.message ?? "").trim();
+  if (isDuplicateReturnMessage(message)) {
+    throw createAppError(
+      "A return request already exists for this parcel. Track it from the return queue below.",
+      409,
+    );
+  }
+
+  const id = Number(record.id ?? data.id) || 0;
+  const consignmentId = String(
+    record.consignment_id ??
+      record.consignmentId ??
+      data.consignment_id ??
+      data.consignmentId ??
+      payload.consignment_id ??
+      "",
   );
 
+  const failed =
+    data.success === false ||
+    data.ok === false ||
+    record.success === false ||
+    record.ok === false ||
+    (typeof data.status === "number" && data.status >= 400) ||
+    (typeof record.status === "number" && record.status >= 400) ||
+    /^(error|failed|fail|rejected)$/i.test(
+      String(data.status ?? record.status ?? ""),
+    );
+
+  if (failed) {
+    throw createAppError(
+      message ||
+        "Return request could not be created. The parcel may not be eligible for return.",
+      422,
+    );
+  }
+
+  if (!id && !consignmentId) {
+    throw createAppError(
+      message ||
+        "Return request could not be created. The parcel may already have an active return request, or it may not be eligible for return.",
+      422,
+    );
+  }
+
   return {
-    id: Number(data.id) || 0,
-    consignmentId: String(data.consignment_id ?? payload.consignment_id ?? ""),
-    reason: String(data.reason ?? payload.reason ?? "—"),
-    status: String(data.status ?? "pending"),
-    createdAt: String(data.created_at ?? new Date().toISOString()),
+    id,
+    consignmentId,
+    reason: String(record.reason ?? data.reason ?? payload.reason ?? "—"),
+    status: String(record.status ?? data.status ?? "pending"),
+    createdAt: String(
+      record.created_at ?? data.created_at ?? new Date().toISOString(),
+    ),
   };
 }
 

@@ -8,7 +8,6 @@ import {
   getOrderNotes,
   getOrdersPage,
   getOrderStatusTotals,
-  getProducts,
   getSalesReport,
   wooWrite,
 } from "../../utils/woocommerce";
@@ -16,7 +15,6 @@ import type {
   DashboardRangeKey,
   OrderBulkResult,
   OrderBulkUpdateInput,
-  OrderCreateInput,
   OrderDetail,
   OrderLineItemView,
   OrderListFilters,
@@ -24,7 +22,6 @@ import type {
   OrderListPageData,
   OrderNoteInput,
   OrderNoteView,
-  OrderProductOption,
   OrderSortKey,
   OrderStats,
   OrderStatusTotal,
@@ -334,21 +331,7 @@ export async function getOrderDetail(id: number): Promise<OrderDetail> {
   return mapOrderDetail(order, notes, currencySymbol, timeZone);
 }
 
-export async function getOrderProducts(): Promise<OrderProductOption[]> {
-  const products = await getProducts(1);
-
-  return products
-    .map((product) => ({
-      id: product.id,
-      name: product.name ?? `Product #${product.id}`,
-      price: toNumber(product.price),
-    }))
-    .filter((product) => product.id > 0);
-}
-
-function billingPayload(
-  input: OrderCreateInput | OrderUpdateInput,
-): Record<string, string> {
+function billingPayload(input: OrderUpdateInput): Record<string, string> {
   const billing: Record<string, string> = {};
   const set = (key: string, value: string | undefined) => {
     if (value !== undefined) billing[key] = value;
@@ -365,29 +348,6 @@ function billingPayload(
   set("country", input.country);
 
   return billing;
-}
-
-export async function createOrder(input: OrderCreateInput) {
-  const billing = billingPayload(input);
-  const paymentMethod = input.paymentMethod ?? "cod";
-
-  const order = await wooWrite<WooOrder>("/orders", "POST", {
-    status: input.status ?? "pending",
-    payment_method: paymentMethod,
-    payment_method_title:
-      paymentMethod === "cod" ? "Cash on delivery" : "Online payment",
-    set_paid: false,
-    billing,
-    shipping: billing,
-    line_items: [{ product_id: input.productId, quantity: input.quantity }],
-    customer_note: input.customerNote ?? "",
-  });
-
-  if ((input.status ?? "pending") === "processing") {
-    await bookSteadfastForOrder(order.id).catch(() => undefined);
-  }
-
-  return { id: order.id, number: order.number ?? String(order.id) };
 }
 
 export async function updateOrder(id: number, input: OrderUpdateInput) {

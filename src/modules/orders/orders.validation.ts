@@ -24,23 +24,6 @@ export const ordersQuerySchema = z.object({
     .default("date-desc"),
 });
 
-export const createOrderBodySchema = z.object({
-  firstName: z.string().trim().min(1, "First name is required."),
-  lastName: z.string().trim().optional(),
-  email: z.string().trim().optional(),
-  phone: z.string().trim().optional(),
-  address: z.string().trim().min(1, "Address is required."),
-  city: z.string().trim().optional(),
-  state: z.string().trim().optional(),
-  postcode: z.string().trim().optional(),
-  country: z.string().trim().optional(),
-  productId: z.coerce.number().int().positive("Valid product is required."),
-  quantity: z.coerce.number().int().positive("Valid quantity is required."),
-  status: editableOrderStatus.optional(),
-  paymentMethod: z.enum(["cod", "online"]).optional(),
-  customerNote: z.string().optional(),
-});
-
 export const updateOrderBodySchema = z.object({
   status: editableOrderStatus.optional(),
   firstName: z.string().optional(),
