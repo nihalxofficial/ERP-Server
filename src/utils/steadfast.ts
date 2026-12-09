@@ -6,7 +6,9 @@ import type {
   SteadfastParcelList,
   SteadfastParcelStateKey,
   SteadfastParcelStates,
+  SteadfastPaymentDetail,
   SteadfastPaymentItem,
+  SteadfastPaymentParcel,
   SteadfastPoliceStationOption,
   SteadfastReturnRequestItem,
   SteadfastStats,
@@ -171,6 +173,99 @@ export async function getSteadfastPayments(
   });
 
   return Array.isArray(data.payments) ? data.payments : [];
+}
+
+function asRecord(value: unknown): Record<string, unknown> | null {
+  return value && typeof value === "object" && !Array.isArray(value)
+    ? (value as Record<string, unknown>)
+    : null;
+}
+
+function firstArray(...values: unknown[]): unknown[] {
+  for (const value of values) {
+    if (Array.isArray(value)) return value;
+  }
+  return [];
+}
+
+function asString(value: unknown): string {
+  if (value === null || value === undefined) return "";
+  return String(value).trim();
+}
+
+function asNumber(value: unknown): number {
+  const number = Number(value);
+  return Number.isFinite(number) ? number : 0;
+}
+
+// GET /payments/{payment_id} - one payout with every parcel it settled
+export async function getSteadfastPaymentDetail(
+  paymentId: string,
+): Promise<SteadfastPaymentDetail> {
+  const numericId = paymentId.replace(/\D/g, "");
+  if (!numericId) {
+    throw createAppError("Payment ID is invalid.", 422);
+  }
+
+  const config = await resolveSteadfastConfig();
+  const data = await serverFetch<Record<string, unknown>>(
+    `${baseUrl(config)}/payments/${numericId}`,
+    { headers: headers(config) },
+  );
+
+  const root = asRecord(data) ?? {};
+  const nested = asRecord(root.data);
+  const nestedPayment = asRecord(nested?.payment);
+  const payment =
+    asRecord(root.payment) ?? nestedPayment ?? nested ?? root;
+  const parcelsRaw = firstArray(
+    payment.parcels,
+    payment.consignments,
+    nested?.parcels,
+    nested?.consignments,
+    root.parcels,
+    root.consignments,
+  );
+
+  const parcels: SteadfastPaymentParcel[] = parcelsRaw
+    .map((item) => asRecord(item))
+    .filter((item): item is Record<string, unknown> => Boolean(item))
+    .map((item) => ({
+      consignmentId: asString(
+        item.consignment_id ??
+          item.consignmentId ??
+          item.cid ??
+          item.id,
+      ),
+      invoice: asString(
+        item.invoice ?? item.merchant_invoice ?? item.order_invoice,
+      ),
+      trackingCode: asString(item.tracking_code ?? item.trackingCode),
+      amount: asNumber(
+        item.amount ??
+          item.paid_amount ??
+          item.cod_amount ??
+          item.collected_amount,
+      ),
+      status: asString(
+        item.status ?? item.delivery_status ?? item.payment_status,
+      ),
+    }));
+
+  return {
+    paymentId: asString(payment.payment_id ?? payment.id) || numericId,
+    amount: asNumber(
+      payment.amount ?? payment.paid_amount ?? payment.total_amount,
+    ),
+    method: asString(
+      payment.method ?? payment.payment_method ?? payment.payout_method,
+    ),
+    status: asString(payment.status ?? payment.payment_status),
+    paidAt: asString(
+      payment.paid_at ?? payment.created_at ?? payment.date ?? payment.payment_date,
+    ),
+    parcels,
+  };
 }
 
 // POST /create_order - book one parcel.

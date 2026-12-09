@@ -34,6 +34,23 @@ export interface SteadfastPaymentRow {
   dateLabel: string;
 }
 
+export interface SteadfastPaymentParcel {
+  consignmentId: string;
+  invoice: string;
+  trackingCode: string;
+  amount: number;
+  status: string;
+}
+
+export interface SteadfastPaymentDetail {
+  paymentId: string;
+  amount: number;
+  method: string;
+  status: string;
+  paidAt: string;
+  parcels: SteadfastPaymentParcel[];
+}
+
 export interface DeliveryRatioMetric {
   label:
     | "Delivery Success Rate"

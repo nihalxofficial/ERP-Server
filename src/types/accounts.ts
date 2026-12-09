@@ -39,6 +39,23 @@ export interface AccountsPayout {
   dateLabel: string;
 }
 
+export interface AccountsPaymentParcel {
+  consignmentId: string;
+  invoice: string;
+  trackingCode: string;
+  amount: number;
+  status: string;
+}
+
+export interface AccountsPaymentDetail {
+  id: string;
+  amount: number;
+  method: string;
+  status: string;
+  dateLabel: string;
+  parcels: AccountsPaymentParcel[];
+}
+
 export interface AccountsData {
   currencySymbol: string;
   range: AccountsRange;

@@ -10,4 +10,5 @@ const accountsRangeSchema = z.enum([
 
 export const accountsQuerySchema = z.object({
   range: accountsRangeSchema.optional().default("30days"),
+  page: z.coerce.number().int().positive().optional(),
 });

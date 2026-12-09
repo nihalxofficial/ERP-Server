@@ -3,6 +3,7 @@ import { prisma } from "../../prisma";
 import {
   getSteadfastBalance,
   getSteadfastParcelStates,
+  getSteadfastPaymentDetail,
   getSteadfastPayments,
 } from "../../utils/steadfast";
 import {
@@ -14,6 +15,7 @@ import { zonedDayRange } from "../../utils/timezone";
 import type {
   AccountsData,
   AccountsMonthRow,
+  AccountsPaymentDetail,
   AccountsPayout,
   AccountsRangeKey,
   ProductProfitRow,
@@ -152,8 +154,25 @@ function mapPayouts(
   });
 }
 
+export async function getPaymentDetail(
+  paymentId: string,
+): Promise<AccountsPaymentDetail> {
+  const timeZone = getStoreTimeZone();
+  const detail = await getSteadfastPaymentDetail(paymentId);
+
+  return {
+    id: detail.paymentId,
+    amount: detail.amount,
+    method: detail.method || "—",
+    status: detail.status || "—",
+    dateLabel: detail.paidAt ? formatDate(detail.paidAt, timeZone) : "—",
+    parcels: detail.parcels,
+  };
+}
+
 export async function getAccountsData(
   rangeKey: AccountsRangeKey = "30days",
+  paymentsPage = 1,
 ): Promise<AccountsData> {
   const { currencySymbol } = getCurrencyDisplay();
   const timeZone = getStoreTimeZone();
@@ -175,7 +194,7 @@ export async function getAccountsData(
     loadOrders(range.startDate, range.endDate),
     getProducts(10),
     getSteadfastBalance(),
-    getSteadfastPayments(),
+    getSteadfastPayments(paymentsPage),
     getSteadfastParcelStates(),
     prisma.productCost.findMany(),
     prisma.expense.findMany({
