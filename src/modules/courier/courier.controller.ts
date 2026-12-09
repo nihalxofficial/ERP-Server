@@ -73,8 +73,14 @@ export const bookParcel = asyncHandler(async (req, res) => {
   success(res, data, 201);
 });
 
-export const createReceived = asyncHandler(async (req, res) => {
-  success(res, await courierService.createReceivedLog(req.body), 201);
+export const resendParcel = asyncHandler(async (req, res) => {
+  const data = await courierService.resendSteadfastOrder(
+    req.body as SteadfastCreateOrderInput,
+  );
+  success(res, data, 201);
+});
+
+export const createReceived = asyncHandler(async (req, res) => {  success(res, await courierService.createReceivedLog(req.body), 201);
 });
 
 

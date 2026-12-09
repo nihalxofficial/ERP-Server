@@ -550,6 +550,88 @@ export async function createSteadfastOrder(
   return { consignmentId, trackingCode, status };
 }
 
+const TERMINAL_PARCEL_STATUSES = [
+  "delivered",
+  "cancelled",
+  "partial_delivered",
+  "exceptional",
+  "unknown",
+];
+
+function isTerminalParcelStatus(status: string): boolean {
+  const normalized = status.trim().toLowerCase();
+  if (!normalized) return false;
+  if (normalized.endsWith("_return_received")) return true;
+  return TERMINAL_PARCEL_STATUSES.some(
+    (terminal) =>
+      normalized === terminal || normalized.startsWith(`${terminal}_`),
+  );
+}
+
+export async function resendSteadfastOrder(
+  input: SteadfastCreateOrderInput,
+): Promise<SteadfastCreateOrderResult> {
+  if (!input.orderId) {
+    throw createAppError("Order ID is required to resend a parcel.", 422);
+  }
+
+  const existing = await prisma.courierBooking.findFirst({
+    where: { orderId: input.orderId, consignmentId: { not: null } },
+    orderBy: { updatedAt: "desc" },
+    select: {
+      id: true,
+      consignmentId: true,
+      lastStatus: true,
+    },
+  });
+
+  if (existing) {
+    let status = existing.lastStatus ?? "";
+
+    if (!status && existing.consignmentId) {
+      try {
+        const live = await getSteadfastTrackingStatus(
+          "cid",
+          existing.consignmentId,
+        );
+        status = live.deliveryStatus;
+      } catch {
+        status = "";
+      }
+    }
+
+    if (!isTerminalParcelStatus(status)) {
+      throw createAppError(
+        `Order #${input.orderId} already has an active SteadFast parcel (CID ${existing.consignmentId}). Create a return request or resolve it in the SteadFast dashboard before resending.`,
+        409,
+      );
+    }
+
+    await prisma.courierBooking.update({
+      where: { id: existing.id },
+      data: { status: "superseded" },
+    });
+  }
+
+  const booking = await createSteadfastOrder(input);
+
+  if (input.orderId && booking.consignmentId) {
+    try {
+      await wooWrite(`/orders/${input.orderId}`, "PUT", {
+        meta_data: [
+          { key: CONSIGNMENT_META, value: booking.consignmentId },
+          { key: TRACKING_META, value: booking.trackingCode },
+          { key: STATUS_META, value: booking.status },
+        ],
+      });
+    } catch {
+      // The parcel is booked; metadata sync can be retried by reconcile.
+    }
+  }
+
+  return booking;
+}
+
 export async function createSteadfastBulkOrders(
   items: SteadfastCreateOrderInput[],
 ) {

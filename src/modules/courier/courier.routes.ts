@@ -69,7 +69,7 @@ router.post(
   "/resend",
   requirePermission("resendParcel"),
   validateBody(courierBookBodySchema),
-  courierController.bookParcel,
+  courierController.resendParcel,
 );
 
 router.post(
