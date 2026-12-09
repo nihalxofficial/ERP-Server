@@ -212,7 +212,17 @@ export interface SteadfastReturnRequestInput {
 
 export interface SteadfastPickupRequestInput {
   address: string;
+  policeStationId: number;
+  contactNumber: string;
+  estimQty?: number;
+  addressId?: number;
   note?: string;
+}
+
+export interface SteadfastPoliceStationOption {
+  id: number;
+  name: string;
+  district: string;
 }
 
 export interface UnbookedWooOrder {

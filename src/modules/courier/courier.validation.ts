@@ -56,6 +56,16 @@ export const courierReturnBodySchema = z
 
 export const courierPickupBodySchema = z.object({
   address: z.string().trim().min(1, "Pickup address is required."),
+  policeStationId: z.coerce
+    .number()
+    .int()
+    .positive("Police station is required."),
+  contactNumber: z
+    .string()
+    .trim()
+    .regex(/^01\d{9}$/, "Enter a valid 11-digit contact number."),
+  estimQty: z.coerce.number().int().nonnegative().optional(),
+  addressId: z.coerce.number().int().positive().optional(),
   note: z.string().trim().optional(),
 });
 

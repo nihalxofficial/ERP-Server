@@ -39,6 +39,11 @@ export const createReturn = asyncHandler(async (req, res) => {
   success(res, data, 201);
 });
 
+export const getPoliceStations = asyncHandler(async (_req, res) => {
+  const data = await courierService.listPoliceStations();
+  success(res, data);
+});
+
 export const createPickup = asyncHandler(async (req, res) => {
   const data = await courierService.createSteadfastPickupRequest(req.body);
   success(res, data, 201);

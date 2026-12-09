@@ -43,6 +43,11 @@ router.post(
   validateBody(courierReturnBodySchema),
   courierController.createReturn,
 );
+router.get(
+  "/police-stations",
+  requirePermission("managePickups"),
+  courierController.getPoliceStations,
+);
 router.post(
   "/pickups",
   requirePermission("managePickups"),

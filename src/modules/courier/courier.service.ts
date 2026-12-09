@@ -6,6 +6,7 @@ import {
   getSteadfastBalance,
   getSteadfastParcelsByState,
   getSteadfastParcelStates,
+  getSteadfastPoliceStations,
   getSteadfastReturnRequests,
   getSteadfastTrackingStatus,
   steadfastWrite,
@@ -598,13 +599,21 @@ export async function createSteadfastReturnRequest(
   };
 }
 
+export async function listPoliceStations() {
+  return getSteadfastPoliceStations();
+}
+
 export async function createSteadfastPickupRequest(
   input: SteadfastPickupRequestInput,
 ): Promise<{ status: string; message: string }> {
   const data = await steadfastWrite<Record<string, unknown>>(
     "/create_pickup_request",
     {
+      police_station_id: input.policeStationId,
       address: input.address.trim(),
+      contact_number: input.contactNumber.trim(),
+      ...(input.addressId ? { address_id: input.addressId } : {}),
+      ...(input.estimQty !== undefined ? { estim_qty: input.estimQty } : {}),
       ...(input.note?.trim() ? { note: input.note.trim() } : {}),
     },
   );

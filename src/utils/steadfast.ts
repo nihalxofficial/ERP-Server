@@ -7,6 +7,7 @@ import type {
   SteadfastParcelStateKey,
   SteadfastParcelStates,
   SteadfastPaymentItem,
+  SteadfastPoliceStationOption,
   SteadfastReturnRequestItem,
   SteadfastStats,
   SteadfastTrackingResult,
@@ -50,6 +51,40 @@ export async function getSteadfastBalance(): Promise<number> {
   );
 
   return Number(data.current_balance) || 0;
+}
+
+// GET /police_stations - pickup address police stations
+export async function getSteadfastPoliceStations(): Promise<
+  SteadfastPoliceStationOption[]
+> {
+  const config = await resolveSteadfastConfig();
+  const data = await serverFetch<{
+    status?: string;
+    data?: Array<{
+      name?: string;
+      policestations?: Array<{ id?: number; name?: string }>;
+    }>;
+  }>(`${baseUrl(config)}/police_stations`, { headers: headers(config) });
+
+  const districts = Array.isArray(data.data) ? data.data : [];
+  const options: SteadfastPoliceStationOption[] = [];
+
+  for (const district of districts) {
+    const districtName = String(district.name ?? "").trim();
+
+    for (const station of district.policestations ?? []) {
+      const id = Number(station.id);
+      const name = String(station.name ?? "").trim();
+      if (!Number.isFinite(id) || id <= 0 || !name) continue;
+
+      options.push({ id, name, district: districtName });
+    }
+  }
+
+  return options.sort(
+    (a, b) =>
+      a.district.localeCompare(b.district) || a.name.localeCompare(b.name),
+  );
 }
 
 // GET /parcel_states - live current counts
