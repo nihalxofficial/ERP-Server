@@ -278,30 +278,21 @@ function buildOrderOverview(totals: OrderStatusTotal[] | null): OrderMetric[] {
 }
 
 function buildFinancial(
-  report: SalesReport | null,
-  ledger: { profit: number; receivable: number; label: string } | null,
+  ledger: {
+    revenue: number;
+    profit: number;
+    receivable: number;
+    label: string;
+  } | null,
 ): FinancialMetric[] {
-  let revenue: number | null = null;
-  let revenueNote = "WOO: all-time sales report could not be loaded.";
-
-  if (report) {
-    const summed = Object.values(report.totals).reduce(
-      (sum, total) => sum + total.sales,
-      0,
-    );
-    revenue = report.totalSales || summed;
-    revenueNote =
-      report.totalOrders === 0 && revenue === 0
-        ? "WOO: no paid orders yet."
-        : "WOO: all-time sales report.";
-  }
-
   return [
     {
       label: "Revenue",
-      amount: revenue,
-      subtitle: "All-time gross order value",
-      note: revenueNote,
+      amount: ledger ? ledger.revenue : null,
+      subtitle: ledger ? ledger.label : "Range gross order value",
+      note: ledger
+        ? "Delivered order total (COD/wallet, incl. delivery) minus refunds for the selected range."
+        : "Revenue could not be loaded.",
       source: "woo",
     },
     {
@@ -316,9 +307,9 @@ function buildFinancial(
     {
       label: "Receivable",
       amount: ledger ? ledger.receivable : null,
-      subtitle: ledger ? `${ledger.label} delivered COD unpaid` : "Delivered COD unpaid",
+      subtitle: ledger ? `${ledger.label} SteadFast balance` : "SteadFast balance",
       note: ledger
-        ? "Delivered COD not yet paid out by SteadFast."
+        ? "Current SteadFast balance owed (already net of courier charges)."
         : "Receivable could not be loaded.",
       source: "sf",
     },
@@ -1240,10 +1231,9 @@ export async function getDashboardData(
     });
   }
 
-  const ledger = await getAccountsData(
-    (range.key === "today" ? "7days" : range.key) as AccountsRangeKey,
-  )
+  const ledger = await getAccountsData(range.key as AccountsRangeKey)
     .then((data) => ({
+      revenue: data.revenue,
       profit: data.netProfit,
       receivable: data.receivable,
       label: data.range.label,
@@ -1255,7 +1245,7 @@ export async function getDashboardData(
     updatedAt: formatUpdatedAt(generatedAt, timeZone),
     currencySymbol,
     orderOverview: buildOrderOverview(totals),
-    financial: buildFinancial(allTimeReport, ledger),
+    financial: buildFinancial(ledger),
     steadfastMetrics,
     steadfastParcelStates,
     steadfastRecentParcels,

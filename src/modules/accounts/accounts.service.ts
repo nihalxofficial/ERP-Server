@@ -29,11 +29,13 @@ import type {
 const PER_PAGE = 100;
 const MAX_ORDER_PAGES = 10;
 const RANGE_LABELS: Record<AccountsRangeKey, string> = {
+  today: "Today",
   "7days": "Last 7 days",
   "30days": "Last 30 days",
   "90days": "Last 90 days",
   "6months": "Last 6 months",
   "1year": "Last 12 months",
+  all: "All time",
 };
 
 function dateKeyInTimeZone(timeZone: string, date = new Date()): string {
@@ -63,15 +65,19 @@ function firstDayMonthsAgo(todayKey: string, monthsAgo: number): string {
 
 function resolveRange(key: AccountsRangeKey, todayKey: string) {
   const startDate =
-    key === "7days"
-      ? addDays(todayKey, -6)
-      : key === "30days"
-        ? addDays(todayKey, -29)
-        : key === "90days"
-          ? addDays(todayKey, -89)
-          : key === "6months"
-            ? firstDayMonthsAgo(todayKey, 5)
-            : addDays(todayKey, -364);
+    key === "today"
+      ? todayKey
+      : key === "all"
+        ? "2000-01-01"
+        : key === "7days"
+          ? addDays(todayKey, -6)
+          : key === "30days"
+            ? addDays(todayKey, -29)
+            : key === "90days"
+              ? addDays(todayKey, -89)
+              : key === "6months"
+                ? firstDayMonthsAgo(todayKey, 5)
+                : addDays(todayKey, -364);
 
   return {
     key,
@@ -401,6 +407,7 @@ export async function getAccountsData(
   let deliveredCostPaisa = 0;
   let deliveredRevenuePaisa = 0;
   let deliveredCodPaisa = 0;
+  let deliveredOrderCount = 0;
 
   // Cash loop also covers refunded/cancelled orders: their refunds (and any
   // wallet money actually received) must count, or profit stays overstated.
@@ -431,6 +438,7 @@ export async function getAccountsData(
     }
 
     if (delivered && inRange(order.date_completed ?? order.date_created)) {
+      deliveredOrderCount += 1;
       deliveredRevenuePaisa += Math.max(0, totalPaisa - refundedTotalPaisa);
 
       if (isCod) {
@@ -476,7 +484,17 @@ export async function getAccountsData(
       toNumber(states.delivery_processing.cod_amount) +
       toNumber(states.cod_processing.cod_amount)
     : 0;
-  const payouts = mapPayouts(payments, timeZone);
+  const payouts = mapPayouts(
+    payments.filter((payment) =>
+      inRange(
+        String(payment.paid_at ?? payment.created_at ?? payment.date ?? "").slice(
+          0,
+          10,
+        ),
+      ),
+    ),
+    timeZone,
+  );
   const payoutsTotal = payouts.reduce((sum, payment) => sum + payment.amount, 0);
 
   const notes = [
@@ -529,7 +547,7 @@ export async function getAccountsData(
     },
     revenue,
     orders,
-    averageOrderValue: orders > 0 ? revenue / orders : 0,
+    averageOrderValue: deliveredOrderCount > 0 ? revenue / deliveredOrderCount : 0,
     productRevenue,
     cogs,
     costedRevenue,

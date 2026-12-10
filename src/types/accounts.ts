@@ -1,9 +1,11 @@
 export type AccountsRangeKey =
+  | "today"
   | "7days"
   | "30days"
   | "90days"
   | "6months"
-  | "1year";
+  | "1year"
+  | "all";
 
 interface AccountsRange {
   key: AccountsRangeKey;

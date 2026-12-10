@@ -103,10 +103,12 @@ export async function getReportsData(
     }),
     prisma.orderAssignment.groupBy({
       by: ["assigneeName", "status"],
+      where: { createdAt: { gte: start, lte: end } },
       _count: { _all: true },
     }),
     prisma.employeeTask.groupBy({
       by: ["userId", "status"],
+      where: { createdAt: { gte: start, lte: end } },
       _count: { _all: true },
     }),
   ]);
