@@ -45,6 +45,21 @@ const STATE_LABELS: Record<SteadfastParcelStateKey, string> = {
   return_requests: "Return Requests",
 };
 
+// One booking flow per order at a time, so two simultaneous resends cannot
+// both pass the active-parcel check and book two parcels.
+async function withOrderBookingLock<T>(
+  orderId: number,
+  fn: () => Promise<T>,
+): Promise<T> {
+  return prisma.$transaction(
+    async (tx) => {
+      await tx.$executeRaw`SELECT pg_advisory_xact_lock(hashtext(${`courier-order:${orderId}`}))`;
+      return fn();
+    },
+    { timeout: 60_000 },
+  );
+}
+
 const EMPTY_STATES: SteadfastParcelStates = {
   in_review: { count: 0, cod_amount: 0 },
   delivery_processing: { count: 0, cod_amount: 0 },
@@ -527,14 +542,14 @@ export async function createSteadfastOrder(
     const active = await prisma.courierBooking.findFirst({
       where: {
         orderId: input.orderId,
-        consignmentId: { not: null },
+        invoice: { not: input.invoice },
         status: { notIn: ["superseded", "failed"] },
       },
       select: { consignmentId: true },
     });
     if (active) {
       throw createAppError(
-        `Order #${input.orderId} already has an active SteadFast parcel (CID ${active.consignmentId}). Resolve or return it before booking again.`,
+        `Order #${input.orderId} already has an active SteadFast parcel${active.consignmentId ? ` (CID ${active.consignmentId})` : ""}. Resolve or return it before booking again.`,
         409,
       );
     }
@@ -627,6 +642,17 @@ function isTerminalParcelStatus(status: string): boolean {
 }
 
 export async function resendSteadfastOrder(
+  input: SteadfastCreateOrderInput,
+): Promise<SteadfastCreateOrderResult> {
+  if (!input.orderId) {
+    throw createAppError("Order ID is required to resend a parcel.", 422);
+  }
+  return withOrderBookingLock(input.orderId, () =>
+    resendSteadfastOrderLocked(input),
+  );
+}
+
+async function resendSteadfastOrderLocked(
   input: SteadfastCreateOrderInput,
 ): Promise<SteadfastCreateOrderResult> {
   if (!input.orderId) {
@@ -813,7 +839,7 @@ export async function createSteadfastBulkOrders(
       .filter(
         (row) =>
           !row.consignmentId &&
-          (row.status === "failed" || row.status === "pending"),
+          row.status === "failed",
       )
       .map((row) => row.invoice),
   );
@@ -849,7 +875,6 @@ export async function createSteadfastBulkOrders(
     ? await prisma.courierBooking.findMany({
         where: {
           orderId: { in: orderIds },
-          consignmentId: { not: null },
           status: { notIn: ["superseded", "failed"] },
         },
         select: { orderId: true, consignmentId: true },
@@ -858,6 +883,20 @@ export async function createSteadfastBulkOrders(
   const activeOrderMap = new Map(
     activeOrderRows.map((row) => [row.orderId ?? 0, row.consignmentId ?? ""]),
   );
+
+  // Same COD cap as single/resend booking, checked server-side per order.
+  const codCapByOrderId = new Map<number, number | null>();
+  await Promise.all(
+    orderIds.map(async (orderId) => {
+      try {
+        codCapByOrderId.set(orderId, orderCodCapPaisa(await getOrderById(orderId)));
+      } catch {
+        codCapByOrderId.set(orderId, null);
+      }
+    }),
+  );
+
+  const seenInvoices = new Set<string>();
 
   for (const item of items) {
     const invoice = item.invoice.trim();
@@ -878,6 +917,36 @@ export async function createSteadfastBulkOrders(
         error: `Invoice ${invoice} is already ${already.status}.`,
       });
       continue;
+    }
+
+    if (seenInvoices.has(invoice)) {
+      results.push({
+        invoice,
+        status: "error",
+        error: `Duplicate invoice ${invoice} in the same bulk request.`,
+      });
+      continue;
+    }
+    seenInvoices.add(invoice);
+
+    if (item.orderId) {
+      const cap = codCapByOrderId.get(item.orderId);
+      if (cap === null || cap === undefined) {
+        results.push({
+          invoice,
+          status: "error",
+          error: "Could not verify the WooCommerce order COD limit. Booking blocked; please try again.",
+        });
+        continue;
+      }
+      if (toPaisa(item.codAmount) > cap) {
+        results.push({
+          invoice,
+          status: "error",
+          error: `COD amount exceeds the allowed limit of ${fromPaisa(cap)}. Paid and refunded amounts are excluded from COD.`,
+        });
+        continue;
+      }
     }
 
     if (item.orderId && activeOrderMap.has(item.orderId)) {
