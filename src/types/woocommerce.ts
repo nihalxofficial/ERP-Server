@@ -78,6 +78,9 @@ interface WooOrderLineItem {
   product_id: number;
   variation_id?: number;
   name?: string;
+  sku?: string;
+  price?: string;
+  subtotal?: string;
   quantity: number;
   total: string;
   meta_data?: WooOrderMeta[];
@@ -420,6 +423,7 @@ export interface WooOrder {
   shipping_total?: string;
   payment_method?: string;
   payment_method_title?: string;
+  transaction_id?: string;
   customer_note?: string;
   currency?: string;
   billing?: WooOrderBilling;
@@ -474,7 +478,10 @@ export interface OrderListItem {
 export interface OrderLineItemView {
   id: number;
   name: string;
+  sku: string;
   quantity: number;
+  price: number;
+  subtotal: number;
   total: number;
 }
 
@@ -494,8 +501,13 @@ export interface OrderDetail {
   subtotal: number;
   shippingTotal: number;
   discountTotal: number;
+  refundedTotal: number;
+  paid: boolean;
+  currency: string;
   currencySymbol: string;
   dateLabel: string;
+  datePaidLabel: string;
+  dateCompletedLabel: string;
   customerName: string;
   firstName: string;
   lastName: string;
@@ -504,14 +516,44 @@ export interface OrderDetail {
   company: string;
   address: string;
   address1: string;
+  address2: string;
   city: string;
   state: string;
   postcode: string;
   country: string;
   paymentMethod: string;
+  paymentMethodId: string;
+  transactionId: string;
   customerNote: string;
+  courier: {
+    consignmentId: string;
+    trackingCode: string;
+    status: string;
+  };
   items: OrderLineItemView[];
   notes: OrderNoteView[];
+}
+
+export interface OrderActivityItem {
+  id: number;
+  orderId: number;
+  action: string;
+  detail: string | null;
+  actorId: string | null;
+  actorName: string | null;
+  createdAt: string;
+}
+
+export interface OrderAssignmentItem {
+  id: number;
+  orderId: number;
+  assigneeId: string;
+  assigneeName: string | null;
+  status: string;
+  note: string | null;
+  createdBy: string | null;
+  createdAt: string;
+  updatedAt: string;
 }
 
 export interface OrderStats {
@@ -559,7 +601,9 @@ export interface OrderUpdateInput {
   lastName?: string;
   email?: string;
   phone?: string;
+  company?: string;
   address?: string;
+  address2?: string;
   city?: string;
   state?: string;
   postcode?: string;

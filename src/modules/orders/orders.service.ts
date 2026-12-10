@@ -139,6 +139,13 @@ function toNumber(value: unknown): number {
   return Number.isFinite(parsed) ? parsed : 0;
 }
 
+function metaValue(order: WooOrder, key: string): string {
+  const entry = (order.meta_data ?? []).find((item) => item.key === key);
+  return entry && entry.value !== undefined && entry.value !== null
+    ? String(entry.value)
+    : "";
+}
+
 function customerName(order: WooOrder): string {
   const billing = order.billing;
   const name = [billing?.first_name, billing?.last_name]
@@ -194,9 +201,17 @@ function mapOrderDetail(
     (item, index) => ({
       id: index,
       name: item.name ?? `Product #${item.product_id}`,
+      sku: item.sku ?? "",
       quantity: item.quantity ?? 0,
+      price: toNumber(item.price),
+      subtotal: toNumber(item.subtotal ?? item.total),
       total: toNumber(item.total),
     }),
+  );
+
+  const refundedTotal = (order.refunds ?? []).reduce(
+    (sum, refund) => sum + Math.abs(toNumber(refund?.total)),
+    0,
   );
 
   const noteItems: OrderNoteView[] = [...notes]
@@ -221,8 +236,17 @@ function mapOrderDetail(
     subtotal: toNumber(order.subtotal),
     shippingTotal: toNumber(order.shipping_total),
     discountTotal: toNumber(order.discount_total),
+    refundedTotal,
+    paid: Boolean(order.date_paid),
+    currency: order.currency ?? "",
     currencySymbol,
     dateLabel: formatOrderDate(order.date_created, timeZone),
+    datePaidLabel: order.date_paid
+      ? formatOrderDate(order.date_paid, timeZone)
+      : "—",
+    dateCompletedLabel: order.date_completed
+      ? formatOrderDate(order.date_completed, timeZone)
+      : "—",
     customerName: customerName(order),
     firstName: billing.first_name ?? "",
     lastName: billing.last_name ?? "",
@@ -231,13 +255,23 @@ function mapOrderDetail(
     company: billing.company ?? "",
     address: address || "—",
     address1: shipping.address_1 ?? "",
+    address2: shipping.address_2 ?? "",
     city: shipping.city ?? "",
     state: shipping.state ?? "",
     postcode: shipping.postcode ?? "",
     country: shipping.country ?? "",
     paymentMethod:
       order.payment_method_title ?? order.payment_method ?? "—",
+    paymentMethodId: order.payment_method ?? "",
+    transactionId: order.transaction_id ?? "",
     customerNote: order.customer_note ?? "",
+    courier: {
+      consignmentId:
+        metaValue(order, "_steadfast_consignment_id") ||
+        metaValue(order, "steadfast_consignment_id"),
+      trackingCode: metaValue(order, "_steadfast_tracking_code"),
+      status: metaValue(order, "_steadfast_status"),
+    },
     items,
     notes: noteItems,
   };
@@ -343,7 +377,9 @@ function billingPayload(input: OrderUpdateInput): Record<string, string> {
   set("last_name", input.lastName);
   set("email", input.email);
   set("phone", input.phone);
+  set("company", input.company);
   set("address_1", input.address);
+  set("address_2", input.address2);
   set("city", input.city);
   set("state", input.state);
   set("postcode", input.postcode);
