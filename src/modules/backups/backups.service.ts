@@ -438,9 +438,7 @@ export async function restoreFromSnapshot(
       await tx.userAttendance.deleteMany();
       await tx.notification.deleteMany();
       await tx.courierBooking.deleteMany();
-      if (Array.isArray(t.payoutSyncs)) {
-        await tx.payoutSync.deleteMany();
-      }
+      await tx.payoutSync.deleteMany();
       await tx.activityLog.deleteMany();
 
       const insert = async <T extends Record<string, unknown>>(
@@ -522,11 +520,9 @@ export async function restoreFromSnapshot(
       await insert("courierBookings", (data) =>
         tx.courierBooking.createMany({ data: data as never }),
       );
-      if (Array.isArray(t.payoutSyncs)) {
-        await insert("payoutSyncs", (data) =>
-          tx.payoutSync.createMany({ data: data as never }),
-        );
-      }
+      await insert("payoutSyncs", (data) =>
+        tx.payoutSync.createMany({ data: data as never }),
+      );
       await insert("users", (data) =>
         tx.user.createMany({ data: data as never }),
       );
