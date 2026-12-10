@@ -497,7 +497,6 @@ export async function getAccountsData(
     ),
     timeZone,
   );
-  const payoutsTotal = payouts.reduce((sum, payment) => sum + payment.amount, 0);
 
   const notes = [
     "Revenue is delivered (completed) order total in range — COD/wallet, including delivery charge — minus refunds.",
@@ -524,6 +523,7 @@ export async function getAccountsData(
     (sum, row) => sum + row.amountPaisa,
     0,
   );
+  const payoutsTotal = fromPaisa(payoutReceivedPaisa);
   const otherExpensesPaisa = toPaisa(Math.max(0, expensesTotal - returnCharges));
   const cashProfitPaisa = computeCashProfit({
     payoutReceivedPaisa,
