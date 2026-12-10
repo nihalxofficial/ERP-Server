@@ -1,4 +1,5 @@
 import { Buffer } from "node:buffer";
+import { hostOf } from "../../utils/url";
 import {
   getCurrencyDisplay,
   getSteadfastConfig,
@@ -357,6 +358,24 @@ export async function updateStore(
         input.woocommerce.webhookSecret && input.woocommerce.webhookSecret.trim()
           ? encryptSecret(input.woocommerce.webhookSecret.trim())
           : (wooRow?.webhookSecret ?? null);
+      const previousHost = hostOf(wooRow?.domain ?? "");
+      const nextHost = hostOf(nextDomain);
+      const keysProvided =
+        input.woocommerce.consumerKey !== undefined ||
+        input.woocommerce.consumerSecret !== undefined;
+      if (
+        nextHost &&
+        previousHost &&
+        nextHost !== previousHost &&
+        !keysProvided &&
+        (wooRow?.consumerKey || wooRow?.consumerSecret)
+      ) {
+        throw createAppError(
+          "Store domain changed. Re-enter the WooCommerce consumer key and secret for the new domain.",
+          422,
+        );
+      }
+
       const hasAll = Boolean(nextDomain && nextKey && nextSecret);
       const nextStatus =
         input.woocommerce.enabled === false
@@ -409,6 +428,24 @@ export async function updateStore(
         input.steadfast.autoBook !== undefined
           ? input.steadfast.autoBook
           : (sfRow?.autoBook ?? true);
+      const previousHost = hostOf(sfRow?.baseUrl ?? "");
+      const nextHost = hostOf(nextBase);
+      const keysProvided =
+        input.steadfast.apiKey !== undefined ||
+        input.steadfast.secretKey !== undefined;
+      if (
+        nextHost &&
+        previousHost &&
+        nextHost !== previousHost &&
+        !keysProvided &&
+        (sfRow?.apiKey || sfRow?.secretKey)
+      ) {
+        throw createAppError(
+          "SteadFast base URL changed. Re-enter the SteadFast API key and secret for the new host.",
+          422,
+        );
+      }
+
       const hasAll = Boolean(nextKey && nextSecret);
       const nextStatus =
         input.steadfast.enabled === false

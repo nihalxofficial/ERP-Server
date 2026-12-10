@@ -1,7 +1,16 @@
 import { z } from "zod";
+import { isSafeStoreUrl } from "../../utils/url";
+
+const safeUrlField = (label: string) =>
+  z
+    .string()
+    .trim()
+    .refine((value) => !value || isSafeStoreUrl(value), {
+      message: `${label} must be a public HTTPS URL (no http, localhost, private IP, or embedded credentials).`,
+    });
 
 const wooFieldsSchema = z.object({
-  domain: z.string().trim().optional().default(""),
+  domain: safeUrlField("Store URL").optional().default(""),
   consumerKey: z.string().trim().optional().default(""),
   consumerSecret: z.string().trim().optional().default(""),
   webhookSecret: z.string().trim().optional().default(""),
@@ -11,9 +20,7 @@ const wooFieldsSchema = z.object({
 const steadfastFieldsSchema = z.object({
   apiKey: z.string().trim().optional().default(""),
   secretKey: z.string().trim().optional().default(""),
-  baseUrl: z
-    .string()
-    .trim()
+  baseUrl: safeUrlField("SteadFast base URL")
     .optional()
     .default("https://portal.packzy.com/api/v1"),
   autoBook: z.boolean().optional().default(true),
