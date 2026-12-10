@@ -26,8 +26,8 @@ import type {
   WooProduct,
 } from "../../types";
 
-const PER_PAGE = 50;
-const MAX_ORDER_PAGES = 20;
+const PER_PAGE = 100;
+const MAX_ORDER_PAGES = 10;
 const RANGE_LABELS: Record<AccountsRangeKey, string> = {
   "7days": "Last 7 days",
   "30days": "Last 30 days",
@@ -243,9 +243,9 @@ export async function getAccountsData(
   const range = resolveRange(rangeKey, todayKey);
   const warnings: string[] = [];
 
-  await syncPayouts().catch(() =>
-    warnings.push("SteadFast payout sync failed; profit may be missing recent payouts."),
-  );
+  // Never block the page on payout sync; profit reads the synced table and
+  // the next load picks up anything this background sync adds.
+  void syncPayouts().catch(() => undefined);
 
 
   const [
@@ -486,14 +486,19 @@ export async function getAccountsData(
     "Receivable is the current SteadFast balance owed to you (net of courier charges), not profit.",
   ];
 
-  const payoutRows = await prisma.payoutSync.findMany({
-    where: {
-      paidAt: {
-        gte: zonedDayRange(range.startDate).start,
-        lte: zonedDayRange(range.endDate).end,
+  const payoutRows = await prisma.payoutSync
+    .findMany({
+      where: {
+        paidAt: {
+          gte: zonedDayRange(range.startDate).start,
+          lte: zonedDayRange(range.endDate).end,
+        },
       },
-    },
-  });
+    })
+    .catch(() => {
+      warnings.push("Synced payouts could not be loaded; profit may be incomplete.");
+      return [];
+    });
   const payoutReceivedPaisa = payoutRows.reduce(
     (sum, row) => sum + row.amountPaisa,
     0,
