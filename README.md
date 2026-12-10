@@ -46,9 +46,9 @@ The codebase follows a clean **Layered Modular Architecture**:
   - Scanned returns appear in Return Restock whatever the Woo status; restock claims one received parcel, requires its order, and verifies quantity against the Woo order.
 - **Operational Persistence:** PostgreSQL-backed modules for expenses, product costs, stock movement logs, customer/order notes, delivery reminders, employee attendance, and task management.
 - **Database Backup & Restore:**
-  - Gzip-compressed full operational snapshots stored safely in PostgreSQL for portability across serverless and traditional hosts.
+  - AES-256-GCM encrypted full operational snapshots stored in PostgreSQL; download is admin-only and password-verified, returning a `.json.enc` file.
   - Configurable **Daily / Weekly** automatic backup schedules with retention pruning.
-  - Transactional restore with PostgreSQL sequence resetting while preserving active user authentication tables.
+  - Transactional restore with PostgreSQL sequence resetting; sessions are excluded from the snapshot and cleared on restore, and `PayoutSync` is included so profit history survives restore. Backups created before the PayoutSync table existed will not restore.
 
 ---
 
