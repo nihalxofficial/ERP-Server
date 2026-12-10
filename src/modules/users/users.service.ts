@@ -64,9 +64,10 @@ export async function listUsers(rawQuery: Record<string, unknown>) {
   if (filters.sort === "name-desc") orderBy = { name: "desc" };
   if (filters.sort === "role-asc") orderBy = [{ role: "asc" }, { name: "asc" }];
 
-  const [totalResults, roleGroups] = await Promise.all([
+  const [totalResults, roleGroups, statusGroups] = await Promise.all([
     prisma.user.count({ where }),
     prisma.user.groupBy({ by: ["role"], _count: { _all: true } }),
+    prisma.user.groupBy({ by: ["status"], _count: { _all: true } }),
   ]);
 
   const totalPages = Math.max(1, Math.ceil(totalResults / PER_PAGE));
@@ -99,6 +100,9 @@ createdAt: true,
   const counts = new Map(
     roleGroups.map((group) => [group.role, group._count._all]),
   );
+  const statusCounts = new Map(
+    statusGroups.map((group) => [group.status, group._count._all]),
+  );
   const total = [...counts.values()].reduce((sum, value) => sum + value, 0);
 
   return {
@@ -118,6 +122,8 @@ users: users.map(({ sessions, ...user }) => ({
       admins: counts.get("admin") ?? 0,
       employees: counts.get("employee") ?? 0,
       users: counts.get("user") ?? 0,
+      active: statusCounts.get("active") ?? 0,
+      suspended: statusCounts.get("suspended") ?? 0,
     },
   };
 }
