@@ -658,7 +658,8 @@ export async function updateProductVariationStock(
   input: ProductStockAdjustmentInput,
   actor?: { id?: string; name?: string },
 ) {
-  const variation = await getProductVariationById(productId, variationId);
+  return withProductStockLock(productId, async () => {
+    const variation = await getProductVariationById(productId, variationId);
   const current = Number(variation.stock_quantity ?? 0);
   const next =
     input.direction === "in"
@@ -698,6 +699,7 @@ export async function updateProductVariationStock(
   });
 
   return updated;
+  });
 }
 
 export async function deleteProductVariation(
@@ -712,9 +714,10 @@ export async function deleteProductVariation(
 
 export async function bulkUpdateProductStock(input: ProductBulkStockInput) {
   return Promise.all(
-    input.ids.map(async (id) => {
-      try {
-        const product = await getProductById(id);
+    Array.from(new Set(input.ids)).map((id) =>
+      withProductStockLock(id, async () => {
+        try {
+          const product = await getProductById(id);
         if (product.type === "variable") {
           throw createAppError("Variable products manage stock per variation.", 422);
         }
@@ -756,7 +759,8 @@ export async function bulkUpdateProductStock(input: ProductBulkStockInput) {
             error instanceof Error ? error.message : "Stock update failed.",
         };
       }
-    }),
+      }),
+    ),
   );
 }
 
@@ -891,6 +895,40 @@ export async function restoreProductStocks(
   let failed = 0;
   const errors: string[] = [];
 
+  const orderNumbers = [
+    ...new Set(items.map((item) => item.orderNumber).filter(Boolean)),
+  ] as string[];
+  const claims: Array<{ id: number; created: boolean }> = [];
+
+  for (const invoice of orderNumbers) {
+    const existing = await prisma.receivedLog.findFirst({
+      where: { invoice },
+      select: { id: true, stockRestored: true },
+    });
+
+    if (existing) {
+      if (existing.stockRestored) {
+        return { succeeded: 0, failed: 0, errors: [], skipped: true };
+      }
+
+      const claim = await prisma.receivedLog.updateMany({
+        where: { id: existing.id, stockRestored: false },
+        data: { stockRestored: true },
+      });
+
+      if (claim.count === 0) {
+        return { succeeded: 0, failed: 0, errors: [], skipped: true };
+      }
+
+      claims.push({ id: existing.id, created: false });
+    } else {
+      const created = await prisma.receivedLog.create({
+        data: { invoice, stockRestored: true, note: "Manual return restock" },
+      });
+      claims.push({ id: created.id, created: true });
+    }
+  }
+
   for (const item of items) {
     const productId = Number(item.productId);
     const quantity = Number(item.quantity);
@@ -914,32 +952,25 @@ export async function restoreProductStocks(
     }
   }
 
-  const orderNumbers = [
-    ...new Set(items.map((item) => item.orderNumber).filter(Boolean)),
-  ] as string[];
-
-  for (const invoice of orderNumbers) {
-    const existing = await prisma.receivedLog.findFirst({
-      where: { invoice },
-      select: { id: true },
-    });
-    if (existing) {
-      await prisma.receivedLog.update({
-        where: { id: existing.id },
-        data: { stockRestored: true },
-      });
-    } else {
-      await prisma.receivedLog.create({
-        data: {
-          invoice,
-          stockRestored: true,
-          note: "Manual return restock",
-        },
-      });
+  if (succeeded === 0 && failed > 0) {
+    for (const claim of claims) {
+      if (claim.created) {
+        await prisma.receivedLog
+          .delete({ where: { id: claim.id } })
+          .catch(() => undefined);
+      } else {
+        await prisma.receivedLog
+          .update({ where: { id: claim.id }, data: { stockRestored: false } })
+          .catch(() => undefined);
+      }
     }
+  } else if (failed > 0) {
+    errors.push(
+      "Some items failed. Fix them manually and do not restock this return again.",
+    );
   }
 
-  return { succeeded, failed, errors };
+  return { succeeded, failed, errors, skipped: false };
 }
 
 export async function getProductCost(productId: number) {
