@@ -86,8 +86,13 @@ export async function listUsers(rawQuery: Record<string, unknown>) {
       department: true,
       designation: true,
       employeeCode: true,
-      createdAt: true,
+createdAt: true,
       lastLoginAt: true,
+      sessions: {
+        orderBy: { createdAt: "desc" },
+        take: 1,
+        select: { createdAt: true },
+      },
     },
   });
 
@@ -97,10 +102,11 @@ export async function listUsers(rawQuery: Record<string, unknown>) {
   const total = [...counts.values()].reduce((sum, value) => sum + value, 0);
 
   return {
-    users: users.map((user) => ({
+users: users.map(({ sessions, ...user }) => ({
       ...user,
       createdAt: user.createdAt.toISOString(),
-      lastLoginAt: user.lastLoginAt?.toISOString() ?? null,
+      lastLoginAt:
+        (user.lastLoginAt ?? sessions[0]?.createdAt)?.toISOString() ?? null,
     })),
     filters: { ...filters, page },
     page,
