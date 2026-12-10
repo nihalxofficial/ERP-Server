@@ -365,7 +365,15 @@ export async function getAccountsData(
   let deliveredRevenuePaisa = 0;
   let deliveredCodPaisa = 0;
 
-  for (const order of countedOrders) {
+  // Cash loop also covers refunded/cancelled orders: their refunds (and any
+  // wallet money actually received) must count, or profit stays overstated.
+  const cashOrders = orderData.orders.filter((order) =>
+    COUNTED_STATUSES.has(order.status) ||
+    order.status === "refunded" ||
+    order.status === "cancelled",
+  );
+
+  for (const order of cashOrders) {
     const refundedPaisa = (order.refunds ?? []).reduce(
       (sum, refund) => sum + Math.abs(toPaisa(refund?.total)),
       0,
@@ -378,7 +386,8 @@ export async function getAccountsData(
     refundsPaisa += refundedPaisa;
 
     if (!isCod && Boolean(order.date_paid)) {
-      walletReceivedPaisa += Math.max(0, totalPaisa - refundedPaisa);
+      // Gross wallet money received; refunds are subtracted once below.
+      walletReceivedPaisa += totalPaisa;
     }
 
     if (delivered) {
