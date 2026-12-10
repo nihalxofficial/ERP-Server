@@ -103,15 +103,37 @@ function fallbackMessage(status: number): string {
   return "The external service is unavailable right now. Please try again.";
 }
 
+let externalBreakerUntil = 0;
+let externalBreakerMessage = "";
+
+export function resetExternalBreaker(): void {
+  externalBreakerUntil = 0;
+  externalBreakerMessage = "";
+}
+
 export async function serverFetch<T>(
   url: string,
   init: RequestInit = {},
 ): Promise<T> {
+  if (Date.now() < externalBreakerUntil) {
+    throw createAppError(
+      externalBreakerMessage ||
+        "External service key check required. Calls are paused after an authentication or lockout failure.",
+      503,
+    );
+  }
+
   const response = await fetch(url, {
     ...init,
     cache: "no-store",
     signal: AbortSignal.timeout(30_000),
   });
+
+  if (response.status === 401 || response.status === 429) {
+    externalBreakerUntil = Date.now() + 10 * 60 * 1000;
+    externalBreakerMessage =
+      "External service key check required. Calls are paused for 10 minutes after an authentication or lockout failure. Fix the key and test the connection.";
+  }
 
   const rawBody = await response.text().catch(() => "");
   let data: unknown = null;
@@ -148,5 +170,6 @@ export async function serverFetch<T>(
     throw createAppError(rejected.message, rejected.status);
   }
 
+  resetExternalBreaker();
   return data as T;
 }

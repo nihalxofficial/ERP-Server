@@ -1,4 +1,5 @@
 import { Buffer } from "node:buffer";
+import { resetExternalBreaker } from "../../utils/http";
 import { hostOf } from "../../utils/url";
 import {
   getCurrencyDisplay,
@@ -692,6 +693,10 @@ export async function testSteadfastConnection(id: number) {
 
   const latencyMs = Date.now() - startedAt;
   const now = new Date();
+
+  if (ok) {
+    resetExternalBreaker();
+  }
 
   if (sf) {
     await prisma.steadFastStore.update({
