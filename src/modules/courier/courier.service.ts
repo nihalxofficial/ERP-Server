@@ -500,7 +500,9 @@ export async function createSteadfastOrder(
     where: { invoice: input.invoice },
     select: { consignmentId: true, trackingCode: true, status: true },
   });
-  if (existing) {
+  // A failed claim with no consignment may retry with the same invoice:
+  // SteadFast refuses duplicate invoices, so a retry cannot double-book.
+  if (existing && !(existing.status === "failed" && !existing.consignmentId)) {
     throw createAppError(
       `Invoice ${input.invoice} is already ${existing.status}${
         existing.consignmentId ? ` (${existing.consignmentId})` : ""
@@ -555,8 +557,10 @@ export async function createSteadfastOrder(
     }
   }
 
-  await prisma.courierBooking.create({
-    data: {
+  await prisma.courierBooking.upsert({
+    where: { invoice: input.invoice },
+    update: { orderId: input.orderId ?? null, status: "pending", error: null },
+    create: {
       invoice: input.invoice,
       orderId: input.orderId ?? null,
       status: "pending",
