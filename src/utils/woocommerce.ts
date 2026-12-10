@@ -158,24 +158,28 @@ export async function getRecentOrders(
 export async function getProducts(maxPages = 5): Promise<WooProduct[]> {
   const config = await resolveWooCommerceConfig();
   const perPage = 100;
-  const products: WooProduct[] = [];
 
-  for (let page = 1; page <= maxPages; page += 1) {
+  const fetchPage = (page: number) => {
     const query = new URLSearchParams({
       per_page: String(perPage),
       page: String(page),
       status: "any",
     });
-    const data = await serverFetch<WooProduct[]>(
+    return serverFetch<WooProduct[]>(
       `${baseUrl(config)}/products?${query.toString()}`,
       { headers: headers(config) },
     );
+  };
 
-    products.push(...data);
-    if (data.length < perPage) break;
-  }
+  const first = await fetchPage(1);
+  if (first.length < perPage || maxPages <= 1) return first;
 
-  return products;
+  const rest = await Promise.all(
+    Array.from({ length: maxPages - 1 }, (_, index) =>
+      fetchPage(index + 2).catch(() => [] as WooProduct[]),
+    ),
+  );
+  return [...first, ...rest.flat()];
 }
 
 export async function getProductsPage(options: {
