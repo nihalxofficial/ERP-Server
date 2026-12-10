@@ -939,9 +939,41 @@ export async function restoreProductStocks(
   let failed = 0;
   const errors: string[] = [];
 
+  // Restock must name its order, otherwise there is no claim guarding it
+  // and the same stock could be restored again and again.
+  if (items.some((item) => !item.orderNumber?.trim())) {
+    throw createAppError(
+      "Order number is required to restock a return.",
+      422,
+    );
+  }
+
   const orderNumbers = [
     ...new Set(items.map((item) => item.orderNumber).filter(Boolean)),
   ] as string[];
+
+  // Verify quantities against the real Woo order when its ID is known, so a
+  // client cannot restock more units than the order contained.
+  for (const item of items) {
+    if (!item.orderId) continue;
+    const order = await getOrderById(item.orderId).catch(() => null);
+    if (!order) continue;
+    const ordered = (order.line_items ?? [])
+      .filter(
+        (line) =>
+          line.product_id === item.productId &&
+          (item.variationId
+            ? line.variation_id === item.variationId
+            : !line.variation_id),
+      )
+      .reduce((sum, line) => sum + (Number(line.quantity) || 0), 0);
+    if (ordered > 0 && item.quantity > ordered) {
+      throw createAppError(
+        `Restock quantity ${item.quantity} exceeds ordered quantity ${ordered} for product #${item.productId}.`,
+        422,
+      );
+    }
+  }
   const orderIdByNumber = new Map(
     items
       .filter((item) => item.orderNumber && item.orderId)
