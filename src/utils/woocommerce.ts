@@ -287,6 +287,7 @@ export async function getOrdersPage(options: {
   search?: string;
   after?: string;
   before?: string;
+  modifiedAfter?: string;
   orderby?: string;
   order?: "asc" | "desc";
 }): Promise<{
@@ -308,6 +309,7 @@ export async function getOrdersPage(options: {
   if (options.search) query.set("search", options.search);
   if (options.after) query.set("after", options.after);
   if (options.before) query.set("before", options.before);
+  if (options.modifiedAfter) query.set("modified_after", options.modifiedAfter);
 
   const response = await fetch(
     `${baseUrl(config)}/orders?${query.toString()}`,

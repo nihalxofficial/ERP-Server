@@ -413,6 +413,7 @@ export interface WooOrder {
   status: string;
   date_created: string;
   date_paid?: string | null;
+  date_completed?: string | null;
   total: string;
   subtotal?: string;
   discount_total?: string;
@@ -425,7 +426,7 @@ export interface WooOrder {
   shipping?: WooOrderBilling;
   meta_data?: WooOrderMeta[];
   line_items?: WooOrderLineItem[];
-  refunds?: Array<{ id?: number; total?: string | number }>;
+  refunds?: Array<{ id?: number; total?: string | number; date_created?: string }>;
 }
 
 export interface WooOrderNote {

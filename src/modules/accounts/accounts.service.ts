@@ -124,8 +124,9 @@ async function loadOrders(
       page,
       perPage: PER_PAGE,
       status: "any",
-      after: `${startDate}T00:00:00`,
-      before: `${endDate}T23:59:59`,
+      // Cash events (paid/refunded/completed) can fall in the range for an
+      // order created earlier, so load by modification, filter by event date.
+      modifiedAfter: `${startDate}T00:00:00`,
     });
 
     orders.push(...result.orders);
@@ -317,8 +318,13 @@ export async function getAccountsData(
   let cogs = 0;
 
   const COUNTED_STATUSES = new Set(["processing", "completed", "on-hold"]);
-  const countedOrders = orderData.orders.filter((order) =>
-    COUNTED_STATUSES.has(order.status),
+  const inRange = (value?: string | null) =>
+    Boolean(value) &&
+    value!.slice(0, 10) >= range.startDate &&
+    value!.slice(0, 10) <= range.endDate;
+
+  const countedOrders = orderData.orders.filter(
+    (order) => COUNTED_STATUSES.has(order.status) && inRange(order.date_created),
   );
 
   for (const order of countedOrders) {
@@ -384,7 +390,10 @@ export async function getAccountsData(
   );
 
   for (const order of cashOrders) {
-    const refundedPaisa = (order.refunds ?? []).reduce(
+    const refundedPaisa = (order.refunds ?? [])
+      .filter((refund) => !refund?.date_created || inRange(refund.date_created))
+      .reduce((sum, refund) => sum + Math.abs(toPaisa(refund?.total)), 0);
+    const refundedTotalPaisa = (order.refunds ?? []).reduce(
       (sum, refund) => sum + Math.abs(toPaisa(refund?.total)),
       0,
     );
@@ -395,16 +404,16 @@ export async function getAccountsData(
 
     refundsPaisa += refundedPaisa;
 
-    if (!isCod && Boolean(order.date_paid)) {
+    if (!isCod && inRange(order.date_paid)) {
       // Gross wallet money received; refunds are subtracted once below.
       walletReceivedPaisa += totalPaisa;
     }
 
-    if (delivered) {
-      deliveredRevenuePaisa += Math.max(0, totalPaisa - refundedPaisa);
+    if (delivered && inRange(order.date_completed ?? order.date_created)) {
+      deliveredRevenuePaisa += Math.max(0, totalPaisa - refundedTotalPaisa);
 
       if (isCod) {
-        deliveredCodPaisa += Math.max(0, totalPaisa - refundedPaisa);
+        deliveredCodPaisa += Math.max(0, totalPaisa - refundedTotalPaisa);
       }
 
       for (const item of order.line_items ?? []) {
