@@ -1,5 +1,5 @@
 import { getCurrencyDisplay, getStoreTimeZone } from "../../config/env";
-import { fromPaisa, orderCodCapPaisa } from "../../utils/money";
+import { fromPaisa, orderCodCapPaisa, toPaisa } from "../../utils/money";
 import { normalizeBdState } from "../../config/bd-districts";
 import { createAppError } from "../../middlewares/errorHandler";
 import { prisma } from "../../prisma";
@@ -353,6 +353,13 @@ function billingPayload(input: OrderUpdateInput): Record<string, string> {
 }
 
 export async function updateOrder(id: number, input: OrderUpdateInput) {
+  if (input.status === "refunded") {
+    throw createAppError(
+      "Use the refund action to refund an order. Manual status changes to refunded are not allowed.",
+      422,
+    );
+  }
+
   const payload: Record<string, unknown> = {};
   if (input.status) payload.status = input.status;
 
@@ -392,6 +399,13 @@ export async function updateOrder(id: number, input: OrderUpdateInput) {
 export async function bulkUpdateOrders(
   input: OrderBulkUpdateInput,
 ): Promise<OrderBulkResult> {
+  if (input.status === "refunded") {
+    throw createAppError(
+      "Use the refund action to refund an order. Manual status changes to refunded are not allowed.",
+      422,
+    );
+  }
+
   const ids = Array.from(new Set(input.ids));
   const result: OrderBulkResult = {
     updated: [],
@@ -456,31 +470,81 @@ export async function createOrderNote(id: number, input: OrderNoteInput) {
   return note;
 }
 
+const refundLocks = new Set<number>();
+
 export async function refundOrder(
   id: number,
-  input: { amount: number; reason?: string; apiRefund?: boolean },
+  input: { amount: number; reason?: string },
 ) {
-  const refund = await wooWrite<Record<string, unknown>>(
-    `/orders/${id}/refunds`,
-    "POST",
-    {
-      amount: input.amount.toFixed(2),
-      reason: input.reason?.trim() || "",
-      api_refund: input.apiRefund ?? true,
-    },
-  );
+  if (refundLocks.has(id)) {
+    throw createAppError(
+      "A refund for this order is already in progress.",
+      409,
+    );
+  }
 
-  await recordOrderActivity(id, {
-    action: "refund_created",
-    detail: `Refund ${input.amount}${
-      input.reason ? ` — ${input.reason}` : ""
-    }${input.apiRefund === false ? " (manual, gateway not called)" : ""}.`,
-  });
+  refundLocks.add(id);
 
-  return {
-    id: Number(refund.id) || 0,
-    amount: Number(refund.amount) || input.amount,
-  };
+  try {
+    let order: WooOrder;
+    try {
+      order = await getOrderById(id);
+    } catch {
+      throw createAppError(
+        "Could not verify the WooCommerce refundable amount. Refund blocked; please try again.",
+        422,
+      );
+    }
+
+    const totalPaisa = toPaisa(order.total);
+    const refundedPaisa = (order.refunds ?? []).reduce(
+      (sum, refund) => sum + Math.abs(toPaisa(refund?.total)),
+      0,
+    );
+    const refundablePaisa = Math.max(0, totalPaisa - refundedPaisa);
+    const amountPaisa = toPaisa(input.amount);
+
+    if (refundablePaisa <= 0) {
+      throw createAppError(
+        "This order is already fully refunded.",
+        422,
+      );
+    }
+
+    if (amountPaisa > refundablePaisa) {
+      throw createAppError(
+        `Refund exceeds the refundable amount. Order total ${fromPaisa(totalPaisa)}, already refunded ${fromPaisa(refundedPaisa)}, maximum refundable now ${fromPaisa(refundablePaisa)}.`,
+        422,
+      );
+    }
+
+    const method = (order.payment_method ?? "").toLowerCase();
+    const apiRefund = Boolean(order.date_paid) && method !== "cod";
+
+    const refund = await wooWrite<Record<string, unknown>>(
+      `/orders/${id}/refunds`,
+      "POST",
+      {
+        amount: fromPaisa(amountPaisa).toFixed(2),
+        reason: input.reason?.trim() || "",
+        api_refund: apiRefund,
+      },
+    );
+
+    await recordOrderActivity(id, {
+      action: "refund_created",
+      detail: `Refund ${fromPaisa(amountPaisa)} (${
+        apiRefund ? "gateway" : "manual"
+      })${input.reason ? ` — ${input.reason}` : ""}.`,
+    });
+
+    return {
+      id: Number(refund.id) || 0,
+      amount: fromPaisa(amountPaisa),
+    };
+  } finally {
+    refundLocks.delete(id);
+  }
 }
 
 export async function reconcileWooOrders() {
