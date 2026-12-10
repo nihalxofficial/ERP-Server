@@ -173,43 +173,58 @@ export async function getPaymentDetail(
   };
 }
 
-export async function syncPayouts(): Promise<number> {
-  // Sync every payout page, not just the latest one, so older payouts are
-  // never missing from profit. Stop at the first short/empty page.
+let lastPayoutSyncAt = 0;
+const PAYOUT_SYNC_INTERVAL_MS = 10 * 60 * 1000;
+
+export async function syncPayouts(force = false): Promise<number> {
+  // Page loads must stay fast: sync at most once every 10 minutes, fetch
+  // pages in parallel batches and upsert in parallel chunks.
+  if (!force && Date.now() - lastPayoutSyncAt < PAYOUT_SYNC_INTERVAL_MS) {
+    return 0;
+  }
+  lastPayoutSyncAt = Date.now();
+
   const payments: Awaited<ReturnType<typeof getSteadfastPayments>> = [];
-  for (let page = 1; page <= 100; page += 1) {
-    const rows = await getSteadfastPayments(page);
-    payments.push(...rows);
-    if (rows.length < 10) break;
+  for (let start = 1; start <= 100; start += 5) {
+    const batch = await Promise.all(
+      [0, 1, 2, 3, 4].map((offset) => getSteadfastPayments(start + offset)),
+    );
+    let done = false;
+    for (const rows of batch) {
+      payments.push(...rows);
+      if (rows.length < 10) done = true;
+    }
+    if (done) break;
   }
-  let synced = 0;
 
-  for (const payment of payments) {
-    const paymentId = String(payment.payment_id ?? payment.id ?? "").trim();
-    if (!paymentId) continue;
-
-    const amountPaisa = toPaisa(payment.amount ?? payment.paid_amount);
-    const paidAtRaw = payment.paid_at || payment.created_at || payment.date;
-    const paidAt = paidAtRaw ? new Date(paidAtRaw) : null;
-    const method = payment.method ?? payment.payment_method ?? null;
-    const parcelCount = Number(payment.parcel_count ?? payment.parcels_count) || 0;
-
-    await prisma.payoutSync.upsert({
-      where: { paymentId },
-      update: { amountPaisa, paidAt, method, parcelCount, syncedAt: new Date() },
-      create: {
+  const rows = payments
+    .map((payment) => {
+      const paymentId = String(payment.payment_id ?? payment.id ?? "").trim();
+      if (!paymentId) return null;
+      const paidAtRaw = payment.paid_at || payment.created_at || payment.date;
+      return {
         paymentId,
-        amountPaisa,
-        paidAt,
-        method,
-        parcelCount,
-        invoices: "[]",
-      },
-    });
-    synced += 1;
+        amountPaisa: toPaisa(payment.amount ?? payment.paid_amount),
+        paidAt: paidAtRaw ? new Date(paidAtRaw) : null,
+        method: payment.method ?? payment.payment_method ?? null,
+        parcelCount: Number(payment.parcel_count ?? payment.parcels_count) || 0,
+      };
+    })
+    .filter((row): row is NonNullable<typeof row> => row !== null);
+
+  for (let i = 0; i < rows.length; i += 20) {
+    await Promise.all(
+      rows.slice(i, i + 20).map((row) =>
+        prisma.payoutSync.upsert({
+          where: { paymentId: row.paymentId },
+          update: { ...row, syncedAt: new Date() },
+          create: { ...row, invoices: "[]" },
+        }),
+      ),
+    );
   }
 
-  return synced;
+  return rows.length;
 }
 
 export async function getAccountsData(
