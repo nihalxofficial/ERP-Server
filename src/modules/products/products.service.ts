@@ -7,6 +7,7 @@ import {
 } from "../inventory/inventory.service";
 import { LOW_STOCK_FALLBACK } from "../../utils/product-options";
 import {
+  getOrderById,
   getOrdersPage,
   getProductById,
   getProductCategories,
@@ -836,21 +837,63 @@ export async function deleteProductCategory(id: number) {
 }
 
 export async function getReturnRestockCandidates() {
-  const { orders } = await getOrdersPage({
+  const { orders: cancelledOrders } = await getOrdersPage({
     page: 1,
     perPage: 50,
     status: "cancelled",
   });
 
-  const orderNumbers = orders.map((order) => order.number || String(order.id));
-  const restocked = await prisma.receivedLog.findMany({
-    where: { invoice: { in: orderNumbers }, stockRestored: true },
-    select: { invoice: true },
+  // A scanned return must appear here whatever the Woo status is, including
+  // a resent parcel returned again under a new consignment.
+  const pendingLogs = await prisma.receivedLog.findMany({
+    where: { stockRestored: false },
+    orderBy: { receivedAt: "desc" },
+    take: 100,
+    select: { invoice: true, orderId: true },
   });
-  const restockedSet = new Set(restocked.map((row) => row.invoice));
+
+  const orderById = new Map(cancelledOrders.map((order) => [order.id, order]));
+  const pendingOrderIds = [
+    ...new Set(
+      pendingLogs
+        .map((log) => log.orderId)
+        .filter((id): id is number => Boolean(id) && !orderById.has(id as number)),
+    ),
+  ];
+  const pendingOrders = await Promise.all(
+    pendingOrderIds.map((id) => getOrderById(id).catch(() => null)),
+  );
+  for (const order of pendingOrders) {
+    if (order) orderById.set(order.id, order);
+  }
+
+  const orders = [...orderById.values()];
+  const orderNumbers = orders.map((order) => order.number || String(order.id));
+  const logs = await prisma.receivedLog.findMany({
+    where: { invoice: { in: orderNumbers } },
+    select: { invoice: true, stockRestored: true },
+  });
+  const pendingInvoices = new Set(
+    logs.filter((row) => !row.stockRestored).map((row) => row.invoice),
+  );
+  const restockedInvoices = new Set(
+    logs.filter((row) => row.stockRestored).map((row) => row.invoice),
+  );
+
+  const pendingOrderIdSet = new Set(
+    pendingLogs.map((log) => log.orderId).filter(Boolean),
+  );
 
   return orders
-    .filter((order) => !restockedSet.has(order.number || String(order.id)))
+    .filter((order) => {
+      const number = order.number || String(order.id);
+      // Hide only when every received parcel for this order is restocked.
+      return (
+        pendingOrderIdSet.has(order.id) ||
+        pendingInvoices.has(number) ||
+        !restockedInvoices.has(number)
+      );
+    })
     .map((order) => {
       const items = (order.line_items ?? [])
         .filter((item) => item.product_id > 0 && (Number(item.quantity) || 0) > 0)
@@ -889,6 +932,7 @@ export async function restoreProductStocks(
     variationId?: number;
     quantity: number;
     orderNumber?: string;
+    orderId?: number;
   }>,
 ) {
   let succeeded = 0;
@@ -898,29 +942,63 @@ export async function restoreProductStocks(
   const orderNumbers = [
     ...new Set(items.map((item) => item.orderNumber).filter(Boolean)),
   ] as string[];
+  const orderIdByNumber = new Map(
+    items
+      .filter((item) => item.orderNumber && item.orderId)
+      .map((item) => [item.orderNumber as string, item.orderId as number]),
+  );
   const claims: Array<{ id: number; created: boolean }> = [];
 
+  const releaseClaims = async () => {
+    for (const claim of claims) {
+      if (claim.created) {
+        await prisma.receivedLog
+          .delete({ where: { id: claim.id } })
+          .catch(() => undefined);
+      } else {
+        await prisma.receivedLog
+          .update({ where: { id: claim.id }, data: { stockRestored: false } })
+          .catch(() => undefined);
+      }
+    }
+  };
+
   for (const invoice of orderNumbers) {
+    // Claim the oldest not-yet-restocked parcel for this order, so a resent
+    // parcel returned again can restock even after an earlier return did.
+    const orderId = orderIdByNumber.get(invoice);
     const existing = await prisma.receivedLog.findFirst({
-      where: { invoice },
-      select: { id: true, stockRestored: true },
+      where: {
+        stockRestored: false,
+        OR: [{ invoice }, ...(orderId ? [{ orderId }] : [])],
+      },
+      orderBy: { id: "asc" },
+      select: { id: true },
     });
 
     if (existing) {
-      if (existing.stockRestored) {
-        return { succeeded: 0, failed: 0, errors: [], skipped: true };
-      }
-
       const claim = await prisma.receivedLog.updateMany({
         where: { id: existing.id, stockRestored: false },
         data: { stockRestored: true },
       });
 
       if (claim.count === 0) {
+        await releaseClaims();
         return { succeeded: 0, failed: 0, errors: [], skipped: true };
       }
 
       claims.push({ id: existing.id, created: false });
+    } else if (
+      await prisma.receivedLog.findFirst({
+        where: {
+          stockRestored: true,
+          OR: [{ invoice }, ...(orderId ? [{ orderId }] : [])],
+        },
+        select: { id: true },
+      })
+    ) {
+      await releaseClaims();
+      return { succeeded: 0, failed: 0, errors: [], skipped: true };
     } else {
       const created = await prisma.receivedLog.create({
         data: { invoice, stockRestored: true, note: "Manual return restock" },
@@ -953,17 +1031,7 @@ export async function restoreProductStocks(
   }
 
   if (succeeded === 0 && failed > 0) {
-    for (const claim of claims) {
-      if (claim.created) {
-        await prisma.receivedLog
-          .delete({ where: { id: claim.id } })
-          .catch(() => undefined);
-      } else {
-        await prisma.receivedLog
-          .update({ where: { id: claim.id }, data: { stockRestored: false } })
-          .catch(() => undefined);
-      }
-    }
+    await releaseClaims();
   } else if (failed > 0) {
     errors.push(
       "Some items failed. Fix them manually and do not restock this return again.",
