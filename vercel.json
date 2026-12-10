@@ -21,5 +21,10 @@
       "path": "/api/courier/reconcile",
       "schedule": "0 4 * * *"
     }
-  ]
+  ],
+  "functions": {
+    "api/index.ts": {
+      "maxDuration": 60
+    }
+  }
 }
