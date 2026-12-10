@@ -495,6 +495,7 @@ export async function getReturnRequestDetail(id: number | string) {
 
 export async function createSteadfastOrder(
   input: SteadfastCreateOrderInput,
+  options: { allowActive?: boolean } = {},
 ): Promise<SteadfastCreateOrderResult> {
   const existing = await prisma.courierBooking.findUnique({
     where: { invoice: input.invoice },
@@ -540,7 +541,7 @@ export async function createSteadfastOrder(
     }
   }
 
-  if (input.orderId) {
+  if (input.orderId && !options.allowActive) {
     const active = await prisma.courierBooking.findFirst({
       where: {
         orderId: input.orderId,
@@ -752,9 +753,17 @@ async function resendSteadfastOrderLocked(
           },
         );
       }
-    }
 
-    if (existing.id > 0) {
+      // Confirmed override: clear every prior active booking for this order so
+      // a stale row cannot defeat the confirmation via the shared guard.
+      await prisma.courierBooking.updateMany({
+        where: {
+          orderId: input.orderId,
+          status: { notIn: ["superseded", "failed"] },
+        },
+        data: { status: "superseded" },
+      });
+    } else if (existing.id > 0) {
       await prisma.courierBooking.update({
         where: { id: existing.id },
         data: { status: "superseded" },
@@ -762,7 +771,9 @@ async function resendSteadfastOrderLocked(
     }
   }
 
-  const booking = await createSteadfastOrder(input);
+  const booking = await createSteadfastOrder(input, {
+    allowActive: Boolean(input.force),
+  });
 
   if (input.orderId && booking.consignmentId) {
     try {
