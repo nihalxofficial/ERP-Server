@@ -361,18 +361,14 @@ export async function updateStore(
           : (wooRow?.webhookSecret ?? null);
       const previousHost = hostOf(wooRow?.domain ?? "");
       const nextHost = hostOf(nextDomain);
-      const keysProvided =
-        input.woocommerce.consumerKey !== undefined ||
-        input.woocommerce.consumerSecret !== undefined;
-      if (
-        nextHost &&
-        previousHost &&
-        nextHost !== previousHost &&
-        !keysProvided &&
-        (wooRow?.consumerKey || wooRow?.consumerSecret)
-      ) {
+      const hostChanged =
+        Boolean(nextHost) &&
+        Boolean(previousHost) &&
+        nextHost !== previousHost;
+      const newSecret = input.woocommerce.consumerSecret?.trim() ?? "";
+      if (hostChanged && !newSecret && wooRow?.consumerSecret) {
         throw createAppError(
-          "Store domain changed. Re-enter the WooCommerce consumer key and secret for the new domain.",
+          "Domain changed. Re-enter the WooCommerce consumer secret for the new domain.",
           422,
         );
       }
@@ -431,18 +427,14 @@ export async function updateStore(
           : (sfRow?.autoBook ?? true);
       const previousHost = hostOf(sfRow?.baseUrl ?? "");
       const nextHost = hostOf(nextBase);
-      const keysProvided =
-        input.steadfast.apiKey !== undefined ||
-        input.steadfast.secretKey !== undefined;
-      if (
-        nextHost &&
-        previousHost &&
-        nextHost !== previousHost &&
-        !keysProvided &&
-        (sfRow?.apiKey || sfRow?.secretKey)
-      ) {
+      const hostChanged =
+        Boolean(nextHost) &&
+        Boolean(previousHost) &&
+        nextHost !== previousHost;
+      const newSecret = input.steadfast.secretKey?.trim() ?? "";
+      if (hostChanged && !newSecret && sfRow?.secretKey) {
         throw createAppError(
-          "SteadFast base URL changed. Re-enter the SteadFast API key and secret for the new host.",
+          "SteadFast base URL changed. Re-enter the SteadFast secret key for the new host.",
           422,
         );
       }
