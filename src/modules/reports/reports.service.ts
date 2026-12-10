@@ -5,6 +5,15 @@ import {
 } from "../../utils/steadfast";
 import { getSalesReport } from "../../utils/woocommerce";
 import { prisma } from "../../prisma";
+import { getDashboardData } from "../dashboard/dashboard.service";
+import type {
+  DashboardRangeKey,
+  DeliveryRatioMetric,
+  SalesPeriod,
+  SalesPoint,
+  TopCustomer,
+  TopProduct,
+} from "../../types";
 import type { ReportRangeKey } from "./reports.validation";
 
 export interface ReportsData {
@@ -16,6 +25,13 @@ export interface ReportsData {
   currencySymbol: string;
   totalSales: number;
   totalOrders: number;
+  topProducts: TopProduct[];
+  topCustomers: TopCustomer[];
+  sales: Record<SalesPeriod, SalesPoint[]>;
+  salesAvailable: boolean;
+  salesNote?: string;
+  delivery: DeliveryRatioMetric[];
+  deliveryNote: string;
   salesSeries: Array<{ label: string; sales: number; orders: number }>;
   courierStats: {
     total: number;
@@ -207,6 +223,11 @@ export async function getReportsData(
     }
   }
 
+  const dashboard = await getDashboardData(
+    rangeKey as DashboardRangeKey,
+    rangeKey as DashboardRangeKey,
+  ).catch(() => null);
+
   return {
     rangeKey,
     rangeLabel: range.label,
@@ -216,6 +237,13 @@ export async function getReportsData(
     currencySymbol,
     totalSales,
     totalOrders,
+    topProducts: dashboard?.topProducts ?? [],
+    topCustomers: dashboard?.topCustomers ?? [],
+    sales: dashboard?.sales ?? { daily: [], weekly: [], monthly: [] },
+    salesAvailable: dashboard?.salesAvailable ?? false,
+    salesNote: dashboard?.salesNote,
+    delivery: dashboard?.delivery ?? [],
+    deliveryNote: dashboard?.deliveryNote ?? "",
     salesSeries,
     courierStats: {
       total: totalSf,
