@@ -521,6 +521,15 @@ export async function refundOrder(
     const method = (order.payment_method ?? "").toLowerCase();
     const apiRefund = Boolean(order.date_paid) && method !== "cod";
 
+    // No money received, no refund: an undelivered COD order was never paid,
+    // so it can only be cancelled/returned, not refunded.
+    if (!apiRefund && order.status !== "completed") {
+      throw createAppError(
+        "This COD order is not delivered yet, so no money was received to refund. Cancel or return the parcel instead.",
+        422,
+      );
+    }
+
     const refund = await wooWrite<Record<string, unknown>>(
       `/orders/${id}/refunds`,
       "POST",
