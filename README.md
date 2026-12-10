@@ -38,6 +38,12 @@ The codebase follows a clean **Layered Modular Architecture**:
 - **E-Commerce & Courier Orchestration:** Unified service layer integrating with WooCommerce and SteadFast Courier, featuring dynamic active-store credential resolution with environment fallbacks.
 - **Platform Management & Health Checks:** Live connection ping checks with latency reporting, connect/disconnect controls, and automated courier booking when orders enter processing.
 - **Webhook Processing:** Signature-verified incoming order event handling for automated parcel dispatch and status tracking.
+- **Money & Parcel Safety Rules:**
+  - COD is capped server-side to the unpaid balance (integer paisa) on single, bulk and resend booking; paid orders default to COD 0.
+  - Resend runs under a per-order lock and only after a confirmed final live parcel status, so concurrent resends cannot create duplicate parcels.
+  - Refunds are capped at order total minus prior refunds; undelivered COD orders cannot be refunded because no money was received.
+  - Profit is payout-based cash: SteadFast net payouts (all pages synced) + gross wallet receipts − refunds once − delivered product cost − other expenses.
+  - Scanned returns appear in Return Restock whatever the Woo status; restock claims one received parcel, requires its order, and verifies quantity against the Woo order.
 - **Operational Persistence:** PostgreSQL-backed modules for expenses, product costs, stock movement logs, customer/order notes, delivery reminders, employee attendance, and task management.
 - **Database Backup & Restore:**
   - Gzip-compressed full operational snapshots stored safely in PostgreSQL for portability across serverless and traditional hosts.
