@@ -69,6 +69,8 @@ export interface AccountsData {
   expensesTotal: number;
   returnCharges: number;
   netProfit: number;
+  payoutReceived: number;
+  receivable: number;
   coverage: number;
   monthly: AccountsMonthRow[];
   productRows: ProductProfitRow[];

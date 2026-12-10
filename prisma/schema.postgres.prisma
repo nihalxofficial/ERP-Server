@@ -230,6 +230,18 @@ model CourierBooking {
   @@index([orderId])
 }
 
+model PayoutSync {
+  id          Int      @id @default(autoincrement())
+  paymentId   String   @unique
+  amountPaisa Int
+  paidAt      DateTime?
+  method      String?
+  parcelCount Int      @default(0)
+  invoices    String   @default("[]")
+  syncedAt    DateTime @default(now())
+  @@index([paidAt])
+}
+
 model ReceivedLog {
   id            Int      @id @default(autoincrement())
   consignmentId String?  @unique

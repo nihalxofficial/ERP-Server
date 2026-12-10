@@ -12,6 +12,8 @@ import {
   getSalesReport,
 } from "../../utils/woocommerce";
 import { zonedDayRange } from "../../utils/timezone";
+import { computeCashProfit } from "../../utils/ledger";
+import { fromPaisa, toPaisa } from "../../utils/money";
 import type {
   AccountsData,
   AccountsMonthRow,
@@ -170,6 +172,37 @@ export async function getPaymentDetail(
   };
 }
 
+export async function syncPayouts(): Promise<number> {
+  const payments = await getSteadfastPayments(1);
+  let synced = 0;
+
+  for (const payment of payments) {
+    const paymentId = String(payment.payment_id ?? payment.id ?? "").trim();
+    if (!paymentId) continue;
+
+    const amountPaisa = toPaisa(payment.amount);
+    const paidAt = payment.paid_at ? new Date(payment.paid_at) : null;
+    const method = payment.method ?? null;
+    const parcelCount = Number(payment.parcel_count) || 0;
+
+    await prisma.payoutSync.upsert({
+      where: { paymentId },
+      update: { amountPaisa, paidAt, method, parcelCount, syncedAt: new Date() },
+      create: {
+        paymentId,
+        amountPaisa,
+        paidAt,
+        method,
+        parcelCount,
+        invoices: "[]",
+      },
+    });
+    synced += 1;
+  }
+
+  return synced;
+}
+
 export async function getAccountsData(
   rangeKey: AccountsRangeKey = "30days",
   paymentsPage = 1,
@@ -179,6 +212,9 @@ export async function getAccountsData(
   const todayKey = dateKeyInTimeZone(timeZone);
   const range = resolveRange(rangeKey, todayKey);
   const warnings: string[] = [];
+
+  await syncPayouts().catch(() => undefined);
+
 
   const [
     reportResult,
@@ -323,6 +359,47 @@ export async function getAccountsData(
     monthly.set(month, monthEntry);
   }
 
+  let walletReceivedPaisa = 0;
+  let refundsPaisa = 0;
+  let deliveredCostPaisa = 0;
+  let deliveredRevenuePaisa = 0;
+  let deliveredCodPaisa = 0;
+
+  for (const order of countedOrders) {
+    const refundedPaisa = (order.refunds ?? []).reduce(
+      (sum, refund) => sum + Math.abs(toPaisa(refund?.total)),
+      0,
+    );
+    const totalPaisa = toPaisa(order.total);
+    const method = (order.payment_method ?? "").toLowerCase();
+    const isCod = method === "cod" || method === "";
+    const delivered = order.status === "completed";
+
+    refundsPaisa += refundedPaisa;
+
+    if (!isCod && Boolean(order.date_paid)) {
+      walletReceivedPaisa += Math.max(0, totalPaisa - refundedPaisa);
+    }
+
+    if (delivered) {
+      deliveredRevenuePaisa += Math.max(0, totalPaisa - refundedPaisa);
+
+      if (isCod) {
+        deliveredCodPaisa += Math.max(0, totalPaisa - refundedPaisa);
+      }
+
+      for (const item of order.line_items ?? []) {
+        const quantity = toNumber(item.quantity);
+        const product = productsById.get(item.product_id);
+        const unitCost =
+          productCost(product) ?? dbCosts.get(item.product_id) ?? null;
+        if (unitCost !== null) {
+          deliveredCostPaisa += toPaisa(unitCost * quantity);
+        }
+      }
+    }
+  }
+
   const rows = Array.from(productRows.values())
     .map((row) => ({
       ...row,
@@ -341,7 +418,7 @@ export async function getAccountsData(
       profit: entry.costedRevenue - entry.cost,
     }));
 
-  const revenue = report?.totalSales ?? 0;
+  const revenue = fromPaisa(deliveredRevenuePaisa);
   const orders = report?.totalOrders ?? 0;
   const grossProfit = costedRevenue - cogs;
   const coverage = productRevenue > 0 ? costedRevenue / productRevenue : 0;
@@ -354,11 +431,33 @@ export async function getAccountsData(
   const payoutsTotal = payouts.reduce((sum, payment) => sum + payment.amount, 0);
 
   const notes = [
-    "Revenue comes from the WooCommerce sales report for the selected range.",
-    "COGS uses WooCommerce product cost values; products without a cost are excluded from profit and coverage.",
-    "Net profit subtracts recorded expenses, including return charges, from gross profit.",
-    "SteadFast payouts are settlements, not courier charges; a courier charge API is not exposed.",
+    "Revenue is delivered order total (COD/wallet, including delivery charge) minus refunds.",
+    "Profit is cash-basis: SteadFast payouts received + wallet money received − refunds given − delivered product cost − other expenses. Couriers/COD fees are already inside the net payout.",
+    "Returned orders exclude product cost; the return charge is already inside the net payout.",
+    "Delivered COD not yet paid out is shown as receivable, not profit.",
   ];
+
+  const payoutRows = await prisma.payoutSync.findMany({
+    where: {
+      paidAt: {
+        gte: zonedDayRange(range.startDate).start,
+        lte: zonedDayRange(range.endDate).end,
+      },
+    },
+  });
+  const payoutReceivedPaisa = payoutRows.reduce(
+    (sum, row) => sum + row.amountPaisa,
+    0,
+  );
+  const otherExpensesPaisa = toPaisa(Math.max(0, expensesTotal - returnCharges));
+  const cashProfitPaisa = computeCashProfit({
+    payoutReceivedPaisa,
+    walletReceivedPaisa,
+    refundsPaisa,
+    deliveredCostPaisa,
+    otherExpensesPaisa,
+  });
+  const receivablePaisa = Math.max(0, deliveredCodPaisa - payoutReceivedPaisa);
 
   return {
     currencySymbol,
@@ -377,7 +476,9 @@ export async function getAccountsData(
     grossProfit,
     expensesTotal,
     returnCharges,
-    netProfit: grossProfit - expensesTotal,
+    payoutReceived: fromPaisa(payoutReceivedPaisa),
+    receivable: fromPaisa(receivablePaisa),
+    netProfit: fromPaisa(cashProfitPaisa),
     coverage,
     monthly: monthlyRows,
     productRows: rows,
