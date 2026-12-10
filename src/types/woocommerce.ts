@@ -12,7 +12,7 @@ export interface OrderMetric {
 }
 
 export interface FinancialMetric {
-  label: "Revenue" | "Gross Profit";
+  label: "Revenue" | "Gross Profit" | "Net Profit" | "Receivable";
   amount: number | null;
   subtitle: string;
   note: string;

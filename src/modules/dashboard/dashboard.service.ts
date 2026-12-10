@@ -6,6 +6,8 @@ import {
   getSteadfastReturnRequests,
   getSteadfastStats,
 } from "../../utils/steadfast";
+import { getAccountsData } from "../accounts/accounts.service";
+import type { AccountsRangeKey } from "../../types";
 import {
   getOrderStatusTotals,
   getProducts,
@@ -275,7 +277,10 @@ function buildOrderOverview(totals: OrderStatusTotal[] | null): OrderMetric[] {
   }));
 }
 
-function buildFinancial(report: SalesReport | null): FinancialMetric[] {
+function buildFinancial(
+  report: SalesReport | null,
+  ledger: { profit: number; receivable: number; label: string } | null,
+): FinancialMetric[] {
   let revenue: number | null = null;
   let revenueNote = "WOO: all-time sales report could not be loaded.";
 
@@ -298,6 +303,24 @@ function buildFinancial(report: SalesReport | null): FinancialMetric[] {
       subtitle: "All-time gross order value",
       note: revenueNote,
       source: "woo",
+    },
+    {
+      label: "Net Profit",
+      amount: ledger ? ledger.profit : null,
+      subtitle: ledger ? `${ledger.label} cash-basis` : "Cash-basis",
+      note: ledger
+        ? "SteadFast payouts + wallet money − refunds − delivered cost − expenses; fees already inside payout."
+        : "Cash profit could not be loaded.",
+      source: "sf",
+    },
+    {
+      label: "Receivable",
+      amount: ledger ? ledger.receivable : null,
+      subtitle: ledger ? `${ledger.label} delivered COD unpaid` : "Delivered COD unpaid",
+      note: ledger
+        ? "Delivered COD not yet paid out by SteadFast."
+        : "Receivable could not be loaded.",
+      source: "sf",
     },
   ];
 }
@@ -1217,12 +1240,22 @@ export async function getDashboardData(
     });
   }
 
+  const ledger = await getAccountsData(
+    (range.key === "today" ? "7days" : range.key) as AccountsRangeKey,
+  )
+    .then((data) => ({
+      profit: data.netProfit,
+      receivable: data.receivable,
+      label: data.range.label,
+    }))
+    .catch(() => null);
+
   return {
     generatedAt,
     updatedAt: formatUpdatedAt(generatedAt, timeZone),
     currencySymbol,
     orderOverview: buildOrderOverview(totals),
-    financial: buildFinancial(allTimeReport),
+    financial: buildFinancial(allTimeReport, ledger),
     steadfastMetrics,
     steadfastParcelStates,
     steadfastRecentParcels,
