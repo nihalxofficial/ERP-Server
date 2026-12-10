@@ -173,17 +173,25 @@ export async function getPaymentDetail(
 }
 
 export async function syncPayouts(): Promise<number> {
-  const payments = await getSteadfastPayments(1);
+  // Sync every payout page, not just the latest one, so older payouts are
+  // never missing from profit. Stop at the first short/empty page.
+  const payments: Awaited<ReturnType<typeof getSteadfastPayments>> = [];
+  for (let page = 1; page <= 100; page += 1) {
+    const rows = await getSteadfastPayments(page);
+    payments.push(...rows);
+    if (rows.length < 10) break;
+  }
   let synced = 0;
 
   for (const payment of payments) {
     const paymentId = String(payment.payment_id ?? payment.id ?? "").trim();
     if (!paymentId) continue;
 
-    const amountPaisa = toPaisa(payment.amount);
-    const paidAt = payment.paid_at ? new Date(payment.paid_at) : null;
-    const method = payment.method ?? null;
-    const parcelCount = Number(payment.parcel_count) || 0;
+    const amountPaisa = toPaisa(payment.amount ?? payment.paid_amount);
+    const paidAtRaw = payment.paid_at || payment.created_at || payment.date;
+    const paidAt = paidAtRaw ? new Date(paidAtRaw) : null;
+    const method = payment.method ?? payment.payment_method ?? null;
+    const parcelCount = Number(payment.parcel_count ?? payment.parcels_count) || 0;
 
     await prisma.payoutSync.upsert({
       where: { paymentId },
@@ -213,7 +221,9 @@ export async function getAccountsData(
   const range = resolveRange(rangeKey, todayKey);
   const warnings: string[] = [];
 
-  await syncPayouts().catch(() => undefined);
+  await syncPayouts().catch(() =>
+    warnings.push("SteadFast payout sync failed; profit may be missing recent payouts."),
+  );
 
 
   const [
