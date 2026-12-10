@@ -497,6 +497,23 @@ export async function createSteadfastOrder(
     }
   }
 
+  if (input.orderId) {
+    const active = await prisma.courierBooking.findFirst({
+      where: {
+        orderId: input.orderId,
+        consignmentId: { not: null },
+        status: { notIn: ["superseded", "failed"] },
+      },
+      select: { consignmentId: true },
+    });
+    if (active) {
+      throw createAppError(
+        `Order #${input.orderId} already has an active SteadFast parcel (CID ${active.consignmentId}). Resolve or return it before booking again.`,
+        409,
+      );
+    }
+  }
+
   await prisma.courierBooking.create({
     data: {
       invoice: input.invoice,
@@ -568,21 +585,18 @@ export async function createSteadfastOrder(
   return { consignmentId, trackingCode, status };
 }
 
-const TERMINAL_PARCEL_STATUSES = [
+const TERMINAL_PARCEL_STATUSES = new Set([
   "delivered",
-  "cancelled",
   "partial_delivered",
-  "exceptional",
-  "unknown",
-];
+  "cancelled",
+]);
 
 function isTerminalParcelStatus(status: string): boolean {
   const normalized = status.trim().toLowerCase();
   if (!normalized) return false;
-  if (normalized.endsWith("_return_received")) return true;
-  return TERMINAL_PARCEL_STATUSES.some(
-    (terminal) =>
-      normalized === terminal || normalized.startsWith(`${terminal}_`),
+  return (
+    TERMINAL_PARCEL_STATUSES.has(normalized) ||
+    normalized.endsWith("_return_received")
   );
 }
 
@@ -625,22 +639,50 @@ export async function resendSteadfastOrder(
   }
 
   if (existing) {
-    let status = existing.lastStatus ?? "";
+    let liveStatus = "";
+    const existingCid = existing.consignmentId ?? "";
 
-    if (!status && existing.consignmentId) {
-      try {
-        const live = await getSteadfastTrackingStatus(
-          "cid",
-          existing.consignmentId,
-        );
-        status = live.deliveryStatus;
-      } catch {
-        status = "";
-      }
+    if (!existingCid) {
+      throw createAppError(
+        "The existing booking has no consignment ID to verify. Resend is blocked; please check the SteadFast dashboard.",
+        409,
+      );
     }
 
-    if (!isTerminalParcelStatus(status)) {
-      const reason = `Order #${input.orderId} already has an active SteadFast parcel (CID ${existing.consignmentId}). Create a return request or resolve it in the SteadFast dashboard before resending.`;
+    try {
+      const live = await getSteadfastTrackingStatus("cid", existingCid);
+      liveStatus = live.deliveryStatus;
+    } catch {
+      await prisma.activityLog.create({
+        data: {
+          actor: "System",
+          action: "Parcel resend blocked",
+          entity: "courier",
+          entityId: String(input.orderId),
+          meta: {
+            orderId: input.orderId,
+            invoice: input.invoice,
+            oldConsignmentId: existing.consignmentId,
+            reason: "Live SteadFast status could not be verified.",
+          },
+        },
+      });
+
+      throw createAppError(
+        "Could not verify the live SteadFast status for the existing parcel. Resend is blocked; please try again or check the SteadFast dashboard.",
+        409,
+      );
+    }
+
+    if (existing.id > 0) {
+      await prisma.courierBooking.update({
+        where: { id: existing.id },
+        data: { lastStatus: liveStatus },
+      });
+    }
+
+    if (!isTerminalParcelStatus(liveStatus)) {
+      const reason = `Order #${input.orderId} already has an active SteadFast parcel (CID ${existing.consignmentId}, status ${liveStatus || "unknown"}). Resend is blocked until the parcel is delivered, cancelled or returned.`;
 
       await prisma.activityLog.create({
         data: {
@@ -652,7 +694,7 @@ export async function resendSteadfastOrder(
             orderId: input.orderId,
             invoice: input.invoice,
             oldConsignmentId: existing.consignmentId,
-            oldStatus: status || "unknown",
+            oldStatus: liveStatus || "unknown",
             reason,
           },
         },
@@ -767,6 +809,30 @@ export async function createSteadfastBulkOrders(
     payload: BulkPayload;
   }> = [];
 
+  const orderIds = items
+    .map((item) => item.orderId)
+    .filter((id): id is number => Boolean(id));
+  if (new Set(orderIds).size !== orderIds.length) {
+    throw createAppError(
+      "Duplicate orders in the same bulk request are not allowed.",
+      422,
+    );
+  }
+
+  const activeOrderRows = orderIds.length
+    ? await prisma.courierBooking.findMany({
+        where: {
+          orderId: { in: orderIds },
+          consignmentId: { not: null },
+          status: { notIn: ["superseded", "failed"] },
+        },
+        select: { orderId: true, consignmentId: true },
+      })
+    : [];
+  const activeOrderMap = new Map(
+    activeOrderRows.map((row) => [row.orderId ?? 0, row.consignmentId ?? ""]),
+  );
+
   for (const item of items) {
     const invoice = item.invoice.trim();
     if (!invoice) {
@@ -784,6 +850,15 @@ export async function createSteadfastBulkOrders(
         invoice,
         status: "error",
         error: `Invoice ${invoice} is already ${already.status}.`,
+      });
+      continue;
+    }
+
+    if (item.orderId && activeOrderMap.has(item.orderId)) {
+      results.push({
+        invoice,
+        status: "error",
+        error: `Order #${item.orderId} already has an active SteadFast parcel (CID ${activeOrderMap.get(item.orderId)}).`,
       });
       continue;
     }
@@ -851,17 +926,49 @@ export async function createSteadfastBulkOrders(
   });
 
   let response: { data?: unknown };
+  const inserted = await prisma.courierBooking.findMany({
+    where: {
+      invoice: { in: pending.map(({ payload }) => payload.invoice) },
+      status: "pending",
+      consignmentId: null,
+    },
+    select: { invoice: true },
+  });
+  const insertedSet = new Set(inserted.map((row) => row.invoice));
+
+  const toSend = pending.filter(({ payload }) =>
+    insertedSet.has(payload.invoice),
+  );
+  for (const { payload } of pending) {
+    if (!insertedSet.has(payload.invoice)) {
+      results.push({
+        invoice: payload.invoice,
+        status: "error",
+        error: "This invoice is already being booked.",
+      });
+    }
+  }
+
+  if (toSend.length === 0) {
+    return {
+      total: items.length,
+      succeeded: 0,
+      failed: items.length,
+      results,
+    };
+  }
+
   try {
     response = await steadfastWrite<{ data?: unknown }>(
       "/create_order/bulk-order/extended",
-      { data: pending.map(({ payload }) => payload) },
+      { data: toSend.map(({ payload }) => payload) },
     );
   } catch (error) {
     const message =
       error instanceof Error ? error.message : "Bulk booking failed.";
     await prisma.courierBooking.updateMany({
       where: {
-        invoice: { in: pending.map(({ payload }) => payload.invoice) },
+        invoice: { in: toSend.map(({ payload }) => payload.invoice) },
         consignmentId: null,
       },
       data: { status: "failed", error: message },
@@ -879,7 +986,7 @@ export async function createSteadfastBulkOrders(
     if (invoice) byInvoice.set(invoice, record);
   }
 
-  for (const { payload } of pending) {
+  for (const { payload } of toSend) {
     const invoice = payload.invoice;
     const row = byInvoice.get(invoice);
 
