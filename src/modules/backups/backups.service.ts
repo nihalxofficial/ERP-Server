@@ -253,7 +253,7 @@ export async function createBackup(
       prisma.courierBooking.findMany(),
       prisma.user.findMany(),
       prisma.account.findMany(),
-      prisma.payoutSync.findMany(),
+      prisma.payoutSync.findMany().catch(() => []),
       prisma.activityLog.findMany({ orderBy: { id: "desc" } }),
     ]);
 
@@ -395,7 +395,7 @@ export async function restoreFromSnapshot(
     "lowStockAlerts", "orderAssignments", "orderActivities",
     "customerNotes", "receivedLogs", "employees", "attendances",
     "employeeTasks", "userAttendances", "notifications",
-    "courierBookings", "users", "accounts", "payoutSyncs", "activityLogs",
+    "courierBookings", "users", "accounts", "activityLogs",
   ]) {
     if (!Array.isArray(t[key])) {
       throw createAppError(`Backup is missing required table: ${key}.`, 422);
@@ -438,7 +438,9 @@ export async function restoreFromSnapshot(
       await tx.userAttendance.deleteMany();
       await tx.notification.deleteMany();
       await tx.courierBooking.deleteMany();
-      await tx.payoutSync.deleteMany();
+      if (Array.isArray(t.payoutSyncs)) {
+        await tx.payoutSync.deleteMany();
+      }
       await tx.activityLog.deleteMany();
 
       const insert = async <T extends Record<string, unknown>>(
@@ -520,9 +522,11 @@ export async function restoreFromSnapshot(
       await insert("courierBookings", (data) =>
         tx.courierBooking.createMany({ data: data as never }),
       );
-      await insert("payoutSyncs", (data) =>
-        tx.payoutSync.createMany({ data: data as never }),
-      );
+      if (Array.isArray(t.payoutSyncs)) {
+        await insert("payoutSyncs", (data) =>
+          tx.payoutSync.createMany({ data: data as never }),
+        );
+      }
       await insert("users", (data) =>
         tx.user.createMany({ data: data as never }),
       );
