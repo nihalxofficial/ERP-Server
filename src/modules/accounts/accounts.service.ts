@@ -116,27 +116,33 @@ async function loadOrders(
   startDate: string,
   endDate: string,
 ): Promise<{ orders: WooOrder[]; truncated: boolean }> {
-  const orders: WooOrder[] = [];
-  let truncated = false;
+  // Cash events (paid/refunded/completed) can fall in the range for an order
+  // created earlier, so load by modification and filter by event date.
+  // Pages after the first are fetched in parallel so the page stays fast.
+  const first = await getOrdersPage({
+    page: 1,
+    perPage: PER_PAGE,
+    status: "any",
+    modifiedAfter: `${startDate}T00:00:00`,
+  });
 
-  for (let page = 1; page <= MAX_ORDER_PAGES; page += 1) {
-    const result = await getOrdersPage({
-      page,
-      perPage: PER_PAGE,
-      status: "any",
-      // Cash events (paid/refunded/completed) can fall in the range for an
-      // order created earlier, so load by modification, filter by event date.
-      modifiedAfter: `${startDate}T00:00:00`,
-    });
+  const totalPages = Math.min(first.totalPages, MAX_ORDER_PAGES);
+  const rest = await Promise.all(
+    Array.from({ length: Math.max(0, totalPages - 1) }, (_, index) =>
+      getOrdersPage({
+        page: index + 2,
+        perPage: PER_PAGE,
+        status: "any",
+        modifiedAfter: `${startDate}T00:00:00`,
+      }).catch(() => null),
+    ),
+  );
 
-    orders.push(...result.orders);
-
-    if (result.orders.length < PER_PAGE) break;
-
-    if (page === MAX_ORDER_PAGES && result.total > MAX_ORDER_PAGES * PER_PAGE) {
-      truncated = true;
-    }
-  }
+  const orders = [
+    ...first.orders,
+    ...rest.flatMap((result) => result?.orders ?? []),
+  ];
+  const truncated = first.total > MAX_ORDER_PAGES * PER_PAGE;
 
   return { orders, truncated };
 }
