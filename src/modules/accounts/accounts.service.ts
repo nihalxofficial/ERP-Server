@@ -351,11 +351,13 @@ export async function getAccountsData(
     value!.slice(0, 10) <= range.endDate;
 
   const countedOrders = orderData.orders.filter(
-    (order) => COUNTED_STATUSES.has(order.status) && inRange(order.date_created),
+    (order) =>
+      order.status === "completed" &&
+      inRange(order.date_completed ?? order.date_created),
   );
 
   for (const order of countedOrders) {
-    const month = order.date_created.slice(0, 7);
+    const month = (order.date_completed ?? order.date_created).slice(0, 7);
     const monthEntry = monthly.get(month) ?? {
       orders: 0,
       revenue: 0,
@@ -476,7 +478,7 @@ export async function getAccountsData(
     }));
 
   const revenue = fromPaisa(deliveredRevenuePaisa);
-  const orders = report?.totalOrders ?? 0;
+  const orders = deliveredOrderCount;
   const grossProfit = costedRevenue - cogs;
   const coverage = productRevenue > 0 ? costedRevenue / productRevenue : 0;
   const codInTransit = states
@@ -498,8 +500,9 @@ export async function getAccountsData(
   const payoutsTotal = payouts.reduce((sum, payment) => sum + payment.amount, 0);
 
   const notes = [
-    "Revenue is delivered order total (COD/wallet, including delivery charge) minus refunds.",
-    "Profit is cash-basis: SteadFast payouts received + wallet money received − refunds given − delivered product cost − other expenses. Couriers/COD fees are already inside the net payout.",
+    "Revenue is delivered (completed) order total in range — COD/wallet, including delivery charge — minus refunds.",
+    "Product revenue, COGS and the monthly graph use the same delivered-in-range orders; product revenue sums line items, so it excludes the delivery charge.",
+    "Profit is cash-basis over the same range: SteadFast payouts received + wallet money received − refunds given − delivered product cost − other expenses. Couriers/COD fees are already inside the net payout.",
     "Returned orders exclude product cost; the return charge is already inside the net payout.",
     "Receivable is the current SteadFast balance owed to you (net of courier charges), not profit.",
   ];
