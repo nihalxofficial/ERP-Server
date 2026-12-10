@@ -239,6 +239,37 @@ export async function syncPayouts(force = false): Promise<number> {
   return rows.length;
 }
 
+function refundSplit(order: {
+  refunds?: Array<{
+    total?: string | number;
+    line_items?: Array<{
+      product_id?: number;
+      variation_id?: number;
+      refund_total?: string | number;
+      total?: string | number;
+    }>;
+  }>;
+}): { total: number; byKey: Map<number, number> } {
+  let total = 0;
+  const byKey = new Map<number, number>();
+
+  for (const refund of order.refunds ?? []) {
+    total += Math.abs(Number(refund.total) || 0);
+
+    for (const line of refund.line_items ?? []) {
+      const key =
+        Number(line.variation_id) > 0
+          ? Number(line.variation_id)
+          : Number(line.product_id);
+      if (!key) continue;
+      const amount = Math.abs(Number(line.refund_total ?? line.total) || 0);
+      byKey.set(key, (byKey.get(key) ?? 0) + amount);
+    }
+  }
+
+  return { total, byKey };
+}
+
 export async function getAccountsData(
   rangeKey: AccountsRangeKey = "30days",
   paymentsPage = 1,
@@ -366,11 +397,37 @@ export async function getAccountsData(
     };
     monthEntry.orders += 1;
 
+    const refund = refundSplit(order);
+    const allocatedRefund = [...refund.byKey.values()].reduce(
+      (sum, value) => sum + value,
+      0,
+    );
+    const unallocatedRefund = Math.max(0, refund.total - allocatedRefund);
+    const lineTotal = (order.line_items ?? []).reduce(
+      (sum, item) => sum + toNumber(item.total),
+      0,
+    );
+
     for (const item of order.line_items ?? []) {
       const quantity = toNumber(item.quantity);
-      const revenue = toNumber(item.total);
+      const grossRevenue = toNumber(item.total);
+      const itemKey =
+        Number(item.variation_id) > 0
+          ? Number(item.variation_id)
+          : Number(item.product_id);
+      const allocated = refund.byKey.get(itemKey) ?? 0;
+      const proportional =
+        lineTotal > 0 ? unallocatedRefund * (grossRevenue / lineTotal) : 0;
+      const itemRefund = Math.min(grossRevenue, allocated + proportional);
+      const revenue = Math.max(0, grossRevenue - itemRefund);
       const product = productsById.get(item.product_id);
-      const unitCost = productCost(product) ?? dbCosts.get(item.product_id) ?? null;
+      const unitCost =
+        (Number(item.variation_id) > 0
+          ? dbCosts.get(Number(item.variation_id))
+          : undefined) ??
+        productCost(product) ??
+        dbCosts.get(item.product_id) ??
+        null;
       const known = unitCost !== null;
       const cost = known ? unitCost * quantity : 0;
 
@@ -384,9 +441,10 @@ export async function getAccountsData(
         monthEntry.cost += cost;
       }
 
-      const row = productRows.get(item.product_id) ?? {
-        productId: item.product_id,
-        name: item.name || product?.name || `Product #${item.product_id}`,
+      const rowKey = itemKey || item.product_id;
+      const row = productRows.get(rowKey) ?? {
+        productId: rowKey,
+        name: item.name || product?.name || `Product #${rowKey}`,
         quantity: 0,
         revenue: 0,
         cost: 0,
@@ -398,7 +456,7 @@ export async function getAccountsData(
       row.revenue += revenue;
       row.cost += cost;
       row.costKnown = row.costKnown && known;
-      productRows.set(item.product_id, row);
+      productRows.set(rowKey, row);
     }
 
     monthly.set(month, monthEntry);

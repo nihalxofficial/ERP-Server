@@ -350,6 +350,30 @@ function buildSales(
   };
 }
 
+function refundSplit(order: WooOrder): {
+  total: number;
+  byKey: Map<number, number>;
+} {
+  let total = 0;
+  const byKey = new Map<number, number>();
+
+  for (const refund of order.refunds ?? []) {
+    total += Math.abs(Number(refund.total) || 0);
+
+    for (const line of refund.line_items ?? []) {
+      const key =
+        Number(line.variation_id) > 0
+          ? Number(line.variation_id)
+          : Number(line.product_id);
+      if (!key) continue;
+      const amount = Math.abs(Number(line.refund_total ?? line.total) || 0);
+      byKey.set(key, (byKey.get(key) ?? 0) + amount);
+    }
+  }
+
+  return { total, byKey };
+}
+
 function buildTopProducts(
   orders: WooOrder[] | null,
   startKey: string,
@@ -369,6 +393,17 @@ function buildTopProducts(
       continue;
     }
 
+    const refund = refundSplit(order);
+    const allocatedRefund = [...refund.byKey.values()].reduce(
+      (sum, value) => sum + value,
+      0,
+    );
+    const unallocatedRefund = Math.max(0, refund.total - allocatedRefund);
+    const lineTotal = (order.line_items ?? []).reduce(
+      (sum, item) => sum + (Number(item.total) || 0),
+      0,
+    );
+
     for (const item of order.line_items ?? []) {
       const quantity = Number(item.quantity) || 0;
 
@@ -376,7 +411,17 @@ function buildTopProducts(
         continue;
       }
 
-      const revenue = Number(item.total) || 0;
+      const grossRevenue = Number(item.total) || 0;
+      const itemKey =
+        Number(item.variation_id) > 0
+          ? Number(item.variation_id)
+          : Number(item.product_id);
+      const itemRefund = Math.min(
+        grossRevenue,
+        (refund.byKey.get(itemKey) ?? 0) +
+          (lineTotal > 0 ? unallocatedRefund * (grossRevenue / lineTotal) : 0),
+      );
+      const revenue = Math.max(0, grossRevenue - itemRefund);
       const existing = products.get(item.product_id);
 
       if (existing) {
@@ -452,7 +497,7 @@ function buildTopCustomers(
 
     const name = orderCustomer(order);
     const key = order.billing?.email?.toLowerCase() || name || `order-${order.id}`;
-    const spend = Number(order.total) || 0;
+    const spend = Math.max(0, (Number(order.total) || 0) - refundSplit(order).total);
     const existing = customers.get(key);
 
     if (existing) {

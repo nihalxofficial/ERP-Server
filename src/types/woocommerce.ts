@@ -426,7 +426,17 @@ export interface WooOrder {
   shipping?: WooOrderBilling;
   meta_data?: WooOrderMeta[];
   line_items?: WooOrderLineItem[];
-  refunds?: Array<{ id?: number; total?: string | number; date_created?: string }>;
+  refunds?: Array<{
+    id?: number;
+    total?: string | number;
+    date_created?: string;
+    line_items?: Array<{
+      product_id?: number;
+      variation_id?: number;
+      refund_total?: string | number;
+      total?: string | number;
+    }>;
+  }>;
 }
 
 export interface WooOrderNote {
