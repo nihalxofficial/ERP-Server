@@ -232,8 +232,8 @@ model CourierBooking {
 
 model ReceivedLog {
   id            Int      @id @default(autoincrement())
-  consignmentId String?
-  trackingCode  String?
+  consignmentId String?  @unique
+  trackingCode  String?  @unique
   invoice       String?
   orderId       Int?
   receiverName  String?

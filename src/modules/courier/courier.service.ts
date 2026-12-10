@@ -139,36 +139,62 @@ export async function createReceivedLog(input: {
   note?: string;
 }) {
   const returnCharge = Math.max(0, Number(input.returnCharge) || 0);
-  const item = await prisma.receivedLog.create({
-    data: {
-      consignmentId: input.consignmentId?.trim() || null,
-      trackingCode: input.trackingCode?.trim() || null,
-      invoice: input.invoice?.trim() || null,
-      orderId: input.orderId ?? null,
-      receiverName: input.receiverName?.trim() || null,
-      scannedBy: input.scannedBy?.trim() || null,
-      batchId: input.batchId?.trim() || null,
-      returnCharge,
-      stockRestored: Boolean(input.stockRestored),
-      note: input.note?.trim() || null,
-    },
-  });
+  const consignmentId = input.consignmentId?.trim() || null;
+  const trackingCode = input.trackingCode?.trim() || null;
+  const invoice = input.invoice?.trim() || null;
 
-  if (returnCharge > 0) {
-    await prisma.expense.create({
-      data: {
-        date: new Date(),
-        category: "Return",
-        amount: returnCharge,
-        referenceId: input.invoice || input.consignmentId || null,
-        note: "Return charge from received scan",
-        createdBy: input.scannedBy?.trim() || null,
-      },
-    });
+  if (!consignmentId && !trackingCode) {
+    throw createAppError(
+      "A consignment ID or tracking code is required to scan a parcel.",
+      422,
+    );
   }
 
+  const duplicate = await prisma.receivedLog.findFirst({
+    where: {
+      OR: [
+        ...(consignmentId ? [{ consignmentId }] : []),
+        ...(trackingCode ? [{ trackingCode }] : []),
+      ],
+    },
+    select: { id: true },
+  });
 
-  return item;
+  if (duplicate) {
+    throw createAppError("This parcel has already been received.", 409);
+  }
+
+  return prisma.$transaction(async (tx) => {
+    const item = await tx.receivedLog.create({
+      data: {
+        consignmentId,
+        trackingCode,
+        invoice,
+        orderId: input.orderId ?? null,
+        receiverName: input.receiverName?.trim() || null,
+        scannedBy: input.scannedBy?.trim() || null,
+        batchId: input.batchId?.trim() || null,
+        returnCharge,
+        stockRestored: Boolean(input.stockRestored),
+        note: input.note?.trim() || null,
+      },
+    });
+
+    if (returnCharge > 0) {
+      await tx.expense.create({
+        data: {
+          date: new Date(),
+          category: "Return",
+          amount: returnCharge,
+          referenceId: invoice || consignmentId || null,
+          note: "Return charge from received scan",
+          createdBy: input.scannedBy?.trim() || null,
+        },
+      });
+    }
+
+    return item;
+  });
 }
 
 export async function reconcileCourierStatuses(limit = 20) {
