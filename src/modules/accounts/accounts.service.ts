@@ -453,7 +453,7 @@ export async function getAccountsData(
     "Revenue is delivered order total (COD/wallet, including delivery charge) minus refunds.",
     "Profit is cash-basis: SteadFast payouts received + wallet money received − refunds given − delivered product cost − other expenses. Couriers/COD fees are already inside the net payout.",
     "Returned orders exclude product cost; the return charge is already inside the net payout.",
-    "Delivered COD not yet paid out is shown as receivable, not profit.",
+    "Receivable is the current SteadFast balance owed to you (net of courier charges), not profit.",
   ];
 
   const payoutRows = await prisma.payoutSync.findMany({
@@ -476,7 +476,13 @@ export async function getAccountsData(
     deliveredCostPaisa,
     otherExpensesPaisa,
   });
-  const receivablePaisa = Math.max(0, deliveredCodPaisa - payoutReceivedPaisa);
+  // Receivable is what SteadFast currently owes (get_balance, already net of
+  // courier charges), not delivered COD minus net payout, which would count
+  // the courier charge itself as money still due.
+  const receivablePaisa =
+    balance !== null
+      ? toPaisa(Math.max(0, balance))
+      : Math.max(0, deliveredCodPaisa - payoutReceivedPaisa);
 
   return {
     currencySymbol,
