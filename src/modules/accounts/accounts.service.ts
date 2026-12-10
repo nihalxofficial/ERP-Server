@@ -509,7 +509,12 @@ export async function getAccountsData(
         const quantity = toNumber(item.quantity);
         const product = productsById.get(item.product_id);
         const unitCost =
-          productCost(product) ?? dbCosts.get(item.product_id) ?? null;
+          (Number(item.variation_id) > 0
+            ? dbCosts.get(Number(item.variation_id))
+            : undefined) ??
+          productCost(product) ??
+          dbCosts.get(item.product_id) ??
+          null;
         if (unitCost !== null) {
           deliveredCostPaisa += toPaisa(unitCost * quantity);
         }
