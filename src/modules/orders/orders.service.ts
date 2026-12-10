@@ -537,6 +537,9 @@ export async function refundOrder(
         amount: fromPaisa(amountPaisa).toFixed(2),
         reason: input.reason?.trim() || "",
         api_refund: apiRefund,
+        // Woo defaults api_restock to true; ERP restocks returns itself
+        // after scan, so a refund must never restock on its own.
+        api_restock: false,
       },
     );
 
