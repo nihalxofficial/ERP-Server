@@ -32,6 +32,7 @@ const singleBookSchema = z.object({
   note: z.string().optional(),
   orderId: z.coerce.number().int().positive().optional(),
   originalInvoice: z.string().trim().max(100).optional(),
+  force: z.boolean().optional(),
 });
 
 export const courierBookBodySchema = z.union([

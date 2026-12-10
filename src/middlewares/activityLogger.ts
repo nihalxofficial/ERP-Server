@@ -79,6 +79,14 @@ function describeMutation(
       detail: `Invoice ${invoice || "—"} · ${text(body.recipientName) || "Recipient"} · COD ${body.codAmount ?? 0}`,
     };
   }
+  if (method === "POST" && path === "/courier/resend") {
+    return {
+      action: body.force
+        ? "Parcel resent after confirmation"
+        : "Parcel resent",
+      detail: `Invoice ${invoice || "—"} · ${text(body.recipientName) || "Recipient"} · COD ${body.codAmount ?? 0}`,
+    };
+  }
   if (method === "POST" && path === "/courier/returns") {
     return {
       action: "Return request created",

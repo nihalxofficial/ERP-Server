@@ -738,25 +738,20 @@ async function resendSteadfastOrderLocked(
     }
 
     if (!isTerminalParcelStatus(liveStatus)) {
-      const reason = `Order #${input.orderId} already has an active SteadFast parcel (CID ${existing.consignmentId}, status ${liveStatus || "unknown"}). Resend is blocked until the parcel is delivered, cancelled or returned.`;
-
-      await prisma.activityLog.create({
-        data: {
-          actor: "System",
-          action: "Parcel resend blocked",
-          entity: "courier",
-          entityId: String(input.orderId),
-          meta: {
+      if (!input.force) {
+        // The admin knowingly resends, so this is a confirmation gate, not a
+        // hard block. The flag lets the UI ask before overriding.
+        throw createAppError(
+          `Order #${input.orderId} already has an active SteadFast parcel (CID ${existing.consignmentId}, status ${liveStatus || "unknown"}). Resend needs confirmation until the parcel is delivered, cancelled or returned.`,
+          409,
+          {
+            code: "ACTIVE_PARCEL",
             orderId: input.orderId,
-            invoice: input.invoice,
             oldConsignmentId: existing.consignmentId,
             oldStatus: liveStatus || "unknown",
-            reason,
           },
-        },
-      });
-
-      throw createAppError(reason, 409);
+        );
+      }
     }
 
     if (existing.id > 0) {
@@ -768,23 +763,6 @@ async function resendSteadfastOrderLocked(
   }
 
   const booking = await createSteadfastOrder(input);
-
-  await prisma.activityLog.create({
-    data: {
-      actor: "System",
-      action: "Parcel resent",
-      entity: "courier",
-      entityId: String(input.orderId),
-      meta: {
-        orderId: input.orderId,
-        invoice: input.invoice,
-        oldConsignmentId: existing?.consignmentId ?? null,
-        oldStatus: existing?.lastStatus ?? null,
-        newConsignmentId: booking.consignmentId,
-        trackingCode: booking.trackingCode,
-      },
-    },
-  });
 
   if (input.orderId && booking.consignmentId) {
     try {
