@@ -40,7 +40,7 @@ The codebase follows a clean **Layered Modular Architecture**:
 - **Webhook Processing:** Signature-verified incoming order event handling for automated parcel dispatch and status tracking.
 - **Money & Parcel Safety Rules:**
   - COD is capped server-side to the unpaid balance (integer paisa) on single, bulk and resend booking; paid orders default to COD 0.
-  - Resend runs under a per-order lock and only after a confirmed final live parcel status, so concurrent resends cannot create duplicate parcels.
+  - Resend runs under a per-order lock. When a previous parcel is still active it returns an `ACTIVE_PARCEL` confirmation warning instead of a hard block; a confirmed (`force`) resend supersedes the old booking and is audited with the acting user.
   - Refunds are capped at order total minus prior refunds; undelivered COD orders cannot be refunded because no money was received.
   - Profit is payout-based cash: SteadFast net payouts (all pages synced) + gross wallet receipts − refunds once − delivered product cost − other expenses.
   - Scanned returns appear in Return Restock whatever the Woo status; restock claims one received parcel, requires its order, and verifies quantity against the Woo order.
