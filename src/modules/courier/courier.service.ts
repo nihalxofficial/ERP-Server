@@ -14,6 +14,7 @@ import {
   steadfastWrite,
 } from "../../utils/steadfast";
 import { getOrderById, getOrdersPage, wooWrite } from "../../utils/woocommerce";
+import { fromPaisa, orderCodCapPaisa, toPaisa } from "../../utils/money";
 import type {
   CourierBookingRow,
   CourierBookingsPageData,
@@ -378,10 +379,7 @@ export async function getUnbookedWooOrders(): Promise<UnbookedWooOrder[]> {
           customerName: customerName(order),
           phone: normalizeBdPhone(order.billing?.phone),
           address: customerAddress(order),
-          codAmount:
-            (order.payment_method ?? "").toLowerCase() === "cod"
-              ? Number(order.total) || 0
-              : 0,
+          codAmount: fromPaisa(orderCodCapPaisa(order)),
           dateCreated: order.date_created,
         });
       }
@@ -477,6 +475,26 @@ export async function createSteadfastOrder(
   }
   if (address.length < 10) {
     throw createAppError("Recipient address is required.", 422);
+  }
+
+  if (input.orderId) {
+    let order: Awaited<ReturnType<typeof getOrderById>>;
+    try {
+      order = await getOrderById(input.orderId);
+    } catch {
+      throw createAppError(
+        "Could not verify the WooCommerce order COD limit. Booking blocked; please try again.",
+        422,
+      );
+    }
+
+    const cap = orderCodCapPaisa(order);
+    if (toPaisa(input.codAmount) > cap) {
+      throw createAppError(
+        `COD amount exceeds the allowed limit of ${fromPaisa(cap)}. Paid and refunded amounts are excluded from COD.`,
+        422,
+      );
+    }
   }
 
   await prisma.courierBooking.create({
@@ -1165,9 +1183,7 @@ export async function bookSteadfastForOrder(
     };
   }
 
-  const total = Number(order.total) || 0;
-  const paymentMethod = (order.payment_method ?? "").toLowerCase();
-  const codAmount = paymentMethod && paymentMethod !== "cod" ? 0 : total;
+  const codAmount = fromPaisa(orderCodCapPaisa(order));
 
   const booking = await createSteadfastOrder({
     invoice,

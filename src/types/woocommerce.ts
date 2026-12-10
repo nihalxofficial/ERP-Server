@@ -412,6 +412,7 @@ export interface WooOrder {
   number?: string;
   status: string;
   date_created: string;
+  date_paid?: string | null;
   total: string;
   subtotal?: string;
   discount_total?: string;
@@ -424,6 +425,7 @@ export interface WooOrder {
   shipping?: WooOrderBilling;
   meta_data?: WooOrderMeta[];
   line_items?: WooOrderLineItem[];
+  refunds?: Array<{ id?: number; total?: string | number }>;
 }
 
 export interface WooOrderNote {
@@ -477,6 +479,7 @@ export interface OrderDetail {
   number: string;
   status: string;
   total: number;
+  codCap: number;
   subtotal: number;
   shippingTotal: number;
   discountTotal: number;

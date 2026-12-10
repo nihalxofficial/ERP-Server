@@ -1,4 +1,5 @@
 import { getCurrencyDisplay, getStoreTimeZone } from "../../config/env";
+import { fromPaisa, orderCodCapPaisa } from "../../utils/money";
 import { normalizeBdState } from "../../config/bd-districts";
 import { createAppError } from "../../middlewares/errorHandler";
 import { prisma } from "../../prisma";
@@ -216,6 +217,7 @@ function mapOrderDetail(
     number: order.number ?? String(order.id),
     status: order.status,
     total: toNumber(order.total),
+    codCap: fromPaisa(orderCodCapPaisa(order)),
     subtotal: toNumber(order.subtotal),
     shippingTotal: toNumber(order.shipping_total),
     discountTotal: toNumber(order.discount_total),
