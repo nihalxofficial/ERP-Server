@@ -249,6 +249,14 @@ export async function reconcileCourierStatuses(limit = 20) {
             { key: TRACKING_META, value: tracking.trackingCode ?? booking.trackingCode ?? "" },
           ],
         });
+        if ((booking.lastStatus ?? "") !== (tracking.deliveryStatus ?? "")) {
+          await recordOrderTimeline({
+            orderId: booking.orderId,
+            type: "tracking",
+            actor: "SteadFast",
+            message: `SteadFast status: ${tracking.deliveryStatus || "updated"}.`,
+          });
+        }
       }
       updated += 1;
     } catch {
@@ -1256,6 +1264,20 @@ export async function createSteadfastReturnRequest(
         "Return request could not be created. The parcel may already have an active return request, or it may not be eligible for return.",
       422,
     );
+  }
+
+  const invoice = input.invoice?.trim();
+  const returnOrderId =
+    invoice && /^\d+$/.test(invoice) ? Number(invoice) : undefined;
+  if (returnOrderId) {
+    await recordOrderTimeline({
+      orderId: returnOrderId,
+      type: "return",
+      actor: "System",
+      message: `Return request created${
+        input.reason?.trim() ? `: ${input.reason.trim()}` : ""
+      }.`,
+    });
   }
 
   return {

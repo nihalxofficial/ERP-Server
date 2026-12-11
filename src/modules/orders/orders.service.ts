@@ -707,6 +707,12 @@ export async function createOrderAssignment(
     actorName: input.actorName,
     actorRole: input.actorRole,
   });
+  await recordOrderTimeline({
+    orderId,
+    type: "assign",
+    actor: input.actorName,
+    message: `Assigned to ${assignment.assigneeName || assignment.assigneeId}.`,
+  });
 
   return assignment;
 }
@@ -732,6 +738,12 @@ export async function updateOrderAssignment(
     actorId: input.actorId,
     actorName: input.actorName,
     actorRole: input.actorRole,
+  });
+  await recordOrderTimeline({
+    orderId,
+    type: "assign",
+    actor: input.actorName,
+    message: `Assignment marked ${status}.`,
   });
 
   return assignment;
