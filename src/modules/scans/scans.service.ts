@@ -247,7 +247,43 @@ export async function listScanHistory(input: {
   }
 
   const q = (input.q ?? "").trim().toLowerCase();
-  let rows: ScanHistoryRow[] = events.map((event) => ({
+  const seen = new Set<string>();
+  for (const event of events) {
+    for (const key of [event.consignmentId, event.trackingCode, event.invoice]) {
+      if (key) seen.add(key);
+    }
+  }
+
+  // Keep older received logs visible in the same history (no product lines).
+  const oldLogs = await prisma.receivedLog
+    .findMany({
+      where: { receivedAt: { gte: start, lte: end } },
+      orderBy: { receivedAt: "desc" },
+      take: 1000,
+    })
+    .catch(() => []);
+
+  const legacyRows: ScanHistoryRow[] = oldLogs
+    .filter((log) => {
+      const keys = [log.consignmentId, log.trackingCode, log.invoice].filter(
+        Boolean,
+      ) as string[];
+      return !keys.some((key) => seen.has(key));
+    })
+    .map((log) => ({
+      id: -log.id,
+      consignmentId: log.consignmentId ?? "",
+      trackingCode: log.trackingCode ?? "",
+      invoice: log.invoice ?? "",
+      orderId: log.orderId,
+      scannedBy: log.scannedBy ?? "System",
+      returnStatus: log.stockRestored ? "restocked" : "",
+      parcelStatus: "received",
+      scannedAt: log.receivedAt.toISOString(),
+      items: [],
+    }));
+
+  let rows: ScanHistoryRow[] = [...events.map((event) => ({
     id: event.id,
     consignmentId: event.consignmentId ?? "",
     trackingCode: event.trackingCode ?? "",
@@ -258,7 +294,10 @@ export async function listScanHistory(input: {
     parcelStatus: event.parcelStatus ?? "",
     scannedAt: event.scannedAt.toISOString(),
     items: itemsByScan.get(event.id) ?? [],
-  }));
+  })), ...legacyRows].sort(
+    (a, b) =>
+      new Date(b.scannedAt).getTime() - new Date(a.scannedAt).getTime(),
+  );
 
   if (q) {
     rows = rows.filter((row) =>
