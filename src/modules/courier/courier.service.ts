@@ -938,6 +938,62 @@ async function resendSteadfastOrderLocked(
   return booking;
 }
 
+export interface BookOrderResult {
+  id: number;
+  ok: boolean;
+  skipped?: boolean;
+  consignmentId?: string;
+  reason?: string;
+}
+
+// Book selected orders by Woo id: only processing orders are booked, the rest
+// are skipped with a reason. Each success writes its own timeline event.
+export async function bookOrdersByIds(
+  orderIds: number[],
+): Promise<BookOrderResult[]> {
+  const results: BookOrderResult[] = [];
+  const unique = Array.from(
+    new Set(orderIds.filter((id) => Number.isInteger(id) && id > 0)),
+  );
+
+  for (const id of unique) {
+    try {
+      const order = await getOrderById(id);
+      if (!order) {
+        results.push({ id, ok: false, skipped: true, reason: "Order not found." });
+        continue;
+      }
+      if (order.status !== "processing") {
+        results.push({
+          id,
+          ok: false,
+          skipped: true,
+          reason: `Skipped: status is ${order.status}.`,
+        });
+        continue;
+      }
+      const booking = await bookSteadfastForOrder(order);
+      if (booking.booked) {
+        results.push({ id, ok: true, consignmentId: booking.consignmentId });
+      } else {
+        results.push({
+          id,
+          ok: false,
+          reason: booking.reason ?? "Booking failed.",
+        });
+      }
+    } catch (error) {
+      results.push({
+        id,
+        ok: false,
+        reason: error instanceof Error ? error.message : "Booking failed.",
+      });
+    }
+  }
+
+  return results;
+}
+
 export async function createSteadfastBulkOrders(
   items: SteadfastCreateOrderInput[],
 ) {

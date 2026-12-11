@@ -66,6 +66,11 @@ router.post(
   courierController.bookParcel,
 );
 router.post(
+  "/book-orders",
+  requirePermission("bookParcel"),
+  courierController.bookOrders,
+);
+router.post(
   "/resend",
   requirePermission("resendParcel"),
   validateBody(courierBookBodySchema),

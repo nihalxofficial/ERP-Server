@@ -73,6 +73,13 @@ export const bookParcel = asyncHandler(async (req, res) => {
   success(res, data, 201);
 });
 
+export const bookOrders = asyncHandler(async (req, res) => {
+  const orderIds = Array.isArray(req.body?.orderIds)
+    ? req.body.orderIds.map((id: unknown) => Number(id))
+    : [];
+  success(res, await courierService.bookOrdersByIds(orderIds), 201);
+});
+
 export const resendParcel = asyncHandler(async (req, res) => {
   const user = (req as import("../../middlewares/auth").AuthenticatedRequest)
     .user;
