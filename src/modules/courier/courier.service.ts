@@ -607,14 +607,17 @@ async function enrichReturnOrderIds(
         .map((claim) => [claim.trackingCode as string, claim.orderId]),
     );
 
-    return items.map((item) => ({
-      ...item,
-      orderId:
+    return items.map((item) => {
+      const claim =
         byInvoice.get(item.invoice ?? "") ??
         byConsignment.get(item.consignmentId) ??
-        byTracking.get(item.trackingCode ?? "") ??
-        null,
-    }));
+        byTracking.get(item.trackingCode ?? "");
+      const fallback =
+        !claim && item.invoice && /^\d+$/.test(item.invoice)
+          ? Number(item.invoice)
+          : null;
+      return { ...item, orderId: claim ?? fallback ?? null };
+    });
   } catch {
     return items;
   }

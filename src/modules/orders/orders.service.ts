@@ -3,7 +3,10 @@ import { fromPaisa, orderCodCapPaisa, toPaisa } from "../../utils/money";
 import { normalizeBdState } from "../../config/bd-districts";
 import { createAppError } from "../../middlewares/errorHandler";
 import { prisma } from "../../prisma";
-import { bookSteadfastForOrder } from "../courier/courier.service";
+import {
+  bookSteadfastForOrder,
+  listReturnRequests,
+} from "../courier/courier.service";
 import { getContextStoreId } from "../../utils/requestContext";
 import {
   listOrderTimeline,
@@ -292,6 +295,25 @@ function errorMessage(error: unknown): string {
   return error instanceof Error ? error.message : String(error);
 }
 
+// Return requests live in SteadFast, not the ERP database, so pull their order
+// ids directly (each page is enriched with the linked order id).
+async function steadfastReturnOrderIds(): Promise<number[]> {
+  const ids = new Set<number>();
+  try {
+    for (let page = 1; page <= 5; page += 1) {
+      const items = await listReturnRequests(page);
+      if (items.length === 0) break;
+      for (const item of items) {
+        if (item.orderId) ids.add(item.orderId);
+      }
+      if (items.length < 20) break;
+    }
+  } catch {
+    // SteadFast unavailable: fall back to whatever other sources have.
+  }
+  return Array.from(ids);
+}
+
 export async function getOrdersPageData(
   filters: OrderListFilters,
 ): Promise<OrderListPageData> {
@@ -308,30 +330,41 @@ export async function getOrdersPageData(
 
   let includeIds: number[] = [];
   if (isBooked || isResend) {
-    // Booked: any order with a consignment. Resend: a "-R-" booking exists.
-    const bookings = await prisma.courierBooking
-      .findMany({
-        where: {
-          orderId: { not: null },
-          ...(isBooked
-            ? { consignmentId: { not: null } }
-            : { invoice: { contains: "-R-" } }),
-        },
-        select: { orderId: true },
-        orderBy: { id: "desc" },
-        take: 1000,
-      })
-      .catch(() => [] as { orderId: number | null }[]);
-    includeIds = Array.from(
-      new Set(
-        bookings
-          .map((row) => row.orderId)
-          .filter((id): id is number => id !== null),
-      ),
-    ).slice(0, 200);
+    // Booked: any order with a consignment. Resend: a "-R-" booking or a
+    // resend timeline event.
+    const [bookings, timeline] = await Promise.all([
+      prisma.courierBooking
+        .findMany({
+          where: {
+            orderId: { not: null },
+            ...(isBooked
+              ? { consignmentId: { not: null } }
+              : { invoice: { contains: "-R-" } }),
+          },
+          select: { orderId: true },
+          orderBy: { id: "desc" },
+          take: 1000,
+        })
+        .catch(() => [] as { orderId: number | null }[]),
+      prisma.orderTimeline
+        .findMany({
+          where: { type: isBooked ? "booking" : "resend" },
+          select: { orderId: true },
+          orderBy: { createdAt: "desc" },
+          take: 500,
+        })
+        .catch(() => [] as { orderId: number }[]),
+    ]);
+    const ids = [
+      ...bookings
+        .map((row) => row.orderId)
+        .filter((id): id is number => id !== null),
+      ...timeline.map((row) => row.orderId),
+    ];
+    includeIds = Array.from(new Set(ids)).slice(0, 200);
   } else if (isReturn) {
-    // Return: return-request timeline events plus scanned-in return logs.
-    const [timeline, received] = await Promise.all([
+    // Return: live SteadFast return requests + timeline + scanned-in logs.
+    const [timeline, received, requestIds] = await Promise.all([
       prisma.orderTimeline
         .findMany({
           where: { type: "return" },
@@ -348,12 +381,14 @@ export async function getOrdersPageData(
           take: 500,
         })
         .catch(() => [] as { orderId: number | null }[]),
+      steadfastReturnOrderIds(),
     ]);
     const ids = [
       ...timeline.map((row) => row.orderId),
       ...received
         .map((row) => row.orderId)
         .filter((id): id is number => id !== null),
+      ...requestIds,
     ];
     includeIds = Array.from(new Set(ids)).slice(0, 200);
   }
