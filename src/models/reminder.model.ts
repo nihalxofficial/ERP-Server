@@ -3,7 +3,7 @@ export interface ReminderRecord {
   type: string;
   referenceId: string | null;
   dueAt: string;
-  status: "pending" | "done" | "dismissed";
+  status: "pending" | "done" | "cancelled";
   note: string | null;
   createdAt: string;
   updatedAt: string;

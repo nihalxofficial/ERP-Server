@@ -1,5 +1,8 @@
 import type { ReminderRecord } from "../../models";
 import { prisma } from "../../prisma";
+import { createAppError } from "../../middlewares/errorHandler";
+
+const FINAL_STATUSES = ["done", "cancelled", "dismissed"];
 
 type ReminderRow = {
   id: number;
@@ -18,7 +21,10 @@ function toRecord(row: ReminderRow): ReminderRecord {
     type: row.type,
     referenceId: row.referenceId,
     dueAt: row.dueAt.toISOString(),
-    status: row.status as ReminderRecord["status"],
+    status:
+      row.status === "dismissed"
+        ? "cancelled"
+        : (row.status as ReminderRecord["status"]),
     note: row.note,
     createdAt: row.createdAt.toISOString(),
     updatedAt: row.updatedAt.toISOString(),
@@ -30,7 +36,7 @@ export async function listReminders(): Promise<{
   dbConnected: boolean;
 }> {
   const rows = await prisma.reminder.findMany({
-    orderBy: [{ dueAt: "asc" }, { id: "asc" }],
+    orderBy: [{ createdAt: "desc" }, { id: "desc" }],
   });
 
   return { items: rows.map(toRecord), dbConnected: true };
@@ -68,6 +74,20 @@ export async function updateReminderStatus(
   id: number,
   status: ReminderRecord["status"],
 ): Promise<{ id: number; status: ReminderRecord["status"]; dbConnected: boolean }> {
+  const existing = await prisma.reminder.findUnique({
+    where: { id },
+    select: { status: true },
+  });
+  if (!existing) {
+    throw createAppError("Reminder not found.", 404);
+  }
+  if (FINAL_STATUSES.includes(existing.status)) {
+    throw createAppError(
+      "This reminder is already final (done or cancelled) and cannot be changed.",
+      409,
+    );
+  }
+
   await prisma.reminder.update({
     where: { id },
     data: { status },

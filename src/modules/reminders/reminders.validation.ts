@@ -8,5 +8,5 @@ export const createReminderSchema = z.object({
 });
 
 export const updateReminderSchema = z.object({
-  status: z.enum(["pending", "done", "dismissed"]),
+  status: z.enum(["pending", "done", "cancelled"]),
 });
