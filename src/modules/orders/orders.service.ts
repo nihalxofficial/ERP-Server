@@ -301,17 +301,34 @@ export async function getOrdersPageData(
   const range = resolveOrderRange(filters.range, todayKey);
   const warnings: string[] = [];
 
+  const isBooked = filters.status === "booked";
   const specialStatus =
     filters.status === "return" ||
     filters.status === "resend" ||
-    filters.status === "booked";
-  const timelineType = filters.status === "booked" ? "booking" : filters.status;
+    isBooked;
 
   let includeIds: number[] = [];
-  if (specialStatus) {
+  if (isBooked) {
+    // Every order that has a SteadFast booking, regardless of timeline history.
+    const bookings = await prisma.courierBooking
+      .findMany({
+        where: { orderId: { not: null }, consignmentId: { not: null } },
+        select: { orderId: true },
+        orderBy: { updatedAt: "desc" },
+        take: 1000,
+      })
+      .catch(() => [] as { orderId: number | null }[]);
+    includeIds = Array.from(
+      new Set(
+        bookings
+          .map((row) => row.orderId)
+          .filter((id): id is number => id !== null),
+      ),
+    ).slice(0, 200);
+  } else if (specialStatus) {
     const timeline = await prisma.orderTimeline
       .findMany({
-        where: { type: timelineType },
+        where: { type: filters.status },
         select: { orderId: true },
         orderBy: { createdAt: "desc" },
         take: 500,
@@ -335,8 +352,12 @@ export async function getOrdersPageData(
           page: filters.page,
           perPage: PER_PAGE,
           include: includeIds,
-          after: `${range.startDate}T00:00:00`,
-          before: `${range.endDate}T23:59:59`,
+          ...(isBooked
+            ? {}
+            : {
+                after: `${range.startDate}T00:00:00`,
+                before: `${range.endDate}T23:59:59`,
+              }),
           orderby: SORT_OPTIONS[filters.sort].orderby,
           order: SORT_OPTIONS[filters.sort].order,
         })
