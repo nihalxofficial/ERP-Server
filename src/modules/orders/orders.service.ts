@@ -36,7 +36,7 @@ import type {
   WooOrderNote,
 } from "../../types";
 
-const PER_PAGE = 20;
+const PER_PAGE = 10;
 
 const RANGE_LABELS: Record<DashboardRangeKey, string> = {
   today: "Today",

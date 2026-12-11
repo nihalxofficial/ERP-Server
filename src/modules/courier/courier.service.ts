@@ -972,7 +972,9 @@ export async function bookOrdersByIds(
         });
         continue;
       }
-      const booking = await bookSteadfastForOrder(order);
+      const booking = await bookSteadfastForOrder(order, undefined, {
+        manual: true,
+      });
       if (booking.booked) {
         results.push({ id, ok: true, consignmentId: booking.consignmentId });
       } else {
@@ -1540,9 +1542,10 @@ export interface SteadfastBookingResult {
 export async function bookSteadfastForOrder(
   orderOrId: WooOrder | number,
   actor?: string,
+  options: { manual?: boolean } = {},
 ): Promise<SteadfastBookingResult> {
   const availability = await resolveIntegrationAvailability();
-  if (!availability.autoBook) {
+  if (!availability.autoBook && !options.manual) {
     return { booked: false, reason: "Auto-book is disabled." };
   }
 
