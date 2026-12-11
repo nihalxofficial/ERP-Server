@@ -119,6 +119,7 @@ function mapParcel(
     consignmentId: String(item.consignment_id ?? ""),
     trackingCode: item.tracking_code ?? "",
     invoice: item.invoice ?? "",
+    orderId: null,
     recipientName: item.recipient_name ?? "—",
     recipientPhone: item.recipient_phone ?? "—",
     recipientAddress: item.recipient_address ?? "—",
@@ -300,26 +301,50 @@ export async function reconcileCourierStatuses(limit = 20) {
 async function attachWebhookStatus(
   rows: CourierBookingRow[],
 ): Promise<CourierBookingRow[]> {
-  const ids = Array.from(
+  const consignments = Array.from(
     new Set(rows.map((row) => row.consignmentId).filter(Boolean)),
   );
-  if (ids.length === 0) return rows;
+  const invoices = Array.from(
+    new Set(rows.map((row) => row.invoice).filter(Boolean)),
+  );
+  if (consignments.length === 0 && invoices.length === 0) return rows;
 
   try {
     const claims = await prisma.courierBooking.findMany({
-      where: { consignmentId: { in: ids } },
-      select: { consignmentId: true, lastStatus: true },
+      where: {
+        OR: [
+          ...(consignments.length
+            ? [{ consignmentId: { in: consignments } }]
+            : []),
+          ...(invoices.length ? [{ invoice: { in: invoices } }] : []),
+        ],
+      },
+      select: {
+        consignmentId: true,
+        invoice: true,
+        lastStatus: true,
+        orderId: true,
+      },
     });
-    const statusByConsignment = new Map(
-      claims.map((claim) => [
-        claim.consignmentId ?? "",
-        claim.lastStatus ?? "",
-      ]),
+
+    const byConsignment = new Map(
+      claims
+        .filter((claim) => claim.consignmentId)
+        .map((claim) => [claim.consignmentId as string, claim]),
+    );
+    const byInvoice = new Map(
+      claims.map((claim) => [claim.invoice, claim]),
     );
 
     return rows.map((row) => {
-      const webhookStatus = statusByConsignment.get(row.consignmentId);
-      return webhookStatus ? { ...row, webhookStatus } : row;
+      const claim =
+        byConsignment.get(row.consignmentId) ?? byInvoice.get(row.invoice);
+      if (!claim) return row;
+      return {
+        ...row,
+        webhookStatus: claim.lastStatus ?? row.webhookStatus,
+        orderId: claim.orderId ?? row.orderId ?? null,
+      };
     });
   } catch {
     return rows;
@@ -524,12 +549,85 @@ export async function trackParcel(
   return getSteadfastTrackingStatus(mode, query);
 }
 
+async function enrichReturnOrderIds(
+  items: SteadfastReturnRequestItem[],
+): Promise<SteadfastReturnRequestItem[]> {
+  if (items.length === 0) return items;
+
+  const invoices = Array.from(
+    new Set(items.map((item) => item.invoice).filter(Boolean)),
+  ) as string[];
+  const consignments = Array.from(
+    new Set(items.map((item) => item.consignmentId).filter(Boolean)),
+  );
+  const trackings = Array.from(
+    new Set(items.map((item) => item.trackingCode).filter(Boolean)),
+  ) as string[];
+
+  if (
+    invoices.length === 0 &&
+    consignments.length === 0 &&
+    trackings.length === 0
+  ) {
+    return items;
+  }
+
+  try {
+    const claims = await prisma.courierBooking.findMany({
+      where: {
+        OR: [
+          ...(invoices.length ? [{ invoice: { in: invoices } }] : []),
+          ...(consignments.length
+            ? [{ consignmentId: { in: consignments } }]
+            : []),
+          ...(trackings.length
+            ? [{ trackingCode: { in: trackings } }]
+            : []),
+        ],
+      },
+      select: {
+        invoice: true,
+        consignmentId: true,
+        trackingCode: true,
+        orderId: true,
+      },
+    });
+
+    const byInvoice = new Map(
+      claims.map((claim) => [claim.invoice, claim.orderId]),
+    );
+    const byConsignment = new Map(
+      claims
+        .filter((claim) => claim.consignmentId)
+        .map((claim) => [claim.consignmentId as string, claim.orderId]),
+    );
+    const byTracking = new Map(
+      claims
+        .filter((claim) => claim.trackingCode)
+        .map((claim) => [claim.trackingCode as string, claim.orderId]),
+    );
+
+    return items.map((item) => ({
+      ...item,
+      orderId:
+        byInvoice.get(item.invoice ?? "") ??
+        byConsignment.get(item.consignmentId) ??
+        byTracking.get(item.trackingCode ?? "") ??
+        null,
+    }));
+  } catch {
+    return items;
+  }
+}
+
 export async function listReturnRequests(page = 1) {
-  return getSteadfastReturnRequests(page);
+  return enrichReturnOrderIds(await getSteadfastReturnRequests(page));
 }
 
 export async function getReturnRequestDetail(id: number | string) {
-  return getSteadfastReturnRequestDetail(id);
+  const detail = await getSteadfastReturnRequestDetail(id);
+  const [enriched] = await enrichReturnOrderIds([detail]);
+  return { ...detail, orderId: enriched.orderId ?? null };
 }
 
 export async function createSteadfastOrder(
@@ -1297,8 +1395,23 @@ export async function createSteadfastReturnRequest(
   }
 
   const invoice = input.invoice?.trim();
-  const returnOrderId =
-    invoice && /^\d+$/.test(invoice) ? Number(invoice) : undefined;
+  const trackingCode = input.trackingCode?.trim();
+  let returnOrderId: number | null = null;
+  if (invoice || consignmentId || trackingCode) {
+    returnOrderId = await prisma.courierBooking
+      .findFirst({
+        where: {
+          OR: [
+            ...(invoice ? [{ invoice }] : []),
+            ...(consignmentId ? [{ consignmentId }] : []),
+            ...(trackingCode ? [{ trackingCode }] : []),
+          ],
+        },
+        select: { orderId: true },
+      })
+      .then((claim) => claim?.orderId ?? null)
+      .catch(() => null);
+  }
   if (returnOrderId) {
     await recordOrderTimeline({
       orderId: returnOrderId,
