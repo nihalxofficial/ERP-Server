@@ -1,5 +1,6 @@
 import { prisma } from "../../prisma";
 import { createAppError } from "../../middlewares/errorHandler";
+import { listWooStores } from "../stores/stores.service";
 
 // Canonical per-user permission keys (Phase 1 foundation).
 export const PERMISSIONS = [
@@ -222,8 +223,21 @@ export async function listUsersPermissions() {
     byUser.set(row.userId, list);
   }
 
+  const [wooStores, userStoreRows] = await Promise.all([
+    listWooStores(),
+    prisma.userStore.findMany({ select: { userId: true, storeId: true } }),
+  ]);
+
+  const storeIdsByUser = new Map<string, number[]>();
+  for (const row of userStoreRows) {
+    const list = storeIdsByUser.get(row.userId) ?? [];
+    list.push(row.storeId);
+    storeIdsByUser.set(row.userId, list);
+  }
+
   return {
     permissions: PERMISSIONS,
+    stores: wooStores.map((store) => ({ id: store.id, name: store.name })),
     users: users.map((user) => ({
       id: user.id,
       name: user.name,
@@ -232,6 +246,7 @@ export async function listUsersPermissions() {
       status: user.status,
       lastLoginAt: user.lastLoginAt ? user.lastLoginAt.toISOString() : null,
       values: toValues(byUser.get(user.id) ?? []),
+      storeIds: storeIdsByUser.get(user.id) ?? [],
     })),
   };
 }
@@ -239,6 +254,7 @@ export async function listUsersPermissions() {
 export async function updateUserPermissions(
   userId: string,
   values: Record<string, boolean>,
+  storeIds?: number[],
   actor?: { id?: string; name?: string },
 ) {
   const user = await prisma.user.findUnique({ where: { id: userId } });
@@ -258,6 +274,26 @@ export async function updateUserPermissions(
     ),
   );
 
+  if (Array.isArray(storeIds)) {
+    const valid = await prisma.store.findMany({
+      where: { id: { in: storeIds.map((id) => Number(id)).filter(Number.isInteger) } },
+      select: { id: true },
+    });
+    const ids = valid.map((store) => store.id);
+
+    await prisma.$transaction([
+      prisma.userStore.deleteMany({ where: { userId } }),
+      ...(ids.length > 0
+        ? [
+            prisma.userStore.createMany({
+              data: ids.map((storeId) => ({ userId, storeId })),
+              skipDuplicates: true,
+            }),
+          ]
+        : []),
+    ]);
+  }
+
   invalidate(userId);
 
   await prisma.activityLog.create({
@@ -267,13 +303,23 @@ export async function updateUserPermissions(
       action: "User permissions updated",
       entity: "setting",
       entityId: userId,
-      meta: { userId, changed },
+      meta: { userId, changed, ...(Array.isArray(storeIds) ? { storeIds } : {}) },
     },
   });
 
-  const rows = await prisma.userPermission.findMany({
-    where: { userId },
-    select: { permission: true, allowed: true },
-  });
-  return { userId, values: toValues(rows) };
+  const [rows, storeRows] = await Promise.all([
+    prisma.userPermission.findMany({
+      where: { userId },
+      select: { permission: true, allowed: true },
+    }),
+    prisma.userStore.findMany({
+      where: { userId },
+      select: { storeId: true },
+    }),
+  ]);
+  return {
+    userId,
+    values: toValues(rows),
+    storeIds: storeRows.map((row) => row.storeId),
+  };
 }

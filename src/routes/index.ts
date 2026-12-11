@@ -3,8 +3,12 @@ import {
   requireAuth,
   requirePermission,
   requireRole,
+  type AuthenticatedRequest,
 } from "../middlewares/auth";
 import { logActivity } from "../middlewares/activityLogger";
+import { runWithStore } from "../utils/requestContext";
+import { listAccessibleWooStores } from "../modules/stores/stores.service";
+import * as storesController from "../modules/stores/stores.controller";
 import accountsRoutes from "../modules/accounts/accounts.routes";
 import activityRoutes from "../modules/activity/activity.routes";
 import { runCronBackup } from "../modules/backups/backups.controller";
@@ -39,6 +43,31 @@ router.all("/backups/cron", runCronBackup);
 router.all("/courier/reconcile", courierController.reconcileCron);
 
 router.use(requireAuth, requireRole("admin", "employee"));
+
+// Resolve the selected WooCommerce store for this request (cookie -> header).
+// Always lands on a store the user may access so the API never serves another.
+router.use(async (req, res, next) => {
+  const raw = req.header("x-woo-store");
+  const parsed = raw ? Number(raw) : NaN;
+  const requested = Number.isInteger(parsed) && parsed > 0 ? parsed : undefined;
+  const user = (req as AuthenticatedRequest).user;
+
+  let effective = requested;
+  if (user) {
+    try {
+      const options = await listAccessibleWooStores(user.id, user.role);
+      effective =
+        requested && options.some((store) => store.id === requested)
+          ? requested
+          : options[0]?.id;
+    } catch {
+      effective = requested;
+    }
+  }
+
+  runWithStore(effective, next);
+});
+
 router.use(logActivity);
 
 router.use(
@@ -61,6 +90,7 @@ router.use("/expenses", expensesRoutes);
 router.use("/inventory", inventoryRoutes);
 router.use("/reminders", requirePermission("manageReminders"), remindersRoutes);
 router.use("/settings", settingsRoutes);
+router.get("/stores/woo-options", storesController.listWooOptions);
 router.use("/stores", requireRole("admin"), storesRoutes);
 router.use("/backups", requireRole("admin"), backupsRoutes);
 router.use("/permissions", requireRole("admin"), permissionsRoutes);

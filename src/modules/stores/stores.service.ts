@@ -16,6 +16,7 @@ import {
 import { createAppError } from "../../middlewares/errorHandler";
 import { prisma } from "../../prisma";
 import { decryptSecret, encryptSecret } from "../../utils/crypto";
+import { getContextStoreId } from "../../utils/requestContext";
 
 export interface StoreIntegrationView {
   id: number;
@@ -93,6 +94,20 @@ async function getActiveStoreRow() {
   const store = await fetchActiveStoreRow();
   cachedActiveStore = { expiresAt: now + 15_000, store };
   return store;
+}
+
+// Request-scoped selection: the Woo the user picked in the navbar. Falls back
+// to the active store so a single setup keeps working everywhere.
+async function getSelectedStoreRow() {
+  const id = getContextStoreId();
+  if (id) {
+    const row = await prisma.store.findUnique({
+      where: { id },
+      include: { woocommerce: true, steadfast: true },
+    });
+    if (row) return row;
+  }
+  return getActiveStoreRow();
 }
 
 async function ensureInitialStoreSeeded() {
@@ -208,6 +223,73 @@ export async function listStores(): Promise<{
     stores,
     activeStoreId: active ? active.id : null,
   };
+}
+
+export interface WooStoreOption {
+  id: number;
+  name: string;
+  domain: string;
+}
+
+// Stores that have a usable WooCommerce connection (used by the selector).
+export async function listWooStores(): Promise<WooStoreOption[]> {
+  const rows = await prisma.store.findMany({
+    include: { woocommerce: true },
+    orderBy: [{ isActive: "desc" }, { id: "asc" }],
+  });
+
+  return rows
+    .filter((row) => {
+      const woo = row.woocommerce[0];
+      return Boolean(
+        woo &&
+          woo.status !== "disconnected" &&
+          woo.domain &&
+          woo.consumerKey,
+      );
+    })
+    .map((row) => ({
+      id: row.id,
+      name: row.name,
+      domain: row.woocommerce[0]?.domain ?? row.domain ?? "",
+    }));
+}
+
+async function getUserStoreRows(userId: string) {
+  return prisma.userStore.findMany({
+    where: { userId },
+    select: { storeId: true },
+  });
+}
+
+export async function canAccessStore(
+  userId: string,
+  role: string,
+  storeId: number,
+): Promise<boolean> {
+  if (role === "admin") return true;
+
+  const stores = await listWooStores();
+  if (stores.length === 0) return true;
+  if (stores.length === 1) return stores[0].id === storeId;
+
+  const rows = await getUserStoreRows(userId);
+  if (rows.length === 0) return true;
+  return rows.some((row) => row.storeId === storeId);
+}
+
+export async function listAccessibleWooStores(
+  userId: string,
+  role: string,
+): Promise<WooStoreOption[]> {
+  const stores = await listWooStores();
+  if (role === "admin" || stores.length <= 1) return stores;
+
+  const rows = await getUserStoreRows(userId);
+  if (rows.length === 0) return stores;
+
+  const allowed = new Set(rows.map((row) => row.storeId));
+  return stores.filter((store) => allowed.has(store.id));
 }
 
 export async function createStore(input: {
@@ -743,7 +825,7 @@ export async function disconnectSteadfast(id: number, clearCredentials = false) 
 // Runtime credential resolvers used by WooCommerce/SteadFast clients and domain services.
 export async function resolveWooCommerceConfig(): Promise<WooCommerceConfig> {
   try {
-    const active = await getActiveStoreRow();
+    const active = await getSelectedStoreRow();
     if (active) {
       const woo = active.woocommerce[0];
       if (!woo || woo.status === "disconnected") {
@@ -779,7 +861,7 @@ export async function resolveWooCommerceConfig(): Promise<WooCommerceConfig> {
 
 export async function resolveSteadfastConfig(): Promise<SteadfastConfig> {
   try {
-    const active = await getActiveStoreRow();
+    const active = await getSelectedStoreRow();
     if (active) {
       const sf = active.steadfast[0];
       if (!sf || sf.status === "disconnected") {
@@ -820,7 +902,7 @@ export async function resolveIntegrationAvailability(): Promise<{
   autoBook: boolean;
 }> {
   try {
-    const active = await getActiveStoreRow();
+    const active = await getSelectedStoreRow();
     if (active) {
       const woo = active.woocommerce[0];
       const sf = active.steadfast[0];

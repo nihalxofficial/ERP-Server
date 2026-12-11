@@ -11,11 +11,14 @@ export const updateUser = asyncHandler(async (req, res) => {
   const userId = String(req.params.userId || "").trim();
   const values =
     req.body && typeof req.body.values === "object" ? req.body.values : {};
+  const storeIds = Array.isArray(req.body?.storeIds)
+    ? req.body.storeIds.map((id: unknown) => Number(id))
+    : undefined;
   const actor = (req as AuthenticatedRequest).user;
 
   success(
     res,
-    await permissionsService.updateUserPermissions(userId, values, {
+    await permissionsService.updateUserPermissions(userId, values, storeIds, {
       id: actor?.id,
       name: actor?.name,
     }),

@@ -1,6 +1,7 @@
 import { createAppError } from "../../middlewares/errorHandler";
 import { success } from "../../utils/apiResponse";
 import asyncHandler from "../../utils/asyncHandler";
+import type { AuthenticatedRequest } from "../../middlewares/auth";
 import * as storesService from "./stores.service";
 
 function parseId(raw: string): number {
@@ -13,6 +14,15 @@ function parseId(raw: string): number {
 
 export const getStores = asyncHandler(async (_req, res) => {
   const data = await storesService.listStores();
+  success(res, data);
+});
+
+export const listWooOptions = asyncHandler(async (req, res) => {
+  const user = (req as AuthenticatedRequest).user;
+  const data = await storesService.listAccessibleWooStores(
+    user?.id ?? "",
+    user?.role ?? "employee",
+  );
   success(res, data);
 });
 
