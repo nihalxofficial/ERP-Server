@@ -36,8 +36,8 @@ router.get(
 );
 router.get(
   "/assignments",
-  requirePermission("manageEmployees"),
-  ordersController.getAllAssignments,
+  requirePermission("viewOrders"),
+  ordersController.getAssignmentsPage,
 );
 router.get("/:id", requirePermission("viewOrders"), ordersController.getOrder);
 router.patch(

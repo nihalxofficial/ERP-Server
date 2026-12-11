@@ -865,6 +865,117 @@ export async function listAllAssignments() {
   return enrichAssignments(rows);
 }
 
+export interface AssignmentsPageData {
+  rows: Array<Record<string, unknown>>;
+  page: number;
+  perPage: number;
+  totalPages: number;
+  totalResults: number;
+  stats: { total: number; done: number; pending: number };
+  filters: {
+    q: string;
+    status: string;
+    sort: string;
+    range: DashboardRangeKey;
+  };
+}
+
+export async function getAssignmentsPage(input: {
+  userId: string;
+  role: string;
+  q?: string;
+  status?: string;
+  sort?: string;
+  range?: DashboardRangeKey;
+  page?: number;
+  perPage?: number;
+}): Promise<AssignmentsPageData> {
+  const perPage = Math.min(Math.max(input.perPage ?? 10, 1), 50);
+  const page = Math.max(input.page ?? 1, 1);
+  const rangeKey: DashboardRangeKey = input.range ?? "all";
+  const todayKey = dateKeyInTimeZone(getStoreTimeZone());
+  const range = resolveOrderRange(rangeKey, todayKey);
+  const start = new Date(`${range.startDate}T00:00:00.000Z`);
+
+  const where: Record<string, unknown> = {
+    createdAt: { gte: start },
+  };
+  if (input.role !== "admin") where.assigneeId = input.userId;
+
+  const baseRows = await prisma.orderAssignment.findMany({
+    where,
+    orderBy: { createdAt: "desc" },
+    take: 500,
+  });
+
+  const done = baseRows.filter((row) => row.status === "done").length;
+  const stats = {
+    total: baseRows.length,
+    done,
+    pending: baseRows.length - done,
+  };
+
+  let rows = (await enrichAssignments(baseRows)) as Array<
+    Record<string, unknown>
+  >;
+
+  const status = (input.status ?? "any").trim() || "any";
+  if (status !== "any") {
+    rows = rows.filter((row) => row.status === status);
+  }
+
+  const q = (input.q ?? "").trim().toLowerCase();
+  if (q) {
+    rows = rows.filter((row) =>
+      [
+        String(row.orderNumber ?? ""),
+        String(row.customerName ?? ""),
+        String(row.note ?? ""),
+        String(row.assigneeName ?? ""),
+      ]
+        .join(" ")
+        .toLowerCase()
+        .includes(q),
+    );
+  }
+
+  const sort = input.sort ?? "created-desc";
+  rows.sort((a, b) => {
+    if (sort === "created-asc") {
+      return (
+        new Date(String(a.createdAt)).getTime() -
+        new Date(String(b.createdAt)).getTime()
+      );
+    }
+    if (sort === "status") {
+      return String(a.status).localeCompare(String(b.status));
+    }
+    return (
+      new Date(String(b.createdAt)).getTime() -
+      new Date(String(a.createdAt)).getTime()
+    );
+  });
+
+  const total = rows.length;
+  const totalPages = Math.max(1, Math.ceil(total / perPage));
+  const paged = rows.slice((page - 1) * perPage, page * perPage);
+
+  return {
+    rows: paged,
+    page,
+    perPage,
+    totalPages,
+    totalResults: total,
+    stats,
+    filters: {
+      q: input.q ?? "",
+      status,
+      sort,
+      range: rangeKey,
+    },
+  };
+}
+
 export async function createOrderAssignment(
   orderId: number,
   input: {

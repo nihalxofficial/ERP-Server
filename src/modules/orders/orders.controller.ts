@@ -97,6 +97,28 @@ export const bulkAssign = asyncHandler(async (req, res) => {
   );
 });
 
+export const getAssignmentsPage = asyncHandler(async (req, res) => {
+  const user = (req as import("../../middlewares/auth").AuthenticatedRequest)
+    .user!;
+  const query = req.query;
+  success(
+    res,
+    await ordersService.getAssignmentsPage({
+      userId: user.id,
+      role: user.role,
+      q: typeof query.q === "string" ? query.q : "",
+      status: typeof query.status === "string" ? query.status : "any",
+      sort: typeof query.sort === "string" ? query.sort : "created-desc",
+      range:
+        typeof query.range === "string"
+          ? (query.range as "today" | "yesterday" | "7days" | "30days" | "6months" | "1year" | "all")
+          : "all",
+      page: Number(query.page) || 1,
+      perPage: Number(query.perPage) || 10,
+    }),
+  );
+});
+
 export const getMyAssignments = asyncHandler(async (req, res) => {
   const user = (req as import("../../middlewares/auth").AuthenticatedRequest)
     .user!;
