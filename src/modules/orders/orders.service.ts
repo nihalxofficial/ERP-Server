@@ -302,19 +302,23 @@ export async function getOrdersPageData(
   const warnings: string[] = [];
 
   const isBooked = filters.status === "booked";
-  const specialStatus =
-    filters.status === "return" ||
-    filters.status === "resend" ||
-    isBooked;
+  const isResend = filters.status === "resend";
+  const isReturn = filters.status === "return";
+  const specialStatus = isBooked || isResend || isReturn;
 
   let includeIds: number[] = [];
-  if (isBooked) {
-    // Every order that has a SteadFast booking, regardless of timeline history.
+  if (isBooked || isResend) {
+    // Booked: any order with a consignment. Resend: a "-R-" booking exists.
     const bookings = await prisma.courierBooking
       .findMany({
-        where: { orderId: { not: null }, consignmentId: { not: null } },
+        where: {
+          orderId: { not: null },
+          ...(isBooked
+            ? { consignmentId: { not: null } }
+            : { invoice: { contains: "-R-" } }),
+        },
         select: { orderId: true },
-        orderBy: { updatedAt: "desc" },
+        orderBy: { id: "desc" },
         take: 1000,
       })
       .catch(() => [] as { orderId: number | null }[]);
@@ -325,19 +329,33 @@ export async function getOrdersPageData(
           .filter((id): id is number => id !== null),
       ),
     ).slice(0, 200);
-  } else if (specialStatus) {
-    const timeline = await prisma.orderTimeline
-      .findMany({
-        where: { type: filters.status },
-        select: { orderId: true },
-        orderBy: { createdAt: "desc" },
-        take: 500,
-      })
-      .catch(() => [] as { orderId: number }[]);
-    includeIds = Array.from(new Set(timeline.map((row) => row.orderId))).slice(
-      0,
-      200,
-    );
+  } else if (isReturn) {
+    // Return: return-request timeline events plus scanned-in return logs.
+    const [timeline, received] = await Promise.all([
+      prisma.orderTimeline
+        .findMany({
+          where: { type: "return" },
+          select: { orderId: true },
+          orderBy: { createdAt: "desc" },
+          take: 500,
+        })
+        .catch(() => [] as { orderId: number }[]),
+      prisma.receivedLog
+        .findMany({
+          where: { orderId: { not: null } },
+          select: { orderId: true },
+          orderBy: { id: "desc" },
+          take: 500,
+        })
+        .catch(() => [] as { orderId: number | null }[]),
+    ]);
+    const ids = [
+      ...timeline.map((row) => row.orderId),
+      ...received
+        .map((row) => row.orderId)
+        .filter((id): id is number => id !== null),
+    ];
+    includeIds = Array.from(new Set(ids)).slice(0, 200);
   }
 
   const ordersPromise = specialStatus
@@ -352,12 +370,6 @@ export async function getOrdersPageData(
           page: filters.page,
           perPage: PER_PAGE,
           include: includeIds,
-          ...(isBooked
-            ? {}
-            : {
-                after: `${range.startDate}T00:00:00`,
-                before: `${range.endDate}T23:59:59`,
-              }),
           orderby: SORT_OPTIONS[filters.sort].orderby,
           order: SORT_OPTIONS[filters.sort].order,
         })
