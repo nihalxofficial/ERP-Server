@@ -74,8 +74,11 @@ export const bookParcel = asyncHandler(async (req, res) => {
 });
 
 export const resendParcel = asyncHandler(async (req, res) => {
+  const user = (req as import("../../middlewares/auth").AuthenticatedRequest)
+    .user;
   const data = await courierService.resendSteadfastOrder(
     req.body as SteadfastCreateOrderInput,
+    user?.name,
   );
   success(res, data, 201);
 });

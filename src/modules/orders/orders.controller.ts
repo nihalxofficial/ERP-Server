@@ -38,8 +38,18 @@ export const getOrder = asyncHandler(async (req, res) => {
 
 export const updateOrder = asyncHandler(async (req, res) => {
   const id = parseId(String(req.params.id));
-  const data = await ordersService.updateOrder(id, req.body);
+  const actor = (req as import("../../middlewares/auth").AuthenticatedRequest)
+    .user;
+  const data = await ordersService.updateOrder(id, req.body, {
+    id: actor?.id,
+    name: actor?.name,
+  });
   success(res, data);
+});
+
+export const getTimeline = asyncHandler(async (req, res) => {
+  const id = parseId(String(req.params.id));
+  success(res, await ordersService.getOrderTimeline(id));
 });
 
 

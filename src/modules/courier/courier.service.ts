@@ -15,6 +15,7 @@ import {
 } from "../../utils/steadfast";
 import { getOrderById, getOrdersPage, wooWrite } from "../../utils/woocommerce";
 import { fromPaisa, orderCodCapPaisa, toPaisa } from "../../utils/money";
+import { recordOrderTimeline } from "../orders/orderTimeline.service";
 import type {
   CourierBookingRow,
   CourierBookingsPageData,
@@ -648,17 +649,19 @@ function isTerminalParcelStatus(status: string): boolean {
 
 export async function resendSteadfastOrder(
   input: SteadfastCreateOrderInput,
+  actor?: string,
 ): Promise<SteadfastCreateOrderResult> {
   if (!input.orderId) {
     throw createAppError("Order ID is required to resend a parcel.", 422);
   }
   return withOrderBookingLock(input.orderId, () =>
-    resendSteadfastOrderLocked(input),
+    resendSteadfastOrderLocked(input, actor),
   );
 }
 
 async function resendSteadfastOrderLocked(
   input: SteadfastCreateOrderInput,
+  actor?: string,
 ): Promise<SteadfastCreateOrderResult> {
   if (!input.orderId) {
     throw createAppError("Order ID is required to resend a parcel.", 422);
@@ -788,6 +791,13 @@ async function resendSteadfastOrderLocked(
       // The parcel is booked; metadata sync can be retried by reconcile.
     }
   }
+
+  await recordOrderTimeline({
+    orderId: input.orderId,
+    type: "resend",
+    actor,
+    message: `Parcel resent (${booking.consignmentId}).`,
+  });
 
   return booking;
 }
@@ -1308,6 +1318,7 @@ export interface SteadfastBookingResult {
 
 export async function bookSteadfastForOrder(
   orderOrId: WooOrder | number,
+  actor?: string,
 ): Promise<SteadfastBookingResult> {
   const availability = await resolveIntegrationAvailability();
   if (!availability.autoBook) {
@@ -1355,6 +1366,12 @@ export async function bookSteadfastForOrder(
             consignmentId: existing.consignmentId,
             trackingCode: existing.trackingCode || null,
           },
+        });
+        await recordOrderTimeline({
+          orderId: order.id,
+          type: "booking",
+          actor,
+          message: `Parcel booked (${existing.consignmentId}).`,
         });
         return {
           booked: true,
@@ -1406,6 +1423,13 @@ export async function bookSteadfastForOrder(
       502,
     );
   }
+
+  await recordOrderTimeline({
+    orderId: order.id,
+    type: "booking",
+    actor,
+    message: `Parcel booked (${booking.consignmentId}).`,
+  });
 
   return { booked: true, consignmentId: booking.consignmentId };
 }

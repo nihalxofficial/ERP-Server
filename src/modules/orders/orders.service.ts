@@ -5,6 +5,10 @@ import { createAppError } from "../../middlewares/errorHandler";
 import { prisma } from "../../prisma";
 import { bookSteadfastForOrder } from "../courier/courier.service";
 import {
+  listOrderTimeline,
+  recordOrderTimeline,
+} from "./orderTimeline.service";
+import {
   getOrderById,
   getOrderNotes,
   getOrdersPage,
@@ -388,7 +392,11 @@ function billingPayload(input: OrderUpdateInput): Record<string, string> {
   return billing;
 }
 
-export async function updateOrder(id: number, input: OrderUpdateInput) {
+export async function updateOrder(
+  id: number,
+  input: OrderUpdateInput,
+  actor?: { id?: string; name?: string },
+) {
   if (input.status === "refunded") {
     throw createAppError(
       "Use the refund action to refund an order. Manual status changes to refunded are not allowed.",
@@ -408,13 +416,30 @@ export async function updateOrder(id: number, input: OrderUpdateInput) {
 
   await wooWrite<WooOrder>(`/orders/${id}`, "PUT", payload);
 
+  if (input.status) {
+    await recordOrderTimeline({
+      orderId: id,
+      type: "status",
+      actor: actor?.name,
+      message: `Status changed to ${input.status}.`,
+    });
+  }
+  if (Object.keys(billing).length > 0 || input.customerNote !== undefined) {
+    await recordOrderTimeline({
+      orderId: id,
+      type: "edit",
+      actor: actor?.name,
+      message: "Order details edited.",
+    });
+  }
+
   let steadfastBooking:
     | { booked: boolean; consignmentId?: string; reason?: string }
     | undefined;
 
   if (input.status === "processing") {
     try {
-      steadfastBooking = await bookSteadfastForOrder(id);
+      steadfastBooking = await bookSteadfastForOrder(id, actor?.name);
     } catch (bookingError) {
       steadfastBooking = {
         booked: false,
@@ -503,6 +528,12 @@ export async function createOrderNote(id: number, input: OrderNoteInput) {
     actorName: input.actorName,
     actorRole: input.actorRole,
   });
+  await recordOrderTimeline({
+    orderId: id,
+    type: "note",
+    actor: input.actorName,
+    message: input.note,
+  });
   return note;
 }
 
@@ -584,6 +615,14 @@ export async function refundOrder(
       detail: `Refund ${fromPaisa(amountPaisa)} (${
         apiRefund ? "gateway" : "manual"
       })${input.reason ? ` — ${input.reason}` : ""}.`,
+    });
+    await recordOrderTimeline({
+      orderId: id,
+      type: "refund",
+      actor: "System",
+      message: `Refund ${fromPaisa(amountPaisa)} recorded${
+        input.reason ? ` — ${input.reason}` : ""
+      }.`,
     });
 
     return {
@@ -722,6 +761,10 @@ export async function listOrderActivity(orderId: number) {
     orderBy: { createdAt: "desc" },
     take: 100,
   });
+}
+
+export async function getOrderTimeline(orderId: number) {
+  return listOrderTimeline(orderId);
 }
 
 async function recordOrderActivity(

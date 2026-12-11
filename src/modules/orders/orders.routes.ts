@@ -69,5 +69,10 @@ router.get(
   requirePermission("viewOrders"),
   ordersController.getActivity,
 );
+router.get(
+  "/:id/timeline",
+  requirePermission("viewOrders"),
+  ordersController.getTimeline,
+);
 
 export default router;
