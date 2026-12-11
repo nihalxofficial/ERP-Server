@@ -1,0 +1,289 @@
+import { prisma } from "../../prisma";
+import { createAppError } from "../../middlewares/errorHandler";
+import { getSteadfastTrackingStatus } from "../../utils/steadfast";
+import { getOrderById } from "../../utils/woocommerce";
+import { restoreProductStocks } from "../products/products.service";
+import type { DashboardRangeKey } from "../../types";
+
+const DHAKA = "+06:00";
+
+function dhakaKey(offsetDays = 0): string {
+  const date = new Date(Date.now() + offsetDays * 86_400_000);
+  const parts = new Intl.DateTimeFormat("en-CA", {
+    timeZone: "Asia/Dhaka",
+    year: "numeric",
+    month: "2-digit",
+    day: "2-digit",
+  }).formatToParts(date);
+  const get = (type: string) =>
+    parts.find((part) => part.type === type)?.value ?? "";
+  return `${get("year")}-${get("month")}-${get("day")}`;
+}
+
+function rangeBounds(range: DashboardRangeKey): { start: Date; end: Date } {
+  const today = dhakaKey(0);
+  if (range === "today") {
+    return {
+      start: new Date(`${today}T00:00:00${DHAKA}`),
+      end: new Date(`${today}T23:59:59.999${DHAKA}`),
+    };
+  }
+  if (range === "yesterday") {
+    const day = dhakaKey(-1);
+    return {
+      start: new Date(`${day}T00:00:00${DHAKA}`),
+      end: new Date(`${day}T23:59:59.999${DHAKA}`),
+    };
+  }
+  const days =
+    range === "7days"
+      ? 7
+      : range === "30days"
+        ? 30
+        : range === "6months"
+          ? 183
+          : range === "1year"
+            ? 365
+            : 3650;
+  const startKey = dhakaKey(-(days - 1));
+  return {
+    start: new Date(`${startKey}T00:00:00${DHAKA}`),
+    end: new Date(`${today}T23:59:59.999${DHAKA}`),
+  };
+}
+
+export interface ScanResultItem {
+  productId: number | null;
+  name: string;
+  quantity: number;
+}
+
+export interface ScanResult {
+  scanId: number;
+  consignmentId: string;
+  trackingCode: string;
+  invoice: string;
+  orderId: number | null;
+  scannedBy: string;
+  scannedAt: string;
+  returnStatus: string;
+  parcelStatus: string;
+  items: ScanResultItem[];
+}
+
+export async function scanParcel(input: {
+  code: string;
+  scannedBy?: string;
+}): Promise<ScanResult> {
+  const code = input.code.trim();
+  if (!code) throw createAppError("Scan a barcode first.", 422);
+
+  let tracking: Awaited<
+    ReturnType<typeof getSteadfastTrackingStatus>
+  > | null = null;
+  for (const mode of ["cid", "tracking", "invoice"] as const) {
+    try {
+      tracking = await getSteadfastTrackingStatus(mode, code);
+      if (tracking) break;
+    } catch {
+      // Try the next lookup mode.
+    }
+  }
+  if (!tracking) {
+    throw createAppError("No parcel found for this barcode.", 404);
+  }
+
+  const consignmentId = String(tracking.consignmentId ?? "").trim();
+  const trackingCode = String(tracking.trackingCode ?? "").trim();
+  const invoice = String(tracking.invoice ?? "").trim();
+
+  const booking = await prisma.courierBooking
+    .findFirst({
+      where: {
+        OR: [
+          ...(consignmentId ? [{ consignmentId }] : []),
+          ...(trackingCode ? [{ trackingCode }] : []),
+          ...(invoice ? [{ invoice }] : []),
+        ],
+      },
+      select: { orderId: true },
+    })
+    .catch(() => null);
+  const orderId =
+    booking?.orderId ??
+    (invoice && /^\d+$/.test(invoice) ? Number(invoice) : null);
+  if (!orderId) {
+    throw createAppError("No ERP order is linked to this parcel.", 404);
+  }
+
+  const duplicate = await prisma.scanEvent.findFirst({
+    where: {
+      OR: [
+        ...(consignmentId ? [{ consignmentId }] : []),
+        ...(trackingCode ? [{ trackingCode }] : []),
+      ],
+    },
+    select: { id: true },
+  });
+  if (duplicate) {
+    throw createAppError(
+      "This parcel was already scanned. Nothing was restocked.",
+      409,
+    );
+  }
+
+  const order = await getOrderById(orderId).catch(() => null);
+  if (!order) {
+    throw createAppError("Order could not be loaded from WooCommerce.", 404);
+  }
+
+  const orderNumber = invoice || order.number || String(orderId);
+  const items = (order.line_items ?? [])
+    .map((line) => ({
+      productId: line.product_id,
+      variationId: line.variation_id,
+      name: line.name ?? `Product #${line.product_id}`,
+      quantity: Number(line.quantity) || 0,
+    }))
+    .filter((line) => line.quantity > 0);
+
+  if (items.length > 0) {
+    await restoreProductStocks(
+      items.map((item) => ({
+        productId: item.productId,
+        variationId: item.variationId,
+        quantity: item.quantity,
+        orderNumber,
+        orderId,
+      })),
+    );
+  }
+
+  const scannedBy = input.scannedBy?.trim() || "System";
+  const scan = await prisma.$transaction(async (tx) => {
+    const created = await tx.scanEvent.create({
+      data: {
+        consignmentId: consignmentId || null,
+        trackingCode: trackingCode || null,
+        invoice: orderNumber,
+        orderId,
+        scannedBy,
+        returnStatus: tracking.returnStatus || null,
+        parcelStatus: tracking.deliveryStatus || null,
+      },
+    });
+    if (items.length > 0) {
+      await tx.scanEventItem.createMany({
+        data: items.map((item) => ({
+          scanId: created.id,
+          productId: item.productId ?? null,
+          name: item.name,
+          quantity: item.quantity,
+        })),
+      });
+    }
+    return created;
+  });
+
+  return {
+    scanId: scan.id,
+    consignmentId,
+    trackingCode,
+    invoice: orderNumber,
+    orderId,
+    scannedBy,
+    scannedAt: scan.scannedAt.toISOString(),
+    returnStatus: tracking.returnStatus || "",
+    parcelStatus: tracking.deliveryStatus || "",
+    items,
+  };
+}
+
+export interface ScanHistoryRow {
+  id: number;
+  consignmentId: string;
+  trackingCode: string;
+  invoice: string;
+  orderId: number | null;
+  scannedBy: string;
+  returnStatus: string;
+  parcelStatus: string;
+  scannedAt: string;
+  items: ScanResultItem[];
+}
+
+export async function listScanHistory(input: {
+  q?: string;
+  range?: DashboardRangeKey;
+  page?: number;
+  perPage?: number;
+}) {
+  const perPage = Math.min(Math.max(input.perPage ?? 10, 1), 50);
+  const page = Math.max(input.page ?? 1, 1);
+  const range = input.range ?? "today";
+  const { start, end } = rangeBounds(range);
+
+  const events = await prisma.scanEvent.findMany({
+    where: { scannedAt: { gte: start, lte: end } },
+    orderBy: { scannedAt: "desc" },
+    take: 1000,
+  });
+
+  const scanIds = events.map((event) => event.id);
+  const itemRows = scanIds.length
+    ? await prisma.scanEventItem.findMany({
+        where: { scanId: { in: scanIds } },
+      })
+    : [];
+  const itemsByScan = new Map<number, ScanResultItem[]>();
+  for (const item of itemRows) {
+    const list = itemsByScan.get(item.scanId) ?? [];
+    list.push({
+      productId: item.productId,
+      name: item.name,
+      quantity: item.quantity,
+    });
+    itemsByScan.set(item.scanId, list);
+  }
+
+  const q = (input.q ?? "").trim().toLowerCase();
+  let rows: ScanHistoryRow[] = events.map((event) => ({
+    id: event.id,
+    consignmentId: event.consignmentId ?? "",
+    trackingCode: event.trackingCode ?? "",
+    invoice: event.invoice ?? "",
+    orderId: event.orderId,
+    scannedBy: event.scannedBy ?? "System",
+    returnStatus: event.returnStatus ?? "",
+    parcelStatus: event.parcelStatus ?? "",
+    scannedAt: event.scannedAt.toISOString(),
+    items: itemsByScan.get(event.id) ?? [],
+  }));
+
+  if (q) {
+    rows = rows.filter((row) =>
+      [
+        row.invoice,
+        row.trackingCode,
+        row.consignmentId,
+        ...row.items.map((item) => item.name),
+      ]
+        .join(" ")
+        .toLowerCase()
+        .includes(q),
+    );
+  }
+
+  const total = rows.length;
+  const totalPages = Math.max(1, Math.ceil(total / perPage));
+  const paged = rows.slice((page - 1) * perPage, page * perPage);
+
+  return {
+    rows: paged,
+    page,
+    perPage,
+    totalPages,
+    totalResults: total,
+    filters: { q: input.q ?? "", range },
+  };
+}

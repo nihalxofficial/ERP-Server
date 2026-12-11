@@ -467,3 +467,27 @@ model OrderTimeline {
   @@index([createdAt])
   @@index([storeId])
 }
+
+model ScanEvent {
+  id            Int      @id @default(autoincrement())
+  consignmentId String?
+  trackingCode  String?
+  invoice       String?
+  orderId       Int?
+  scannedBy     String?
+  returnStatus  String?
+  parcelStatus  String?
+  scannedAt     DateTime @default(now())
+  @@index([scannedAt])
+  @@index([consignmentId])
+  @@index([invoice])
+}
+
+model ScanEventItem {
+  id        Int    @id @default(autoincrement())
+  scanId    Int
+  productId Int?
+  name      String
+  quantity  Int
+  @@index([scanId])
+}

@@ -14,6 +14,7 @@ import activityRoutes from "../modules/activity/activity.routes";
 import { runCronBackup } from "../modules/backups/backups.controller";
 import backupsRoutes from "../modules/backups/backups.routes";
 import courierRoutes from "../modules/courier/courier.routes";
+import scansRoutes from "../modules/scans/scans.routes";
 import * as courierController from "../modules/courier/courier.controller";
 import customersRoutes from "../modules/customers/customers.routes";
 import dashboardRoutes from "../modules/dashboard/dashboard.routes";
@@ -79,6 +80,7 @@ router.use("/orders", ordersRoutes);
 router.use("/products", productsRoutes);
 router.use("/customers", customersRoutes);
 router.use("/courier", courierRoutes);
+router.use("/scans", scansRoutes);
 router.use(
   "/accounts",
   requirePermission("viewAccounts"),
