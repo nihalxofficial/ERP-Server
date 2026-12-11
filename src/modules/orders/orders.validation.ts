@@ -15,7 +15,7 @@ export const ordersQuerySchema = z.object({
   q: z.string().max(100).optional().default(""),
   page: z.coerce.number().int().min(1).max(999).optional().default(1),
   range: z
-    .enum(["today", "7days", "30days", "6months", "1year", "all"])
+    .enum(["today", "yesterday", "7days", "30days", "6months", "1year", "all"])
     .optional()
     .default("30days"),
   sort: z

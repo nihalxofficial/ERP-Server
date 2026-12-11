@@ -39,6 +39,7 @@ const PER_PAGE = 20;
 
 const RANGE_LABELS: Record<DashboardRangeKey, string> = {
   today: "Today",
+  yesterday: "Yesterday",
   "7days": "Last 7 days",
   "30days": "Last 30 days",
   "6months": "Last 6 months",
@@ -83,6 +84,11 @@ function firstDayMonthsAgo(todayKey: string, monthsAgo: number): string {
 }
 
 function resolveOrderRange(key: DashboardRangeKey, todayKey: string) {
+  if (key === "yesterday") {
+    const day = addDays(todayKey, -1);
+    return { key, startDate: day, endDate: day, label: RANGE_LABELS[key] };
+  }
+
   const startDate =
     key === "today"
       ? todayKey

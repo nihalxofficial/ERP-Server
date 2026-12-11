@@ -63,6 +63,7 @@ const ORDER_METRICS: Array<
 
 const RANGE_LABELS: Record<DashboardRangeKey, string> = {
   today: "Today",
+  yesterday: "Yesterday",
   "7days": "Last 7 days",
   "30days": "Last 30 days",
   "6months": "Last 6 months",
