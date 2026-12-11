@@ -302,13 +302,16 @@ export async function getOrdersPageData(
   const warnings: string[] = [];
 
   const specialStatus =
-    filters.status === "return" || filters.status === "resend";
+    filters.status === "return" ||
+    filters.status === "resend" ||
+    filters.status === "booked";
+  const timelineType = filters.status === "booked" ? "booking" : filters.status;
 
   let includeIds: number[] = [];
   if (specialStatus) {
     const timeline = await prisma.orderTimeline
       .findMany({
-        where: { type: filters.status },
+        where: { type: timelineType },
         select: { orderId: true },
         orderBy: { createdAt: "desc" },
         take: 500,
