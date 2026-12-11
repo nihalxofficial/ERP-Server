@@ -1,6 +1,8 @@
 import { createHash, createHmac, timingSafeEqual } from "node:crypto";
-import { getSteadfastWebhookToken } from "../../config/env";
-import { resolveIntegrationAvailability } from "../stores/stores.service";
+import {
+  resolveIntegrationAvailability,
+  resolveSteadfastWebhookToken,
+} from "../stores/stores.service";
 import { createAppError } from "../../middlewares/errorHandler";
 import { bookSteadfastForOrder } from "../courier/courier.service";
 import { recordOrderTimeline } from "../orders/orderTimeline.service";
@@ -134,7 +136,7 @@ export async function handleSteadfastWebhook(
   signature: string,
   idempotencyKey: string,
 ) {
-  const token = getSteadfastWebhookToken();
+  const token = await resolveSteadfastWebhookToken();
   if (!token) {
     throw createAppError("STEADFAST_WEBHOOK_TOKEN is not configured.", 503);
   }

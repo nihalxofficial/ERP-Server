@@ -1,10 +1,10 @@
 import { Buffer } from "node:buffer";
 import { resetExternalBreaker } from "../../utils/http";
-import { hostOf } from "../../utils/url";
 import {
   getCurrencyDisplay,
   getSteadfastConfig,
   getSteadfastStatus,
+  getSteadfastWebhookToken,
   getStoreTimeZone,
   getWooCommerceConfig,
   getWooCommerceStatus,
@@ -40,8 +40,11 @@ export interface StoreIntegrationView {
   };
   steadfast: {
     apiKey: string;
+    name: string;
     hasSecretKey: boolean;
     secretKeyMasked: string;
+    hasWebhookToken: boolean;
+    webhookTokenMasked: string;
     baseUrl: string;
     autoBook: boolean;
     status: string;
@@ -161,6 +164,39 @@ async function ensureInitialStoreSeeded() {
   }
 }
 
+// Two Woo slots by default (WooCommerce1 / WooCommerce2). Admin configures
+// each; the site selector chooses which one operations run against.
+async function ensureWooStoreSlots() {
+  await ensureInitialStoreSeeded();
+  const count = await prisma.store.count();
+  if (count >= 2) return;
+  await prisma.store.create({
+    data: {
+      name: count === 0 ? "WooCommerce1" : "WooCommerce2",
+      domain: "",
+      isActive: count === 0,
+      woocommerce: {
+        create: {
+          name: count === 0 ? "WooCommerce1" : "WooCommerce2",
+          domain: "",
+          consumerKey: "",
+          consumerSecret: "",
+          status: "disconnected",
+        },
+      },
+    },
+  });
+}
+
+// SteadFast is shared across Woo stores; resolve it from the primary store.
+async function getPrimaryStoreRow() {
+  await ensureWooStoreSlots();
+  return prisma.store.findFirst({
+    include: { woocommerce: true, steadfast: true },
+    orderBy: { id: "asc" },
+  });
+}
+
 function mapStore(
   row: Awaited<ReturnType<typeof prisma.store.findMany<{ include: { woocommerce: true; steadfast: true } }>>>[number],
 ): StoreIntegrationView {
@@ -169,6 +205,7 @@ function mapStore(
   const wooSecret = decryptSecret(woo?.consumerSecret);
   const wooWebhook = decryptSecret(woo?.webhookSecret);
   const sfSecret = decryptSecret(sf?.secretKey);
+  const sfWebhook = decryptSecret(sf?.webhookToken);
 
   return {
     id: row.id,
@@ -192,8 +229,11 @@ function mapStore(
     },
     steadfast: {
       apiKey: sf?.apiKey ?? "",
+      name: sf?.name ?? "",
       hasSecretKey: Boolean(sfSecret),
       secretKeyMasked: maskSecret(sfSecret),
+      hasWebhookToken: Boolean(sfWebhook),
+      webhookTokenMasked: maskSecret(sfWebhook),
       baseUrl: sf?.baseUrl ?? DEFAULT_SF_BASE,
       autoBook: sf?.autoBook ?? true,
       status: sf?.status ?? "disconnected",
@@ -210,7 +250,7 @@ export async function listStores(): Promise<{
   stores: StoreIntegrationView[];
   activeStoreId: number | null;
 }> {
-  await ensureInitialStoreSeeded();
+  await ensureWooStoreSlots();
   const rows = await prisma.store.findMany({
     include: { woocommerce: true, steadfast: true },
     orderBy: [{ isActive: "desc" }, { id: "asc" }],
@@ -231,8 +271,21 @@ export interface WooStoreOption {
   domain: string;
 }
 
+// SteadFast webhook token: store-configured first, else the env fallback.
+export async function resolveSteadfastWebhookToken(): Promise<string> {
+  try {
+    const active = await getPrimaryStoreRow();
+    const token = decryptSecret(active?.steadfast[0]?.webhookToken);
+    if (token) return token;
+  } catch {
+    // Fall back to the environment token.
+  }
+  return getSteadfastWebhookToken() || "";
+}
+
 // Stores that have a usable WooCommerce connection (used by the selector).
 export async function listWooStores(): Promise<WooStoreOption[]> {
+  await ensureWooStoreSlots();
   const rows = await prisma.store.findMany({
     include: { woocommerce: true },
     orderBy: [{ isActive: "desc" }, { id: "asc" }],
@@ -307,8 +360,10 @@ export async function createStore(input: {
     enabled?: boolean;
   };
   steadfast?: {
+    name?: string;
     apiKey?: string;
     secretKey?: string;
+    webhookToken?: string;
     baseUrl?: string;
     autoBook?: boolean;
     enabled?: boolean;
@@ -321,6 +376,7 @@ export async function createStore(input: {
   const wooSecret = (input.woocommerce?.consumerSecret ?? "").trim();
   const sfKey = (input.steadfast?.apiKey ?? "").trim();
   const sfSecret = (input.steadfast?.secretKey ?? "").trim();
+  const sfWebhook = (input.steadfast?.webhookToken ?? "").trim();
 
   const wooConnected =
     input.woocommerce?.enabled !== false &&
@@ -354,10 +410,13 @@ export async function createStore(input: {
           },
         },
         steadfast: {
-          create: {
-            name: `${input.name.trim()} SteadFast`,
-            apiKey: sfKey,
+        create: {
+          name:
+            (input.steadfast?.name ?? "").trim() ||
+            `${input.name.trim()} SteadFast`,
+          apiKey: sfKey,
             secretKey: encryptSecret(sfSecret),
+            webhookToken: sfWebhook ? encryptSecret(sfWebhook) : null,
             baseUrl: cleanUrl(input.steadfast?.baseUrl) || DEFAULT_SF_BASE,
             autoBook: input.steadfast?.autoBook ?? true,
             status: sfConnected ? "connected" : "disconnected",
@@ -388,8 +447,10 @@ export async function updateStore(
       enabled?: boolean;
     };
     steadfast?: {
+      name?: string;
       apiKey?: string;
       secretKey?: string;
+      webhookToken?: string;
       baseUrl?: string;
       autoBook?: boolean;
       enabled?: boolean;
@@ -441,19 +502,6 @@ export async function updateStore(
         input.woocommerce.webhookSecret && input.woocommerce.webhookSecret.trim()
           ? encryptSecret(input.woocommerce.webhookSecret.trim())
           : (wooRow?.webhookSecret ?? null);
-      const previousHost = hostOf(wooRow?.domain ?? "");
-      const nextHost = hostOf(nextDomain);
-      const hostChanged =
-        Boolean(nextHost) &&
-        Boolean(previousHost) &&
-        nextHost !== previousHost;
-      const newSecret = input.woocommerce.consumerSecret?.trim() ?? "";
-      if (hostChanged && !newSecret && wooRow?.consumerSecret) {
-        throw createAppError(
-          "Domain changed. Re-enter the WooCommerce consumer secret for the new domain.",
-          422,
-        );
-      }
 
       const hasAll = Boolean(nextDomain && nextKey && nextSecret);
       const nextStatus =
@@ -507,19 +555,14 @@ export async function updateStore(
         input.steadfast.autoBook !== undefined
           ? input.steadfast.autoBook
           : (sfRow?.autoBook ?? true);
-      const previousHost = hostOf(sfRow?.baseUrl ?? "");
-      const nextHost = hostOf(nextBase);
-      const hostChanged =
-        Boolean(nextHost) &&
-        Boolean(previousHost) &&
-        nextHost !== previousHost;
-      const newSecret = input.steadfast.secretKey?.trim() ?? "";
-      if (hostChanged && !newSecret && sfRow?.secretKey) {
-        throw createAppError(
-          "SteadFast base URL changed. Re-enter the SteadFast secret key for the new host.",
-          422,
-        );
-      }
+      const nextWebhookToken =
+        input.steadfast.webhookToken && input.steadfast.webhookToken.trim()
+          ? encryptSecret(input.steadfast.webhookToken.trim())
+          : (sfRow?.webhookToken ?? null);
+      const nextSfName =
+        (input.steadfast.name ?? "").trim() ||
+        sfRow?.name ||
+        `${existing.name} SteadFast`;
 
       const hasAll = Boolean(nextKey && nextSecret);
       const nextStatus =
@@ -533,8 +576,10 @@ export async function updateStore(
         await tx.steadFastStore.update({
           where: { id: sfRow.id },
           data: {
+            name: nextSfName,
             apiKey: nextKey,
             secretKey: nextSecret,
+            webhookToken: nextWebhookToken,
             baseUrl: nextBase,
             autoBook: nextAutoBook,
             status: nextStatus,
@@ -545,9 +590,10 @@ export async function updateStore(
         await tx.steadFastStore.create({
           data: {
             storeId: id,
-            name: `${input.name ?? existing.name} SteadFast`,
+            name: nextSfName,
             apiKey: nextKey,
             secretKey: nextSecret,
+            webhookToken: nextWebhookToken,
             baseUrl: nextBase,
             autoBook: nextAutoBook,
             status: nextStatus,
@@ -861,7 +907,7 @@ export async function resolveWooCommerceConfig(): Promise<WooCommerceConfig> {
 
 export async function resolveSteadfastConfig(): Promise<SteadfastConfig> {
   try {
-    const active = await getSelectedStoreRow();
+    const active = await getPrimaryStoreRow();
     if (active) {
       const sf = active.steadfast[0];
       if (!sf || sf.status === "disconnected") {
@@ -905,7 +951,8 @@ export async function resolveIntegrationAvailability(): Promise<{
     const active = await getSelectedStoreRow();
     if (active) {
       const woo = active.woocommerce[0];
-      const sf = active.steadfast[0];
+      const primary = await getPrimaryStoreRow();
+      const sf = primary?.steadfast[0] ?? active.steadfast[0];
       return {
         wooConfigured: Boolean(
           woo &&

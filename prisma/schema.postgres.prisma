@@ -46,6 +46,7 @@ model SteadFastStore {
   name          String
   apiKey        String    @default("")
   secretKey     String    @default("")
+  webhookToken  String?
   baseUrl       String    @default("https://portal.packzy.com/api/v1")
   autoBook      Boolean   @default(true)
   status        String    @default("disconnected")
