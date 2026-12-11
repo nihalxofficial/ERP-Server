@@ -1,156 +1,279 @@
 import { prisma } from "../../prisma";
 import { createAppError } from "../../middlewares/errorHandler";
 
-const PERMISSIONS = [
-  { key: "viewDashboard", label: "View Dashboard" },
-  { key: "viewOrders", label: "View Orders" },
-  { key: "manageOrder", label: "Manage Orders" },
-
-  { key: "bulkManage", label: "Bulk Manage" },
-  { key: "bulkDelete", label: "Bulk Delete" },
-  { key: "viewProducts", label: "View Products" },
-  { key: "manageProduct", label: "Manage Products" },
-  { key: "deleteProduct", label: "Delete Product" },
-  { key: "adjustStock", label: "Adjust Stock" },
-  { key: "returnStock", label: "Return Stock" },
-  { key: "manageVariations", label: "Manage Variations" },
-  { key: "deleteVariation", label: "Delete Variation" },
-  { key: "manageCategories", label: "Manage Categories" },
-  { key: "deleteCategory", label: "Delete Category" },
-  { key: "viewCustomers", label: "View Customers" },
-  { key: "viewCourier", label: "View Courier" },
-  { key: "bookParcel", label: "Book Parcel" },
-  { key: "resendParcel", label: "Resend Parcel" },
-  { key: "trackParcel", label: "Track Parcel" },
-  { key: "manageReturns", label: "Manage Returns" },
-  { key: "managePickups", label: "Manage Pickups" },
-  { key: "manageReminders", label: "Manage Reminders" },
-  { key: "scanReceive", label: "Barcode Receive" },
-  { key: "viewAccounts", label: "View Accounts" },
-  { key: "manageExpense", label: "Manage Expenses" },
-  { key: "deleteExpense", label: "Delete Expense" },
-  { key: "viewReports", label: "View Reports" },
-  { key: "viewActivity", label: "View Activity Log" },
+// Canonical per-user permission keys (Phase 1 foundation).
+export const PERMISSIONS = [
+  { key: "orders.view", label: "View Orders" },
+  { key: "orders.edit", label: "Edit Orders" },
+  { key: "orders.book", label: "Book Orders" },
+  { key: "courier.view", label: "View Courier" },
+  { key: "courier.book", label: "Book Parcel" },
+  { key: "courier.resend", label: "Resend Parcel" },
+  { key: "products.view", label: "View Products" },
+  { key: "products.edit", label: "Edit Products" },
+  { key: "accounts.view", label: "View Accounts" },
+  { key: "accounts.edit", label: "Edit Accounts" },
+  { key: "employees.view", label: "View Employees" },
+  { key: "employees.manage", label: "Manage Employees" },
+  { key: "settings.view", label: "View Settings" },
+  { key: "stores.manage", label: "Manage Stores" },
+  { key: "backup.manage", label: "Manage Backups" },
+  { key: "reports.view", label: "View Reports" },
+  { key: "notifications.view", label: "View Notifications" },
 ] as const;
 
-export type PermissionKey = (typeof PERMISSIONS)[number]["key"];
+export type PermissionKey = string;
 
-const KEYS = PERMISSIONS.map((permission) => permission.key);
+const NEW_KEYS: string[] = PERMISSIONS.map((permission) => permission.key);
 
-function defaults(role: string): Record<string, boolean> {
-  const values = Object.fromEntries(KEYS.map((key) => [key, false])) as Record<
-    string,
-    boolean
-  >;
+// Legacy route/page keys still used across the app, mapped onto the new keys.
+const LEGACY_MAP: Record<string, string> = {
+  viewDashboard: "orders.view",
+  viewOrders: "orders.view",
+  manageOrder: "orders.edit",
+  bulkManage: "orders.edit",
+  bulkDelete: "orders.edit",
+  viewProducts: "products.view",
+  manageProduct: "products.edit",
+  deleteProduct: "products.edit",
+  adjustStock: "products.edit",
+  returnStock: "products.edit",
+  manageVariations: "products.edit",
+  deleteVariation: "products.edit",
+  manageCategories: "products.edit",
+  deleteCategory: "products.edit",
+  viewCustomers: "orders.view",
+  viewCourier: "courier.view",
+  bookParcel: "courier.book",
+  resendParcel: "courier.resend",
+  trackParcel: "courier.view",
+  manageReturns: "courier.view",
+  managePickups: "courier.view",
+  manageReminders: "courier.view",
+  scanReceive: "courier.view",
+  viewAccounts: "accounts.view",
+  manageExpense: "accounts.edit",
+  deleteExpense: "accounts.edit",
+  viewReports: "reports.view",
+  manageEmployees: "employees.manage",
+  managePermissions: "settings.view",
+  viewActivity: "settings.view",
+  manageBackup: "backup.manage",
+  manageStore: "stores.manage",
+};
 
+// New key -> legacy keys it replaces (used to derive defaults from old roles).
+const NEW_TO_LEGACY: Record<string, string[]> = {
+  "orders.view": ["viewOrders", "viewDashboard"],
+  "orders.edit": ["manageOrder", "bulkManage", "bulkDelete"],
+  "orders.book": ["bookParcel"],
+  "courier.view": [
+    "viewCourier",
+    "trackParcel",
+    "manageReturns",
+    "managePickups",
+    "manageReminders",
+    "scanReceive",
+  ],
+  "courier.book": ["bookParcel"],
+  "courier.resend": ["resendParcel"],
+  "products.view": ["viewProducts"],
+  "products.edit": [
+    "manageProduct",
+    "deleteProduct",
+    "adjustStock",
+    "returnStock",
+    "manageVariations",
+    "deleteVariation",
+    "manageCategories",
+    "deleteCategory",
+  ],
+  "accounts.view": ["viewAccounts"],
+  "accounts.edit": ["manageExpense", "deleteExpense"],
+  "employees.view": ["manageEmployees"],
+  "employees.manage": ["manageEmployees"],
+  "settings.view": ["managePermissions", "viewActivity", "manageStore"],
+  "stores.manage": ["manageStore"],
+  "backup.manage": ["manageBackup"],
+  "reports.view": ["viewReports"],
+  "notifications.view": ["viewDashboard"],
+};
+
+export function resolvePermissionKey(key: string): string {
+  if (NEW_KEYS.includes(key)) return key;
+  return LEGACY_MAP[key] ?? key;
+}
+
+function emptyValues(): Record<string, boolean> {
+  return Object.fromEntries(NEW_KEYS.map((key) => [key, false]));
+}
+
+async function deriveValuesFromRole(role: string): Promise<Record<string, boolean>> {
   if (role === "admin") {
-    for (const key of KEYS) values[key] = true;
-    return values;
+    return Object.fromEntries(NEW_KEYS.map((key) => [key, true]));
   }
 
-  if (role === "user") {
-    return values;
-  }
+  const values = emptyValues();
+  const row = await prisma.rolePermission
+    .findUnique({ where: { role } })
+    .catch(() => null);
+  if (!row) return values;
 
-  if (role === "employee") {
-    for (const key of KEYS) {
-      values[key] = !key.startsWith("delete");
-    }
+  const legacy = row as unknown as Record<string, boolean>;
+  for (const newKey of NEW_KEYS) {
+    const sources = NEW_TO_LEGACY[newKey] ?? [];
+    values[newKey] = sources.some((source) => Boolean(legacy[source]));
   }
-
   return values;
 }
 
-async function ensureDefaults() {
-  for (const role of ["admin", "employee", "user"]) {
-    await prisma.rolePermission.upsert({
-      where: { role },
-      update: {},
-      create: { role, ...defaults(role) },
-    });
+const cache = new Map<string, { expires: number; values: Record<string, boolean> }>();
+
+function invalidate(userId: string) {
+  cache.delete(userId);
+}
+
+function toValues(rows: { permission: string; allowed: boolean }[]) {
+  const values = emptyValues();
+  for (const row of rows) {
+    if (row.permission in values) values[row.permission] = row.allowed;
   }
+  return values;
 }
 
-function toValues(row: Record<string, unknown>) {
-  return Object.fromEntries(KEYS.map((key) => [key, Boolean(row[key])]));
+async function seedUser(userId: string, role: string) {
+  const values = await deriveValuesFromRole(role);
+  await prisma.userPermission.createMany({
+    data: NEW_KEYS.map((key) => ({
+      userId,
+      permission: key,
+      allowed: values[key],
+    })),
+    skipDuplicates: true,
+  });
+  return values;
 }
 
-const permissionCache = new Map<
-  string,
-  { expires: number; values: Record<string, boolean> }
->();
-
-export async function getRolePermissions(
-  role: string,
+// Per-user permissions with a lazy migration from the legacy role table.
+export async function getUserPermissions(
+  userId: string,
+  role = "employee",
 ): Promise<Record<string, boolean>> {
-  if (role === "admin") return defaults("admin");
-
-  const cached = permissionCache.get(role);
+  const cached = cache.get(userId);
   if (cached && cached.expires > Date.now()) return cached.values;
 
-  let row = await prisma.rolePermission.findUnique({ where: { role } });
-  if (!row) {
-    row = await prisma.rolePermission.create({
-      data: { role, ...defaults(role) },
+  let rows = await prisma.userPermission.findMany({
+    where: { userId },
+    select: { permission: true, allowed: true },
+  });
+
+  let values: Record<string, boolean>;
+  if (rows.length === 0) {
+    values = await seedUser(userId, role);
+    rows = await prisma.userPermission.findMany({
+      where: { userId },
+      select: { permission: true, allowed: true },
     });
+    values = toValues(rows);
+  } else {
+    values = toValues(rows);
   }
-  const values = toValues(row as unknown as Record<string, unknown>);
-  permissionCache.set(role, { expires: Date.now() + 60_000, values });
+
+  cache.set(userId, { expires: Date.now() + 30_000, values });
   return values;
 }
 
-export async function listRolePermissions() {
-  await ensureDefaults();
+export async function seedAllUsers() {
+  const users = await prisma.user.findMany({ select: { id: true, role: true } });
+  for (const user of users) {
+    const count = await prisma.userPermission.count({
+      where: { userId: user.id },
+    });
+    if (count === 0) {
+      await seedUser(user.id, user.role);
+      invalidate(user.id);
+    }
+  }
+}
 
-  const rows = await prisma.rolePermission.findMany({
-    orderBy: { role: "asc" },
+export async function listUsersPermissions() {
+  await seedAllUsers();
+
+  const users = await prisma.user.findMany({
+    select: {
+      id: true,
+      name: true,
+      email: true,
+      role: true,
+      status: true,
+      lastLoginAt: true,
+    },
+    orderBy: { createdAt: "asc" },
   });
+
+  const rows = await prisma.userPermission.findMany({
+    select: { userId: true, permission: true, allowed: true },
+  });
+
+  const byUser = new Map<string, { permission: string; allowed: boolean }[]>();
+  for (const row of rows) {
+    const list = byUser.get(row.userId) ?? [];
+    list.push(row);
+    byUser.set(row.userId, list);
+  }
 
   return {
     permissions: PERMISSIONS,
-    roles: rows.map((row) => ({
-      role: row.role,
-      values: toValues(row as unknown as Record<string, unknown>),
+    users: users.map((user) => ({
+      id: user.id,
+      name: user.name,
+      email: user.email,
+      role: user.role,
+      status: user.status,
+      lastLoginAt: user.lastLoginAt ? user.lastLoginAt.toISOString() : null,
+      values: toValues(byUser.get(user.id) ?? []),
     })),
   };
 }
 
-export async function updateRolePermissions(
-  role: string,
+export async function updateUserPermissions(
+  userId: string,
   values: Record<string, boolean>,
+  actor?: { id?: string; name?: string },
 ) {
-  if (!["admin", "employee", "user"].includes(role)) {
-    throw createAppError("Invalid role.", 422);
-  }
+  const user = await prisma.user.findUnique({ where: { id: userId } });
+  if (!user) throw createAppError("User not found.", 404);
 
-  const data = Object.fromEntries(
-    KEYS.filter((key) => typeof values[key] === "boolean").map((key) => [
-      key,
-      values[key],
-    ]),
+  const changed = NEW_KEYS.filter(
+    (key) => typeof values[key] === "boolean",
   );
 
-  const row = await prisma.rolePermission.upsert({
-    where: { role },
-    update: data,
-    create: { role, ...defaults(role), ...data },
-  });
+  await prisma.$transaction(
+    changed.map((key) =>
+      prisma.userPermission.upsert({
+        where: { userId_permission: { userId, permission: key } },
+        update: { allowed: values[key] },
+        create: { userId, permission: key, allowed: values[key] },
+      }),
+    ),
+  );
 
-  permissionCache.delete(role);
+  invalidate(userId);
 
-  const changed = Object.keys(data);
   await prisma.activityLog.create({
     data: {
-      actor: "Admin",
-      action: "Role permissions updated",
+      actor: actor?.name ?? "Admin",
+      actorId: actor?.id ?? null,
+      action: "User permissions updated",
       entity: "setting",
-      entityId: role,
-      meta: { role, changed },
+      entityId: userId,
+      meta: { userId, changed },
     },
   });
 
-  return {
-    role: row.role,
-    values: toValues(row as unknown as Record<string, unknown>),
-  };
+  const rows = await prisma.userPermission.findMany({
+    where: { userId },
+    select: { permission: true, allowed: true },
+  });
+  return { userId, values: toValues(rows) };
 }

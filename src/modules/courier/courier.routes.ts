@@ -22,7 +22,7 @@ router.get(
 );
 router.get(
   "/unbooked",
-  requirePermission("viewCourier"),
+  requirePermission("bookParcel"),
   courierController.getUnbooked,
 );
 router.get(

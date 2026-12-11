@@ -1,18 +1,23 @@
 import { success } from "../../utils/apiResponse";
 import asyncHandler from "../../utils/asyncHandler";
+import type { AuthenticatedRequest } from "../../middlewares/auth";
 import * as permissionsService from "./permissions.service";
 
-export const getPermissions = asyncHandler(async (_req, res) => {
-  success(res, await permissionsService.listRolePermissions());
+export const listUsers = asyncHandler(async (_req, res) => {
+  success(res, await permissionsService.listUsersPermissions());
 });
 
-export const updateRole = asyncHandler(async (req, res) => {
-  const role = String(req.params.role || "").trim();
+export const updateUser = asyncHandler(async (req, res) => {
+  const userId = String(req.params.userId || "").trim();
   const values =
     req.body && typeof req.body.values === "object" ? req.body.values : {};
+  const actor = (req as AuthenticatedRequest).user;
 
   success(
     res,
-    await permissionsService.updateRolePermissions(role, values),
+    await permissionsService.updateUserPermissions(userId, values, {
+      id: actor?.id,
+      name: actor?.name,
+    }),
   );
 });

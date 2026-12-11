@@ -432,3 +432,35 @@ model RolePermission {
   createdAt        DateTime @default(now())
   updatedAt        DateTime @updatedAt
 }
+model UserPermission {
+  id         Int      @id @default(autoincrement())
+  userId     String
+  permission String
+  allowed    Boolean  @default(false)
+  createdAt  DateTime @default(now())
+  updatedAt  DateTime @updatedAt
+  @@unique([userId, permission])
+  @@index([userId])
+}
+
+model UserStore {
+  id        Int      @id @default(autoincrement())
+  userId    String
+  storeId   Int
+  createdAt DateTime @default(now())
+  @@unique([userId, storeId])
+  @@index([userId])
+}
+
+model OrderTimeline {
+  id        Int      @id @default(autoincrement())
+  orderId   Int
+  storeId   Int?
+  type      String
+  actor     String?
+  message   String
+  createdAt DateTime @default(now())
+  @@index([orderId])
+  @@index([createdAt])
+  @@index([storeId])
+}

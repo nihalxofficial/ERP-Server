@@ -1,7 +1,8 @@
 import type { NextFunction, Request, Response } from "express";
 import { createRemoteJWKSet, jwtVerify } from "jose-cjs";
 import {
-  getRolePermissions,
+  getUserPermissions,
+  resolvePermissionKey,
   type PermissionKey,
 } from "../modules/permissions/permissions.service";
 import { prisma } from "../prisma";
@@ -101,8 +102,8 @@ export function requirePermission(permission: PermissionKey) {
     }
 
     try {
-      const permissions = await getRolePermissions(user.role);
-      if (!permissions[permission]) {
+      const permissions = await getUserPermissions(user.id, user.role);
+      if (!permissions[resolvePermissionKey(permission)]) {
         res.status(403).json({
           success: false,
           error: `Permission denied: ${permission}.`,
