@@ -5,6 +5,7 @@ import {
   recordStockMovement,
   syncLowStock,
 } from "../inventory/inventory.service";
+import { recordOrderTimeline } from "../orders/orderTimeline.service";
 import { LOW_STOCK_FALLBACK } from "../../utils/product-options";
 import {
   getOrderById,
@@ -1068,6 +1069,21 @@ export async function restoreProductStocks(
     errors.push(
       "Some items failed. Fix them manually and do not restock this return again.",
     );
+  }
+
+  if (succeeded > 0) {
+    for (const orderNumber of orderNumbers) {
+      const orderId =
+        orderIdByNumber.get(orderNumber) ??
+        (/^\d+$/.test(orderNumber) ? Number(orderNumber) : undefined);
+      if (!orderId) continue;
+      await recordOrderTimeline({
+        orderId,
+        type: "restock",
+        actor: "System",
+        message: `Return restock completed for invoice ${orderNumber} (${succeeded} item(s)).`,
+      });
+    }
   }
 
   return { succeeded, failed, errors, skipped: false };

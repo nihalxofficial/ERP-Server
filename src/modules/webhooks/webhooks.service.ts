@@ -3,6 +3,7 @@ import { getSteadfastWebhookToken } from "../../config/env";
 import { resolveIntegrationAvailability } from "../stores/stores.service";
 import { createAppError } from "../../middlewares/errorHandler";
 import { bookSteadfastForOrder } from "../courier/courier.service";
+import { recordOrderTimeline } from "../orders/orderTimeline.service";
 import { wooWrite } from "../../utils/woocommerce";
 import type { WooOrder } from "../../types";
 import { prisma } from "../../prisma";
@@ -118,6 +119,13 @@ export async function handleWooWebhook(
     },
   });
 
+  await recordOrderTimeline({
+    orderId: order.id,
+    type: "woo",
+    actor: "WooCommerce",
+    message: `Woo ${topic.replace("order.", "")} — status ${order.status}.`,
+  });
+
   return { received: true, booking };
 }
 
@@ -212,6 +220,17 @@ export async function handleSteadfastWebhook(
         } catch {
           // The webhook is still valid even if the Woo metadata sync fails.
         }
+      }
+
+      if (booking.orderId) {
+        await recordOrderTimeline({
+          orderId: booking.orderId,
+          type: "tracking",
+          actor: "SteadFast",
+          message: `SteadFast ${notificationType.replace(/_/g, " ")}${
+            status ? `: ${status}` : ""
+          }.`,
+        });
       }
     }
   }

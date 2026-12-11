@@ -180,8 +180,8 @@ export async function createReceivedLog(input: {
     throw createAppError("This parcel has already been received.", 409);
   }
 
-  return prisma.$transaction(async (tx) => {
-    const item = await tx.receivedLog.create({
+  const item = await prisma.$transaction(async (tx) => {
+    const created = await tx.receivedLog.create({
       data: {
         consignmentId,
         trackingCode,
@@ -209,8 +209,38 @@ export async function createReceivedLog(input: {
       });
     }
 
-    return item;
+    return created;
   });
+
+  let orderId = input.orderId ?? null;
+  if (!orderId) {
+    const booking = await prisma.courierBooking
+      .findFirst({
+        where: {
+          OR: [
+            ...(invoice ? [{ invoice }] : []),
+            ...(consignmentId ? [{ consignmentId }] : []),
+            ...(trackingCode ? [{ trackingCode }] : []),
+          ],
+        },
+        select: { orderId: true },
+      })
+      .catch(() => null);
+    orderId = booking?.orderId ?? null;
+  }
+
+  if (orderId) {
+    await recordOrderTimeline({
+      orderId,
+      type: input.stockRestored ? "restock" : "received",
+      actor: input.scannedBy?.trim() || "System",
+      message: `Parcel scanned in${invoice ? ` (${invoice})` : ""}${
+        input.stockRestored ? " — stock restored" : ""
+      }.`,
+    });
+  }
+
+  return item;
 }
 
 export async function reconcileCourierStatuses(limit = 20) {

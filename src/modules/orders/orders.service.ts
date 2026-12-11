@@ -482,6 +482,12 @@ export async function bulkUpdateOrders(
           status: input.status,
         });
         result.updated.push(id);
+        await recordOrderTimeline({
+          orderId: id,
+          type: "status",
+          actor: "System",
+          message: `Bulk status changed to ${input.status}.`,
+        });
 
         if (input.status === "processing") {
           try {
