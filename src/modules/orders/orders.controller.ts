@@ -78,6 +78,25 @@ export const getAssignments = asyncHandler(async (req, res) => {
   success(res, await ordersService.listOrderAssignments(id));
 });
 
+export const bulkAssign = asyncHandler(async (req, res) => {
+  const ids = Array.isArray(req.body?.ids)
+    ? req.body.ids.map((id: unknown) => Number(id))
+    : [];
+  const actor = (req as import("../../middlewares/auth").AuthenticatedRequest)
+    .user!;
+  success(
+    res,
+    await ordersService.bulkAssignOrders(ids, {
+      assigneeId: String(req.body?.assigneeId ?? ""),
+      assigneeName: req.body?.assigneeName,
+      note: req.body?.note,
+      actorId: actor.id,
+      actorName: actor.name,
+      actorRole: actor.role,
+    }),
+  );
+});
+
 export const getMyAssignments = asyncHandler(async (req, res) => {
   const user = (req as import("../../middlewares/auth").AuthenticatedRequest)
     .user!;

@@ -843,6 +843,44 @@ export async function createOrderAssignment(
   return assignment;
 }
 
+export interface BulkAssignResult {
+  id: number;
+  ok: boolean;
+  reason?: string;
+}
+
+export async function bulkAssignOrders(
+  orderIds: number[],
+  input: {
+    assigneeId: string;
+    assigneeName?: string;
+    note?: string;
+    actorId?: string;
+    actorName?: string;
+    actorRole?: string;
+  },
+): Promise<BulkAssignResult[]> {
+  const results: BulkAssignResult[] = [];
+  const unique = Array.from(
+    new Set(orderIds.filter((id) => Number.isInteger(id) && id > 0)),
+  );
+
+  for (const id of unique) {
+    try {
+      await createOrderAssignment(id, input);
+      results.push({ id, ok: true });
+    } catch (error) {
+      results.push({
+        id,
+        ok: false,
+        reason: error instanceof Error ? error.message : "Assignment failed.",
+      });
+    }
+  }
+
+  return results;
+}
+
 export async function updateOrderAssignment(
   orderId: number,
   assignmentId: number,

@@ -24,6 +24,11 @@ router.post(
   validateBody(bulkOrderBodySchema),
   ordersController.bulkUpdate,
 );
+router.post(
+  "/bulk-assign",
+  requirePermission("manageOrder"),
+  ordersController.bulkAssign,
+);
 router.get(
   "/assignments/mine",
   requirePermission("viewOrders"),
