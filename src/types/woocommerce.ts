@@ -473,6 +473,7 @@ export interface OrderListItem {
   dateLabel: string;
   paymentMethod: string;
   city: string;
+  assigneeName?: string;
 }
 
 export interface OrderLineItemView {

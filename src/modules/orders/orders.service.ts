@@ -4,6 +4,7 @@ import { normalizeBdState } from "../../config/bd-districts";
 import { createAppError } from "../../middlewares/errorHandler";
 import { prisma } from "../../prisma";
 import { bookSteadfastForOrder } from "../courier/courier.service";
+import { getContextStoreId } from "../../utils/requestContext";
 import {
   listOrderTimeline,
   recordOrderTimeline,
@@ -390,8 +391,32 @@ export async function getOrdersPageData(
     updatedAt: formatUpdatedAt(new Date().toISOString(), timeZone),
   };
 
+  const orderItems = orders.map((order) => mapOrderListItem(order, timeZone));
+  const orderIds = orderItems.map((item) => item.id);
+  const assignments = orderIds.length
+    ? await prisma.orderAssignment
+        .findMany({
+          where: { orderId: { in: orderIds } },
+          orderBy: { createdAt: "desc" },
+          select: { orderId: true, assigneeName: true, assigneeId: true },
+        })
+        .catch(() => [])
+    : [];
+  const assigneeByOrder = new Map<number, string>();
+  for (const assignment of assignments) {
+    if (!assigneeByOrder.has(assignment.orderId)) {
+      assigneeByOrder.set(
+        assignment.orderId,
+        assignment.assigneeName || assignment.assigneeId,
+      );
+    }
+  }
+
   return {
-    orders: orders.map((order) => mapOrderListItem(order, timeZone)),
+    orders: orderItems.map((item) => ({
+      ...item,
+      assigneeName: assigneeByOrder.get(item.id) ?? "",
+    })),
     page: filters.page,
     perPage: PER_PAGE,
     hasMore,
@@ -724,6 +749,51 @@ export async function listOrderAssignments(orderId: number) {
   });
 }
 
+async function enrichAssignments(
+  rows: Array<{ orderId: number } & Record<string, unknown>>,
+) {
+  const results: Array<Record<string, unknown>> = [];
+
+  for (const row of rows) {
+    let orderNumber = String(row.orderId);
+    let customerNameValue = "";
+    let orderStatus = "";
+    try {
+      const order = await getOrderById(row.orderId);
+      orderNumber = order.number ?? String(order.id);
+      customerNameValue = customerName(order);
+      orderStatus = order.status;
+    } catch {
+      // Assignment may belong to a different store; keep the order id only.
+    }
+    results.push({
+      ...row,
+      orderNumber,
+      customerName: customerNameValue,
+      orderStatus,
+    });
+  }
+
+  return results;
+}
+
+export async function listMyAssignments(userId: string) {
+  const rows = await prisma.orderAssignment.findMany({
+    where: { assigneeId: userId },
+    orderBy: { createdAt: "desc" },
+    take: 200,
+  });
+  return enrichAssignments(rows);
+}
+
+export async function listAllAssignments() {
+  const rows = await prisma.orderAssignment.findMany({
+    orderBy: { createdAt: "desc" },
+    take: 300,
+  });
+  return enrichAssignments(rows);
+}
+
 export async function createOrderAssignment(
   orderId: number,
   input: {
@@ -740,14 +810,20 @@ export async function createOrderAssignment(
     throw createAppError("Assignee is required.", 422);
   }
 
-  const assignment = await prisma.orderAssignment.create({
-    data: {
-      orderId,
-      assigneeId,
-      assigneeName: input.assigneeName?.trim() || null,
-      note: input.note?.trim() || null,
-      createdBy: input.actorName?.trim() || null,
-    },
+  const assignment = await prisma.$transaction(async (tx) => {
+    // One assignee per order: assigning again replaces the previous one.
+    await tx.orderAssignment.deleteMany({ where: { orderId } });
+    return tx.orderAssignment.create({
+      data: {
+        orderId,
+        storeId: getContextStoreId() ?? null,
+        assigneeId,
+        assigneeName: input.assigneeName?.trim() || null,
+        note: input.note?.trim() || null,
+        createdBy: input.actorName?.trim() || null,
+        status: "pending",
+      },
+    });
   });
 
   await recordOrderActivity(orderId, {
@@ -773,7 +849,11 @@ export async function updateOrderAssignment(
   input: { status: string; actorId?: string; actorName?: string; actorRole?: string },
 ) {
   const status = String(input.status ?? "").trim();
-  if (!["assigned", "in_progress", "completed", "cancelled"].includes(status)) {
+  if (
+    !["pending", "done", "assigned", "in_progress", "completed", "cancelled"].includes(
+      status,
+    )
+  ) {
     throw createAppError("Invalid assignment status.", 422);
   }
 

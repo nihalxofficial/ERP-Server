@@ -179,15 +179,17 @@ model LowStockAlert {
 model OrderAssignment {
   id           Int      @id @default(autoincrement())
   orderId      Int
+  storeId      Int?
   assigneeId   String
   assigneeName String?
-  status       String   @default("assigned")
+  status       String   @default("pending")
   note         String?
   createdBy    String?
   createdAt    DateTime @default(now())
   updatedAt    DateTime @updatedAt
   @@index([orderId])
   @@index([assigneeId])
+  @@index([storeId])
 }
 
 model OrderActivity {

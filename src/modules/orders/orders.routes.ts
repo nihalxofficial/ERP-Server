@@ -24,6 +24,16 @@ router.post(
   validateBody(bulkOrderBodySchema),
   ordersController.bulkUpdate,
 );
+router.get(
+  "/assignments/mine",
+  requirePermission("viewOrders"),
+  ordersController.getMyAssignments,
+);
+router.get(
+  "/assignments",
+  requirePermission("manageEmployees"),
+  ordersController.getAllAssignments,
+);
 router.get("/:id", requirePermission("viewOrders"), ordersController.getOrder);
 router.patch(
   "/:id",
