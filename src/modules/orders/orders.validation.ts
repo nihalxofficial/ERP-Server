@@ -11,7 +11,10 @@ const editableOrderStatus = z.enum([
 ]);
 
 export const ordersQuerySchema = z.object({
-  status: z.union([z.literal("any"), editableOrderStatus]).optional().default("any"),
+  status: z
+    .union([z.literal("any"), editableOrderStatus, z.literal("return"), z.literal("resend")])
+    .optional()
+    .default("any"),
   q: z.string().max(100).optional().default(""),
   page: z.coerce.number().int().min(1).max(999).optional().default(1),
   range: z

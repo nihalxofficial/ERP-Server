@@ -294,6 +294,7 @@ export async function getOrdersPage(options: {
   modifiedAfter?: string;
   orderby?: string;
   order?: "asc" | "desc";
+  include?: number[];
 }): Promise<{
   orders: WooOrder[];
   hasMore: boolean;
@@ -303,12 +304,22 @@ export async function getOrdersPage(options: {
   const config = await resolveWooCommerceConfig();
   const perPage = Math.min(Math.max(options.perPage ?? 20, 1), 100);
   const page = Math.max(options.page ?? 1, 1);
+
+  if (options.include !== undefined) {
+    if (options.include.length === 0) {
+      return { orders: [], hasMore: false, total: 0, totalPages: 0 };
+    }
+  }
+
   const query = new URLSearchParams({
     per_page: String(perPage),
     page: String(page),
     orderby: options.orderby ?? "date",
     order: options.order ?? "desc",
   });
+  if (options.include && options.include.length > 0) {
+    query.set("include", options.include.join(","));
+  }
   if (options.status && options.status !== "any") query.set("status", options.status);
   if (options.search) query.set("search", options.search);
   if (options.after) query.set("after", options.after);

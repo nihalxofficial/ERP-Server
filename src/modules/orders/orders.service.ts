@@ -300,19 +300,57 @@ export async function getOrdersPageData(
   const range = resolveOrderRange(filters.range, todayKey);
   const warnings: string[] = [];
 
+  const specialStatus =
+    filters.status === "return" || filters.status === "resend";
+
+  let includeIds: number[] = [];
+  if (specialStatus) {
+    const timeline = await prisma.orderTimeline
+      .findMany({
+        where: { type: filters.status },
+        select: { orderId: true },
+        orderBy: { createdAt: "desc" },
+        take: 500,
+      })
+      .catch(() => [] as { orderId: number }[]);
+    includeIds = Array.from(new Set(timeline.map((row) => row.orderId))).slice(
+      0,
+      200,
+    );
+  }
+
+  const ordersPromise = specialStatus
+    ? includeIds.length === 0
+      ? Promise.resolve({
+          orders: [] as WooOrder[],
+          hasMore: false,
+          total: 0,
+          totalPages: 0,
+        })
+      : getOrdersPage({
+          page: filters.page,
+          perPage: PER_PAGE,
+          include: includeIds,
+          after: `${range.startDate}T00:00:00`,
+          before: `${range.endDate}T23:59:59`,
+          orderby: SORT_OPTIONS[filters.sort].orderby,
+          order: SORT_OPTIONS[filters.sort].order,
+        })
+    : getOrdersPage({
+        page: filters.page,
+        perPage: PER_PAGE,
+        status: filters.status,
+        search: filters.search,
+        after: `${range.startDate}T00:00:00`,
+        before: `${range.endDate}T23:59:59`,
+        orderby: SORT_OPTIONS[filters.sort].orderby,
+        order: SORT_OPTIONS[filters.sort].order,
+      });
+
   const [reportResult, statusResult, ordersResult] = await Promise.allSettled([
     getSalesReport(range.startDate, range.endDate),
     getOrderStatusTotals(),
-    getOrdersPage({
-      page: filters.page,
-      perPage: PER_PAGE,
-      status: filters.status,
-      search: filters.search,
-      after: `${range.startDate}T00:00:00`,
-      before: `${range.endDate}T23:59:59`,
-      orderby: SORT_OPTIONS[filters.sort].orderby,
-      order: SORT_OPTIONS[filters.sort].order,
-    }),
+    ordersPromise,
   ]);
 
   if (reportResult.status === "rejected") {
