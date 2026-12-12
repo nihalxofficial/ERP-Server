@@ -1,4 +1,5 @@
 import { prisma } from "../../prisma";
+import { getCurrentStoreId } from "../stores/stores.service";
 
 export interface TimelineInput {
   orderId: number;
@@ -12,11 +13,12 @@ export interface TimelineInput {
 // action that produced it.
 export async function recordOrderTimeline(input: TimelineInput) {
   if (!input.orderId) return;
+  const storeId = input.storeId ?? (await getCurrentStoreId());
   await prisma.orderTimeline
     .create({
       data: {
         orderId: input.orderId,
-        storeId: input.storeId ?? null,
+        storeId,
         type: input.type,
         actor: input.actor?.trim() || "System",
         message: input.message,
@@ -26,8 +28,9 @@ export async function recordOrderTimeline(input: TimelineInput) {
 }
 
 export async function listOrderTimeline(orderId: number) {
+  const storeId = await getCurrentStoreId();
   return prisma.orderTimeline.findMany({
-    where: { orderId },
+    where: { orderId, ...(storeId ? { storeId } : {}) },
     orderBy: { createdAt: "desc" },
     take: 200,
   });

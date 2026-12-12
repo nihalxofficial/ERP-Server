@@ -1,6 +1,7 @@
 import type { ExpenseRecord } from "../../models";
 import { prisma } from "../../prisma";
 import { createAppError } from "../../middlewares/errorHandler";
+import { getCurrentStoreId } from "../stores/stores.service";
 
 const DEFAULT_CATEGORIES = [
   "Rent",
@@ -27,16 +28,18 @@ const DEFAULT_CATEGORIES = [
   "Misc",
 ];
 
-async function ensureCategories() {
+async function ensureCategories(storeId: number | null) {
   await prisma.expenseCategory.createMany({
-    data: DEFAULT_CATEGORIES.map((name) => ({ name })),
+    data: DEFAULT_CATEGORIES.map((name) => ({ name, storeId })),
     skipDuplicates: true,
   });
 }
 
 export async function listExpenseCategories() {
-  await ensureCategories();
+  const storeId = await getCurrentStoreId();
+  await ensureCategories(storeId);
   const rows = await prisma.expenseCategory.findMany({
+    where: { storeId },
     orderBy: { name: "asc" },
   });
   return rows.map((row) => ({
@@ -51,12 +54,13 @@ export async function createExpenseCategory(input: {
   name: string;
   createdBy?: string;
 }) {
+  const storeId = await getCurrentStoreId();
   const name = input.name.trim();
   if (!name) throw createAppError("Category name is required.", 422);
-  await ensureCategories();
+  await ensureCategories(storeId);
 
   const existing = await prisma.expenseCategory.findFirst({
-    where: { name: { equals: name, mode: "insensitive" } },
+    where: { storeId, name: { equals: name, mode: "insensitive" } },
   });
   if (existing) {
     return {
@@ -68,7 +72,7 @@ export async function createExpenseCategory(input: {
   }
 
   const row = await prisma.expenseCategory.create({
-    data: { name, createdBy: input.createdBy || null },
+    data: { storeId, name, createdBy: input.createdBy || null },
   });
   return {
     id: row.id,
@@ -79,10 +83,15 @@ export async function createExpenseCategory(input: {
 }
 
 export async function deleteExpenseCategory(id: number) {
-  const row = await prisma.expenseCategory.findUnique({ where: { id } });
+  const storeId = await getCurrentStoreId();
+  const row = await prisma.expenseCategory.findFirst({
+    where: { id, storeId },
+  });
   if (!row) throw createAppError("Category not found.", 404);
 
-  const used = await prisma.expense.count({ where: { category: row.name } });
+  const used = await prisma.expense.count({
+    where: { storeId, category: row.name },
+  });
   if (used > 0) {
     throw createAppError(
       "This category is used by expenses and cannot be deleted.",
@@ -125,7 +134,9 @@ export async function listExpenses(): Promise<{
   totalAmount: number;
   dbConnected: boolean;
 }> {
+  const storeId = await getCurrentStoreId();
   const rows = await prisma.expense.findMany({
+    where: { storeId },
     orderBy: [{ date: "desc" }, { id: "desc" }],
   });
 
@@ -152,11 +163,13 @@ export async function createExpense(input: {
     throw createAppError("Reference ID is required for refund expenses.", 422);
   }
 
+  const storeId = await getCurrentStoreId();
   const date = input.date ? new Date(input.date) : new Date();
   const safeDate = Number.isNaN(date.getTime()) ? new Date() : date;
 
   const row = await prisma.expense.create({
     data: {
+      storeId,
       date: safeDate,
       category: input.category,
       amount: input.amount,
@@ -175,8 +188,9 @@ export async function deleteExpense(id: number): Promise<{
   id: number;
   dbConnected: boolean;
 }> {
-  const exists = await prisma.expense.findUnique({
-    where: { id },
+  const storeId = await getCurrentStoreId();
+  const exists = await prisma.expense.findFirst({
+    where: { id, storeId },
     select: { id: true },
   });
 
