@@ -22,6 +22,11 @@ router.get(
   usersController.getAttendance,
 );
 router.get(
+  "/assignable",
+  requirePermission("viewOrders"),
+  usersController.getAssignableEmployees,
+);
+router.get(
   "/attendance/export",
   requirePermission("viewDashboard"),
   usersController.exportAttendance,

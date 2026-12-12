@@ -91,3 +91,7 @@ export const updateTask = asyncHandler(async (req, res) => {
     ),
   );
 });
+
+export const getAssignableEmployees = asyncHandler(async (_req, res) => {
+  success(res, await usersService.getAssignableEmployees());
+});

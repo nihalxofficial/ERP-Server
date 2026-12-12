@@ -1,6 +1,7 @@
 import type { Prisma } from "../../generated/prisma/client";
 import { createAppError } from "../../middlewares/errorHandler";
 import { prisma } from "../../prisma";
+import { getCurrentStoreId } from "../stores/stores.service";
 import { dateKeyInTimeZone, zonedDayRange } from "../../utils/timezone";
 
 const ROLES = ["user", "employee", "admin"];
@@ -450,4 +451,30 @@ export async function updateTaskStatus(
     data: { status },
   });
   return task;
+}
+
+export async function getAssignableEmployees() {
+  const storeId = await getCurrentStoreId();
+  const [employees, rows] = await Promise.all([
+    prisma.user.findMany({
+      where: { role: "employee" },
+      select: { id: true, name: true },
+      orderBy: { name: "asc" },
+    }),
+    prisma.userStore.findMany({ select: { userId: true, storeId: true } }),
+  ]);
+
+  const byUser = new Map<string, Set<number>>();
+  for (const row of rows) {
+    const set = byUser.get(row.userId) ?? new Set<number>();
+    set.add(row.storeId);
+    byUser.set(row.userId, set);
+  }
+
+  return employees.map((employee) => {
+    const stores = byUser.get(employee.id);
+    const permitted =
+      !storeId || !stores || stores.size === 0 ? true : stores.has(storeId);
+    return { id: employee.id, name: employee.name, permitted };
+  });
 }
