@@ -194,6 +194,11 @@ export async function seedAllUsers() {
 export async function listUsersPermissions() {
   await seedAllUsers();
 
+  // Drop rows for permission keys that no longer exist.
+  await prisma.userPermission
+    .deleteMany({ where: { permission: { notIn: NEW_KEYS } } })
+    .catch(() => undefined);
+
   const users = await prisma.user.findMany({
     select: {
       id: true,
