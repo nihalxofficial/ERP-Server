@@ -342,7 +342,15 @@ async function attachWebhookStatus(
       claims.map((claim) => [claim.invoice, claim]),
     );
 
-    return rows.map((row) => {
+    const matchedRows = storeId
+      ? rows.filter(
+          (row) =>
+            byConsignment.has(row.consignmentId) ||
+            byInvoice.has(row.invoice),
+        )
+      : rows;
+
+    return matchedRows.map((row) => {
       const claim =
         byConsignment.get(row.consignmentId) ?? byInvoice.get(row.invoice);
       if (!claim) return row;
@@ -630,7 +638,50 @@ async function enrichReturnOrderIds(
 }
 
 export async function listReturnRequests(page = 1) {
-  return enrichReturnOrderIds(await getSteadfastReturnRequests(page));
+  const items = await enrichReturnOrderIds(await getSteadfastReturnRequests(page));
+  const storeId = await getCurrentStoreId();
+  if (!storeId || items.length === 0) return items;
+
+  const invoices = Array.from(
+    new Set(items.map((item) => item.invoice).filter(Boolean)),
+  ) as string[];
+  const consignments = Array.from(
+    new Set(items.map((item) => item.consignmentId).filter(Boolean)),
+  );
+  const trackings = Array.from(
+    new Set(items.map((item) => item.trackingCode).filter(Boolean)),
+  ) as string[];
+
+  const claims = await prisma.courierBooking
+    .findMany({
+      where: {
+        storeId,
+        OR: [
+          ...(invoices.length ? [{ invoice: { in: invoices } }] : []),
+          ...(consignments.length
+            ? [{ consignmentId: { in: consignments } }]
+            : []),
+          ...(trackings.length
+            ? [{ trackingCode: { in: trackings } }]
+            : []),
+        ],
+      },
+      select: { invoice: true, consignmentId: true, trackingCode: true },
+    })
+    .catch(() => []);
+
+  const allowed = new Set<string>();
+  for (const claim of claims) {
+    if (claim.invoice) allowed.add(claim.invoice);
+    if (claim.consignmentId) allowed.add(claim.consignmentId);
+    if (claim.trackingCode) allowed.add(claim.trackingCode);
+  }
+
+  return items.filter((item) =>
+    [item.invoice, item.consignmentId, item.trackingCode].some(
+      (key) => key && allowed.has(key),
+    ),
+  );
 }
 
 export async function getReturnRequestDetail(id: number | string) {

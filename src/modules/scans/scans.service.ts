@@ -101,9 +101,11 @@ export async function scanParcel(input: {
   const trackingCode = String(tracking.trackingCode ?? "").trim();
   const invoice = String(tracking.invoice ?? "").trim();
 
+  const orderStoreId = await getCurrentStoreId();
   const booking = await prisma.courierBooking
     .findFirst({
       where: {
+        ...(orderStoreId ? { storeId: orderStoreId } : {}),
         OR: [
           ...(consignmentId ? [{ consignmentId }] : []),
           ...(trackingCode ? [{ trackingCode }] : []),
