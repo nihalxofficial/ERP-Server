@@ -346,3 +346,117 @@ export async function deleteCustomerNote(rawId: string, noteId: number) {
   await prisma.customerNote.delete({ where: { id: noteId } });
   return { deleted: true, id: noteId };
 }
+
+export async function assignCustomer(input: {
+  customerKey: string;
+  customerName?: string;
+  assigneeId: string;
+  assigneeName?: string;
+  note?: string;
+  actorName?: string;
+}) {
+  const storeId = await getCurrentStoreId();
+  const customerKey = input.customerKey.trim();
+  if (!customerKey) throw createAppError("Customer is required.", 422);
+  if (!input.assigneeId?.trim()) {
+    throw createAppError("Select an employee to assign.", 422);
+  }
+
+  return prisma.$transaction(async (tx) => {
+    await tx.customerAssignment.deleteMany({ where: { storeId, customerKey } });
+    return tx.customerAssignment.create({
+      data: {
+        storeId,
+        customerKey,
+        customerName: input.customerName?.trim() || null,
+        assigneeId: input.assigneeId.trim(),
+        assigneeName: input.assigneeName?.trim() || null,
+        note: input.note?.trim() || null,
+        createdBy: input.actorName?.trim() || null,
+        status: "pending",
+      },
+    });
+  });
+}
+
+export interface BulkCustomerAssignResult {
+  customerKey: string;
+  ok: boolean;
+  reason?: string;
+}
+
+export async function bulkAssignCustomers(input: {
+  items: Array<{ customerKey: string; customerName?: string }>;
+  assigneeId: string;
+  assigneeName?: string;
+  note?: string;
+  actorName?: string;
+}): Promise<BulkCustomerAssignResult[]> {
+  const results: BulkCustomerAssignResult[] = [];
+  const seen = new Set<string>();
+  for (const item of input.items) {
+    const customerKey = String(item.customerKey ?? "").trim();
+    if (!customerKey || seen.has(customerKey)) continue;
+    seen.add(customerKey);
+    try {
+      await assignCustomer({
+        customerKey,
+        customerName: item.customerName,
+        assigneeId: input.assigneeId,
+        assigneeName: input.assigneeName,
+        note: input.note,
+        actorName: input.actorName,
+      });
+      results.push({ customerKey, ok: true });
+    } catch (error) {
+      results.push({
+        customerKey,
+        ok: false,
+        reason: error instanceof Error ? error.message : "Assignment failed.",
+      });
+    }
+  }
+  return results;
+}
+
+export async function updateCustomerAssignmentStatus(input: {
+  id: number;
+  status: string;
+}) {
+  const storeId = await getCurrentStoreId();
+  const row = await prisma.customerAssignment.findFirst({
+    where: { id: input.id, ...(storeId ? { storeId } : {}) },
+  });
+  if (!row) throw createAppError("Assignment not found.", 404);
+  if (["done", "cancelled", "completed"].includes(row.status)) {
+    throw createAppError("This assignment is already final.", 409);
+  }
+  return prisma.customerAssignment.update({
+    where: { id: input.id },
+    data: {
+      status: input.status,
+      doneAt: input.status === "done" ? (row.doneAt ?? new Date()) : null,
+    },
+  });
+}
+
+export async function listCustomerAssignments(input: {
+  userId?: string;
+  all?: boolean;
+}) {
+  const storeId = await getCurrentStoreId();
+  const rows = await prisma.customerAssignment.findMany({
+    where: {
+      ...(storeId ? { storeId } : {}),
+      ...(!input.all && input.userId ? { assigneeId: input.userId } : {}),
+    },
+    orderBy: { createdAt: "desc" },
+    take: 500,
+  });
+  return rows.map((row) => ({
+    ...row,
+    doneAt: row.doneAt ? row.doneAt.toISOString() : null,
+    createdAt: row.createdAt.toISOString(),
+    updatedAt: row.updatedAt.toISOString(),
+  }));
+}

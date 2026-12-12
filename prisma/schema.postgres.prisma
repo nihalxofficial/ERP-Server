@@ -521,3 +521,21 @@ model ExpenseCategory {
   @@unique([storeId, name])
   @@index([storeId])
 }
+
+model CustomerAssignment {
+  id           Int      @id @default(autoincrement())
+  storeId      Int?
+  customerKey  String
+  customerName String?
+  assigneeId   String
+  assigneeName String?
+  status       String   @default("pending")
+  note         String?
+  createdBy    String?
+  doneAt       DateTime?
+  createdAt    DateTime @default(now())
+  updatedAt    DateTime @updatedAt
+  @@index([storeId])
+  @@index([customerKey])
+  @@index([assigneeId])
+}

@@ -12,6 +12,26 @@ router.get(
   validateQuery(customersQuerySchema),
   customersController.getCustomers,
 );
+router.post(
+  "/assign",
+  requirePermission("manageOrder"),
+  customersController.assignCustomer,
+);
+router.post(
+  "/assign/bulk",
+  requirePermission("manageOrder"),
+  customersController.bulkAssignCustomers,
+);
+router.get(
+  "/assignments",
+  requirePermission("viewOrders"),
+  customersController.getCustomerAssignments,
+);
+router.patch(
+  "/assignments/:id",
+  requirePermission("viewOrders"),
+  customersController.updateCustomerAssignment,
+);
 router.get(
   "/:id",
   requirePermission("viewCustomers"),

@@ -39,3 +39,54 @@ export const deleteNote = asyncHandler(async (req, res) => {
     await customersService.deleteCustomerNote(String(req.params.id), noteId),
   );
 });
+
+export const assignCustomer = asyncHandler(async (req, res) => {
+  const actor = (req as import("../../middlewares/auth").AuthenticatedRequest)
+    .user!;
+  success(
+    res,
+    await customersService.assignCustomer({
+      ...req.body,
+      actorName: actor.name,
+    }),
+    201,
+  );
+});
+
+export const bulkAssignCustomers = asyncHandler(async (req, res) => {
+  const actor = (req as import("../../middlewares/auth").AuthenticatedRequest)
+    .user!;
+  success(
+    res,
+    await customersService.bulkAssignCustomers({
+      items: Array.isArray(req.body?.items) ? req.body.items : [],
+      assigneeId: String(req.body?.assigneeId ?? ""),
+      assigneeName: req.body?.assigneeName,
+      note: req.body?.note,
+      actorName: actor.name,
+    }),
+  );
+});
+
+export const getCustomerAssignments = asyncHandler(async (req, res) => {
+  const actor = (req as import("../../middlewares/auth").AuthenticatedRequest)
+    .user!;
+  success(
+    res,
+    await customersService.listCustomerAssignments({
+      userId: actor.id,
+      all: actor.role === "admin",
+    }),
+  );
+});
+
+export const updateCustomerAssignment = asyncHandler(async (req, res) => {
+  const id = Number(req.params.id);
+  success(
+    res,
+    await customersService.updateCustomerAssignmentStatus({
+      id,
+      status: String(req.body?.status ?? ""),
+    }),
+  );
+});
