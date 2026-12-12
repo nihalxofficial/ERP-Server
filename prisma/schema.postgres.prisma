@@ -206,6 +206,7 @@ model OrderAssignment {
 
 model OrderActivity {
   id        Int      @id @default(autoincrement())
+  storeId   Int?
   orderId   Int
   action    String
   detail    String?

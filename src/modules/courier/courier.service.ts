@@ -313,9 +313,11 @@ async function attachWebhookStatus(
   );
   if (consignments.length === 0 && invoices.length === 0) return rows;
 
+  const storeId = await getCurrentStoreId();
   try {
     const claims = await prisma.courierBooking.findMany({
       where: {
+        ...(storeId ? { storeId } : {}),
         OR: [
           ...(consignments.length
             ? [{ consignmentId: { in: consignments } }]
@@ -642,7 +644,10 @@ export async function createSteadfastOrder(
   options: { allowActive?: boolean } = {},
 ): Promise<SteadfastCreateOrderResult> {
   const existing = await prisma.courierBooking.findFirst({
-    where: { invoice: input.invoice },
+    where: {
+      invoice: input.invoice,
+      storeId: (await getCurrentStoreId()) ?? 0,
+    },
     select: { consignmentId: true, trackingCode: true, status: true },
   });
   // A failed claim with no consignment may retry with the same invoice:
@@ -1582,7 +1587,7 @@ export async function bookSteadfastForOrder(
 
   const invoice = order.number ?? String(order.id);
   const claim = await prisma.courierBooking.findFirst({
-    where: { invoice },
+    where: { invoice, storeId: (await getCurrentStoreId()) ?? 0 },
     select: { status: true, consignmentId: true, updatedAt: true },
   });
   if (claim?.consignmentId) {

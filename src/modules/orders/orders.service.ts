@@ -1147,8 +1147,9 @@ export async function deleteOrderAssignment(
 }
 
 export async function listOrderActivity(orderId: number) {
+  const storeId = await getCurrentStoreId();
   return prisma.orderActivity.findMany({
-    where: { orderId },
+    where: { orderId, ...(storeId ? { storeId } : {}) },
     orderBy: { createdAt: "desc" },
     take: 100,
   });
@@ -1170,6 +1171,7 @@ async function recordOrderActivity(
 ) {
   return prisma.orderActivity.create({
     data: {
+      storeId: await getCurrentStoreId(),
       orderId,
       action: input.action,
       detail: input.detail?.trim() || null,

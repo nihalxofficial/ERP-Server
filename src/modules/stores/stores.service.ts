@@ -297,6 +297,7 @@ export async function backfillStoreIds(): Promise<void> {
     prisma.receivedLog.updateMany({ where: { storeId: null }, data: { storeId } }),
     prisma.scanEvent.updateMany({ where: { storeId: null }, data: { storeId } }),
     prisma.orderTimeline.updateMany({ where: { storeId: null }, data: { storeId } }),
+    prisma.orderActivity.updateMany({ where: { storeId: null }, data: { storeId } }),
     prisma.orderAssignment.updateMany({ where: { storeId: null }, data: { storeId } }),
   ]);
 }
