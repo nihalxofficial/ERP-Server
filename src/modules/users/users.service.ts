@@ -471,10 +471,9 @@ export async function getAssignableEmployees() {
     byUser.set(row.userId, set);
   }
 
-  return employees.map((employee) => {
+return employees.map((employee) => {
     const stores = byUser.get(employee.id);
-    const permitted =
-      !storeId || !stores || stores.size === 0 ? true : stores.has(storeId);
+    const permitted = Boolean(storeId && stores && stores.has(storeId));
     return { id: employee.id, name: employee.name, permitted };
   });
 }

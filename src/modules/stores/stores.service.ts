@@ -16,7 +16,7 @@ import {
 import { createAppError } from "../../middlewares/errorHandler";
 import { prisma } from "../../prisma";
 import { decryptSecret, encryptSecret } from "../../utils/crypto";
-import { getContextStoreId } from "../../utils/requestContext";
+import { getContextRole, getContextStoreId } from "../../utils/requestContext";
 
 export interface StoreIntegrationView {
   id: number;
@@ -110,6 +110,13 @@ async function getSelectedStoreRow() {
     });
     if (row) return row;
   }
+
+  // A non-admin with no accessible store must not fall back to the active store.
+  const role = getContextRole();
+  if (role && role !== "admin") {
+    throw createAppError("You do not have access to any store.", 403);
+  }
+
   return getActiveStoreRow();
 }
 
@@ -366,11 +373,9 @@ export async function listAccessibleWooStores(
   role: string,
 ): Promise<WooStoreOption[]> {
   const stores = await listWooStores();
-  if (role === "admin" || stores.length <= 1) return stores;
+  if (role === "admin") return stores;
 
   const rows = await getUserStoreRows(userId);
-  if (rows.length === 0) return stores;
-
   const allowed = new Set(rows.map((row) => row.storeId));
   return stores.filter((store) => allowed.has(store.id));
 }
