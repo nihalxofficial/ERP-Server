@@ -20,9 +20,6 @@ export interface EmployeePerformance {
   userId: string;
   name: string;
   email: string;
-  tasksTotal: number;
-  tasksDone: number;
-  tasksPending: number;
   assignmentsTotal: number;
   assignmentsDone: number;
   assignmentsPending: number;
@@ -43,39 +40,27 @@ export async function getPerformance(user: {
   const ids = users.map((item) => item.id);
   if (ids.length === 0) return [];
 
-  const [tasks, assignments] = await Promise.all([
-    prisma.employeeTask.findMany({
-      where: { userId: { in: ids } },
-      select: { userId: true, status: true },
-    }),
-    prisma.orderAssignment.findMany({
-      where: { assigneeId: { in: ids } },
-      select: { assigneeId: true, status: true },
-    }),
-  ]);
+  const assignments = await prisma.orderAssignment.findMany({
+    where: { assigneeId: { in: ids } },
+    select: { assigneeId: true, status: true },
+  });
 
   return users.map((item) => {
-    const userTasks = tasks.filter((task) => task.userId === item.id);
-    const tasksDone = userTasks.filter((task) => task.status === "done").length;
     const userAssignments = assignments.filter(
       (assignment) => assignment.assigneeId === item.id,
     );
-    const assignmentsDone = userAssignments.filter(
+    const done = userAssignments.filter(
       (assignment) => assignment.status === "done",
     ).length;
-    const total = userTasks.length + userAssignments.length;
-    const done = tasksDone + assignmentsDone;
+    const total = userAssignments.length;
 
     return {
       userId: item.id,
       name: item.name,
       email: item.email,
-      tasksTotal: userTasks.length,
-      tasksDone,
-      tasksPending: userTasks.length - tasksDone,
-      assignmentsTotal: userAssignments.length,
-      assignmentsDone,
-      assignmentsPending: userAssignments.length - assignmentsDone,
+      assignmentsTotal: total,
+      assignmentsDone: done,
+      assignmentsPending: total - done,
       completionRate: total > 0 ? Math.round((done / total) * 100) : 0,
     };
   });
