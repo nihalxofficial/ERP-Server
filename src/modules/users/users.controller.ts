@@ -28,6 +28,22 @@ export const getAttendance = asyncHandler(async (req, res) => {
   success(res, await usersService.listAttendance(req.query as Record<string, unknown>));
 });
 
+export const exportAttendance = asyncHandler(async (req, res) => {
+  const user = (req as import("../../middlewares/auth").AuthenticatedRequest)
+    .user!;
+  const query = req.query as Record<string, unknown>;
+  const from = typeof query.from === "string" ? query.from : undefined;
+  const to = typeof query.to === "string" ? query.to : undefined;
+  success(
+    res,
+    await usersService.exportAttendanceCsv({
+      from,
+      to,
+      ...(user.role === "admin" ? {} : { userId: user.id }),
+    }),
+  );
+});
+
 export const createCheckIn = asyncHandler(async (req, res) => {
   const actor = (req as import("../../middlewares/auth").AuthenticatedRequest)
     .user!;

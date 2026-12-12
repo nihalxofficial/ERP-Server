@@ -253,6 +253,67 @@ export async function listAttendance(query: Record<string, unknown>) {
   };
 }
 
+export async function exportAttendanceCsv(input: {
+  from?: string;
+  to?: string;
+  userId?: string;
+}): Promise<{ filename: string; csv: string }> {
+  const isDate = (value?: string) =>
+    Boolean(value && /^\d{4}-\d{2}-\d{2}$/.test(value));
+  const from = isDate(input.from) ? input.from! : todayKey();
+  const to = isDate(input.to) ? input.to! : from;
+
+  const rows = await prisma.userAttendance.findMany({
+    where: {
+      dateKey: { gte: from, lte: to },
+      ...(input.userId ? { userId: input.userId } : {}),
+    },
+    orderBy: [{ dateKey: "asc" }, { createdAt: "asc" }],
+  });
+
+  const userIds = [...new Set(rows.map((row) => row.userId))];
+  const users = await prisma.user.findMany({
+    where: { id: { in: userIds } },
+    select: { id: true, name: true, role: true },
+  });
+  const userMap = new Map(users.map((user) => [user.id, user]));
+
+  const time = (value: Date | null) =>
+    value
+      ? new Intl.DateTimeFormat("en-GB", {
+          timeZone: "Asia/Dhaka",
+          hour: "2-digit",
+          minute: "2-digit",
+          hour12: false,
+        }).format(value)
+      : "";
+  const hours = (checkIn: Date | null, checkOut: Date | null) =>
+    checkIn && checkOut
+      ? ((checkOut.getTime() - checkIn.getTime()) / 3_600_000).toFixed(2)
+      : "";
+
+  const lines: Array<Array<string>> = [
+    ["date", "employee/admin", "check-in", "check-out", "hours", "status", "note"],
+  ];
+  for (const row of rows) {
+    const user = userMap.get(row.userId);
+    lines.push([
+      row.dateKey,
+      user ? `${user.name} (${user.role})` : row.userId,
+      time(row.checkIn),
+      time(row.checkOut),
+      hours(row.checkIn, row.checkOut),
+      row.status,
+      row.note ?? "",
+    ]);
+  }
+
+  const escape = (value: string) => `"${String(value).replace(/"/g, '""')}"`;
+  const csv = lines.map((line) => line.map(escape).join(",")).join("\r\n");
+
+  return { filename: `attendance-${from}-to-${to}.csv`, csv };
+}
+
 export async function checkIn(userId: string, note?: string) {
   const dateKey = todayKey();
   const existing = await prisma.userAttendance.findUnique({

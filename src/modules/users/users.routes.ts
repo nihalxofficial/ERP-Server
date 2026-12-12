@@ -21,6 +21,11 @@ router.get(
   requirePermission("viewDashboard"),
   usersController.getAttendance,
 );
+router.get(
+  "/attendance/export",
+  requirePermission("viewDashboard"),
+  usersController.exportAttendance,
+);
 router.post(
   "/attendance/check-in",
   requirePermission("viewDashboard"),
