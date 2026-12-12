@@ -145,6 +145,13 @@ export async function createExpense(input: {
   note?: string;
   createdBy?: string;
 }): Promise<{ item: ExpenseRecord; dbConnected: boolean }> {
+  if (
+    input.category.trim().toLowerCase() === "refund" &&
+    !input.referenceId?.trim()
+  ) {
+    throw createAppError("Reference ID is required for refund expenses.", 422);
+  }
+
   const date = input.date ? new Date(input.date) : new Date();
   const safeDate = Number.isNaN(date.getTime()) ? new Date() : date;
 
