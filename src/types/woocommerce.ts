@@ -376,6 +376,28 @@ export interface CustomerDetail {
   cancelledOrders: CustomerOrderSummary[];
   fraudScore: CustomerFraudScore | null;
   currencySymbol: string;
+  insights: CustomerInsights;
+}
+
+export interface CustomerInsights {
+  assignedEmployee: { id: string; name: string } | null;
+  averageOrderValue: number;
+  firstOrderDate: string | null;
+  lastOrderDate: string | null;
+  daysSinceLastOrder: number | null;
+  repeat: boolean;
+  refundedTotal: number;
+  codCount: number;
+  prepaidCount: number;
+  statusCounts: {
+    completed: number;
+    processing: number;
+    pending: number;
+    cancelled: number;
+    other: number;
+  };
+  preferredPaymentMethod: string;
+  topProducts: Array<{ name: string; quantity: number; revenue: number }>;
 }
 
 export interface ProductBulkStatusResult {

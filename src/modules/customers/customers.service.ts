@@ -325,12 +325,105 @@ export async function getCustomerDetail(
     ? await fetchSteadfastFraudScore(match.customer.phone)
     : null;
 
+  const storeId = await getCurrentStoreId();
+  const assignment = await prisma.customerAssignment.findFirst({
+    where: { customerKey: id, ...(storeId ? { storeId } : {}) },
+    orderBy: { createdAt: "desc" },
+    select: { assigneeId: true, assigneeName: true },
+  });
+
+  const orderIdSet = new Set(sortedOrders.map((order) => order.id));
+  const rawOrders = orders.filter((order) => orderIdSet.has(order.id));
+
+  const activeCount = Math.max(0, match.customer.ordersCount - cancelledOrders.length);
+  const averageOrderValue =
+    activeCount > 0 ? match.customer.totalSpent / activeCount : 0;
+
+  const dates = sortedOrders
+    .map((order) => order.dateCreated)
+    .filter(Boolean)
+    .sort();
+  const firstOrderDate = dates[0] ?? null;
+  const lastOrderDate = dates.length > 0 ? dates[dates.length - 1] : null;
+  const daysSinceLastOrder = lastOrderDate
+    ? Math.floor((Date.now() - new Date(lastOrderDate).getTime()) / 86_400_000)
+    : null;
+
+  const statusCounts = {
+    completed: 0,
+    processing: 0,
+    pending: 0,
+    cancelled: 0,
+    other: 0,
+  };
+  const paymentFrequency = new Map<string, number>();
+  for (const order of sortedOrders) {
+    if (order.status === "completed") statusCounts.completed += 1;
+    else if (order.status === "processing") statusCounts.processing += 1;
+    else if (order.status === "pending") statusCounts.pending += 1;
+    else if (order.status === "cancelled") statusCounts.cancelled += 1;
+    else statusCounts.other += 1;
+
+    const method = order.paymentMethod || "—";
+    paymentFrequency.set(method, (paymentFrequency.get(method) ?? 0) + 1);
+  }
+  const preferredPaymentMethod =
+    [...paymentFrequency.entries()].sort((a, b) => b[1] - a[1])[0]?.[0] ?? "—";
+
+  const isCodMethod = (method: string) => /cod|cash/i.test(method);
+  let codCount = 0;
+  for (const order of sortedOrders) {
+    if (isCodMethod(order.paymentMethod)) codCount += 1;
+  }
+  const prepaidCount = sortedOrders.length - codCount;
+
+  let refundedTotal = 0;
+  const productMap = new Map<
+    string,
+    { name: string; quantity: number; revenue: number }
+  >();
+  for (const order of rawOrders) {
+    for (const refund of order.refunds ?? []) {
+      refundedTotal += Math.abs(Number(refund?.total) || 0);
+    }
+    for (const item of order.line_items ?? []) {
+      const name = item.name ?? `Product #${item.product_id}`;
+      const entry =
+        productMap.get(name) ?? { name, quantity: 0, revenue: 0 };
+      entry.quantity += Number(item.quantity) || 0;
+      entry.revenue += Number(item.total) || 0;
+      productMap.set(name, entry);
+    }
+  }
+  const topProducts = [...productMap.values()]
+    .sort((a, b) => b.quantity - a.quantity)
+    .slice(0, 5);
+
   return {
     customer: match.customer,
     orders: sortedOrders,
     cancelledOrders,
     fraudScore,
     currencySymbol,
+    insights: {
+      assignedEmployee: assignment
+        ? {
+            id: assignment.assigneeId,
+            name: assignment.assigneeName || assignment.assigneeId,
+          }
+        : null,
+      averageOrderValue,
+      firstOrderDate,
+      lastOrderDate,
+      daysSinceLastOrder,
+      repeat: match.customer.ordersCount > 1,
+      refundedTotal,
+      codCount,
+      prepaidCount,
+      statusCounts,
+      preferredPaymentMethod,
+      topProducts,
+    },
   };
 }
 
