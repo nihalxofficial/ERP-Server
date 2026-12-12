@@ -3,14 +3,48 @@ import {
   resolveIntegrationAvailability,
   resolveSteadfastWebhookToken,
   getCurrentStoreId,
+  listWooStores,
 } from "../stores/stores.service";
 import { createAppError } from "../../middlewares/errorHandler";
 import { bookSteadfastForOrder } from "../courier/courier.service";
 import { recordOrderTimeline } from "../orders/orderTimeline.service";
 import { notifyEvent } from "../notifications/notifications.service";
-import { wooWrite } from "../../utils/woocommerce";
+import { wooWrite, getOrderById } from "../../utils/woocommerce";
+import { runWithStore } from "../../utils/requestContext";
 import type { WooOrder } from "../../types";
 import { prisma } from "../../prisma";
+
+const orderStoreCache = new Map<number, number>();
+
+// A Woo webhook has no store id. Resolve the owning store (CourierBooking, then
+// per-store lookup) so notifications are attributed to the right store.
+async function resolveOrderStoreId(orderId: number): Promise<number | null> {
+  const cached = orderStoreCache.get(orderId);
+  if (cached) return cached;
+
+  const booking = await prisma.courierBooking
+    .findFirst({ where: { orderId }, select: { storeId: true } })
+    .catch(() => null);
+  if (booking?.storeId) {
+    orderStoreCache.set(orderId, booking.storeId);
+    return booking.storeId;
+  }
+
+  const stores = await listWooStores().catch(() => []);
+  for (const store of stores) {
+    try {
+      const found = await runWithStore(store.id, () => getOrderById(orderId));
+      if (found) {
+        orderStoreCache.set(orderId, store.id);
+        return store.id;
+      }
+    } catch {
+      // Try the next store.
+    }
+  }
+
+  return getCurrentStoreId();
+}
 
 function validSignature(payload: string, signature: string, secret: string) {
   const expected = createHmac("sha256", secret)
@@ -131,7 +165,7 @@ export async function handleWooWebhook(
   });
 
   await notifyEvent({
-    storeId: await getCurrentStoreId(),
+    storeId: await resolveOrderStoreId(order.id),
     type: "woo",
     title: `WooCommerce · ${topic.replace("order.", "")}`,
     message: `Order ${order.number ?? order.id} — status ${order.status}.`,
