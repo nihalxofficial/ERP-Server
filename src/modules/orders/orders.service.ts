@@ -12,6 +12,7 @@ import {
   listOrderTimeline,
   recordOrderTimeline,
 } from "./orderTimeline.service";
+import { notifyEvent } from "../notifications/notifications.service";
 import {
   getOrderById,
   getOrderNotes,
@@ -1037,6 +1038,15 @@ export async function createOrderAssignment(
     type: "assign",
     actor: input.actorName,
     message: `Assigned to ${assignment.assigneeName || assignment.assigneeId}.`,
+  });
+  await notifyEvent({
+    storeId: await getCurrentStoreId(),
+    type: "assignment",
+    title: `Order #${orderId} assigned to you`,
+    message: input.note?.trim() || "You have a new order assignment.",
+    link: `/orders/${orderId}`,
+    eventKey: `assign:${assignment.id}`,
+    userIds: [assignment.assigneeId],
   });
 
   return assignment;

@@ -2,10 +2,12 @@ import { createHash, createHmac, timingSafeEqual } from "node:crypto";
 import {
   resolveIntegrationAvailability,
   resolveSteadfastWebhookToken,
+  getCurrentStoreId,
 } from "../stores/stores.service";
 import { createAppError } from "../../middlewares/errorHandler";
 import { bookSteadfastForOrder } from "../courier/courier.service";
 import { recordOrderTimeline } from "../orders/orderTimeline.service";
+import { notifyEvent } from "../notifications/notifications.service";
 import { wooWrite } from "../../utils/woocommerce";
 import type { WooOrder } from "../../types";
 import { prisma } from "../../prisma";
@@ -128,6 +130,15 @@ export async function handleWooWebhook(
     message: `Woo ${topic.replace("order.", "")} — status ${order.status}.`,
   });
 
+  await notifyEvent({
+    storeId: await getCurrentStoreId(),
+    type: "woo",
+    title: `WooCommerce · ${topic.replace("order.", "")}`,
+    message: `Order ${order.number ?? order.id} — status ${order.status}.`,
+    link: `/orders/${order.id}`,
+    eventKey: `woo:${dedupeKey}`,
+  });
+
   return { received: true, booking };
 }
 
@@ -192,7 +203,7 @@ export async function handleSteadfastWebhook(
   if (deliveryEvent && (invoice || consignmentId)) {
     const booking = await prisma.courierBooking.findFirst({
       where: invoice ? { invoice } : { consignmentId },
-      select: { id: true, orderId: true },
+      select: { id: true, orderId: true, storeId: true },
     });
 
     if (booking) {
@@ -232,6 +243,16 @@ export async function handleSteadfastWebhook(
           message: `SteadFast ${notificationType.replace(/_/g, " ")}${
             status ? `: ${status}` : ""
           }.`,
+        });
+        await notifyEvent({
+          storeId: booking.storeId ?? null,
+          type: "steadfast",
+          title: `SteadFast · ${notificationType.replace(/_/g, " ")}`,
+          message: `Order ${invoice || booking.orderId} — ${
+            status || "updated"
+          }.`,
+          link: `/orders/${booking.orderId}`,
+          eventKey: `sf:${dedupeKey}`,
         });
       }
     }
