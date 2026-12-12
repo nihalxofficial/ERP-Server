@@ -97,6 +97,26 @@ createdAt: true,
     },
   });
 
+  const userIds = users.map((user) => user.id);
+  const [orderAssignGroups, customerAssignGroups] = await Promise.all([
+    prisma.orderAssignment.groupBy({
+      by: ["assigneeId"],
+      where: { assigneeId: { in: userIds } },
+      _count: { _all: true },
+    }),
+    prisma.customerAssignment.groupBy({
+      by: ["assigneeId"],
+      where: { assigneeId: { in: userIds } },
+      _count: { _all: true },
+    }),
+  ]);
+  const orderAssignMap = new Map(
+    orderAssignGroups.map((group) => [group.assigneeId, group._count._all]),
+  );
+  const customerAssignMap = new Map(
+    customerAssignGroups.map((group) => [group.assigneeId, group._count._all]),
+  );
+
   const counts = new Map(
     roleGroups.map((group) => [group.role, group._count._all]),
   );
@@ -111,6 +131,8 @@ users: users.map(({ sessions, ...user }) => ({
       createdAt: user.createdAt.toISOString(),
       lastLoginAt:
         (user.lastLoginAt ?? sessions[0]?.createdAt)?.toISOString() ?? null,
+      orderAssignments: orderAssignMap.get(user.id) ?? 0,
+      customerAssignments: customerAssignMap.get(user.id) ?? 0,
     })),
     filters: { ...filters, page },
     page,
