@@ -59,6 +59,15 @@ const SERIAL_TABLES = [
   "Notification",
   "CourierBooking",
   "ActivityLog",
+  "PayoutSync",
+  "UserPermission",
+  "UserStore",
+  "OrderTimeline",
+  "ScanEvent",
+  "ScanEventItem",
+  "ExpenseCategory",
+  "CustomerAssignment",
+  "UserNotification",
 ];
 
 function formatFileName(date = new Date()): string {
@@ -227,6 +236,14 @@ export async function createBackup(
       accounts,
       payoutSyncs,
       activityLogs,
+      userPermissions,
+      userStores,
+      orderTimelines,
+      scanEvents,
+      scanEventItems,
+      expenseCategories,
+      customerAssignments,
+      userNotifications,
     ] = await Promise.all([
       prisma.store.findMany(),
       prisma.wooCommerceStore.findMany(),
@@ -255,6 +272,14 @@ export async function createBackup(
       prisma.account.findMany(),
       prisma.payoutSync.findMany().catch(() => []),
       prisma.activityLog.findMany({ orderBy: { id: "desc" } }),
+      prisma.userPermission.findMany(),
+      prisma.userStore.findMany(),
+      prisma.orderTimeline.findMany({ orderBy: { id: "desc" } }),
+      prisma.scanEvent.findMany({ orderBy: { id: "desc" } }),
+      prisma.scanEventItem.findMany({ orderBy: { id: "desc" } }),
+      prisma.expenseCategory.findMany(),
+      prisma.customerAssignment.findMany(),
+      prisma.userNotification.findMany({ orderBy: { id: "desc" } }),
     ]);
 
     const tables = {
@@ -285,6 +310,14 @@ export async function createBackup(
       accounts,
       payoutSyncs,
       activityLogs,
+      userPermissions,
+      userStores,
+      orderTimelines,
+      scanEvents,
+      scanEventItems,
+      expenseCategories,
+      customerAssignments,
+      userNotifications,
     };
 
     const recordCount = Object.values(tables).reduce(
@@ -440,6 +473,14 @@ export async function restoreFromSnapshot(
       await tx.courierBooking.deleteMany();
       await tx.payoutSync.deleteMany();
       await tx.activityLog.deleteMany();
+      await tx.scanEventItem.deleteMany();
+      await tx.scanEvent.deleteMany();
+      await tx.userNotification.deleteMany();
+      await tx.customerAssignment.deleteMany();
+      await tx.orderTimeline.deleteMany();
+      await tx.userPermission.deleteMany();
+      await tx.userStore.deleteMany();
+      await tx.expenseCategory.deleteMany();
 
       const insert = async <T extends Record<string, unknown>>(
         key: string,
@@ -531,6 +572,30 @@ export async function restoreFromSnapshot(
       );
       await insert("activityLogs", (data) =>
         tx.activityLog.createMany({ data: data as never }),
+      );
+      await insert("userPermissions", (data) =>
+        tx.userPermission.createMany({ data: data as never }),
+      );
+      await insert("userStores", (data) =>
+        tx.userStore.createMany({ data: data as never }),
+      );
+      await insert("orderTimelines", (data) =>
+        tx.orderTimeline.createMany({ data: data as never }),
+      );
+      await insert("expenseCategories", (data) =>
+        tx.expenseCategory.createMany({ data: data as never }),
+      );
+      await insert("scanEvents", (data) =>
+        tx.scanEvent.createMany({ data: data as never }),
+      );
+      await insert("scanEventItems", (data) =>
+        tx.scanEventItem.createMany({ data: data as never }),
+      );
+      await insert("customerAssignments", (data) =>
+        tx.customerAssignment.createMany({ data: data as never }),
+      );
+      await insert("userNotifications", (data) =>
+        tx.userNotification.createMany({ data: data as never }),
       );
 
       // Reset PostgreSQL serial sequences so subsequent inserts do not collide on id.
