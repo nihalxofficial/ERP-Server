@@ -1077,9 +1077,21 @@ export async function updateOrderAssignment(
     throw createAppError("Invalid assignment status.", 422);
   }
 
+  const existing = await prisma.orderAssignment.findUnique({
+    where: { id: assignmentId },
+    select: { status: true, doneAt: true },
+  });
+  if (!existing) {
+    throw createAppError("Assignment not found.", 404);
+  }
+
   const assignment = await prisma.orderAssignment.update({
     where: { id: assignmentId },
-    data: { status },
+    data: {
+      status,
+      doneAt:
+        status === "done" ? (existing.doneAt ?? new Date()) : null,
+    },
   });
 
   await recordOrderActivity(orderId, {

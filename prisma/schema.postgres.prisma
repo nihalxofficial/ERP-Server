@@ -185,6 +185,7 @@ model OrderAssignment {
   status       String   @default("pending")
   note         String?
   createdBy    String?
+  doneAt       DateTime?
   createdAt    DateTime @default(now())
   updatedAt    DateTime @updatedAt
   @@index([orderId])

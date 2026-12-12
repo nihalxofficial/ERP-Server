@@ -24,7 +24,7 @@ export interface EmployeePerformance {
   assignmentsDone: number;
   assignmentsPending: number;
   completionRate: number;
-  oldestPendingDays: number | null;
+  avgCompletionDays: number | null;
   lastAssignedAt: string | null;
 }
 
@@ -44,30 +44,44 @@ export async function getPerformance(user: {
 
   const assignments = await prisma.orderAssignment.findMany({
     where: { assigneeId: { in: ids } },
-    select: { assigneeId: true, status: true, createdAt: true },
+    select: {
+      assigneeId: true,
+      status: true,
+      createdAt: true,
+      updatedAt: true,
+      doneAt: true,
+    },
   });
-
-  const now = Date.now();
 
   return users.map((item) => {
     const userAssignments = assignments.filter(
       (assignment) => assignment.assigneeId === item.id,
     );
-    const done = userAssignments.filter(
+    const doneRows = userAssignments.filter(
       (assignment) => assignment.status === "done",
-    ).length;
-    const total = userAssignments.length;
-    const pending = userAssignments.filter(
-      (assignment) => assignment.status !== "done",
     );
-    const oldestPendingDays =
-      pending.length > 0
-        ? Math.floor(
-            (now -
-              Math.min(...pending.map((row) => row.createdAt.getTime()))) /
-              86_400_000,
-          )
+    const done = doneRows.length;
+    const total = userAssignments.length;
+
+    // Average completion time uses the real doneAt (fallback to updatedAt for
+    // legacy rows that were completed before doneAt existed).
+    const durations = doneRows
+      .map((row) => {
+        const finished = (row.doneAt ?? row.updatedAt).getTime();
+        const started = row.createdAt.getTime();
+        return finished - started;
+      })
+      .filter((ms) => ms > 0);
+    const avgCompletionDays =
+      durations.length > 0
+        ? Math.round(
+            (durations.reduce((sum, ms) => sum + ms, 0) /
+              durations.length /
+              86_400_000) *
+              10,
+          ) / 10
         : null;
+
     const lastAssignedAt =
       userAssignments.length > 0
         ? new Date(
@@ -85,7 +99,7 @@ export async function getPerformance(user: {
       assignmentsDone: done,
       assignmentsPending: total - done,
       completionRate: total > 0 ? Math.round((done / total) * 100) : 0,
-      oldestPendingDays,
+      avgCompletionDays,
       lastAssignedAt,
     };
   });
