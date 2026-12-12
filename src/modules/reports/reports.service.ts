@@ -26,6 +26,9 @@ export interface EmployeePerformance {
   completionRate: number;
   avgCompletionDays: number | null;
   lastAssignedAt: string | null;
+  customerAssignmentsTotal: number;
+  customerAssignmentsDone: number;
+  customerAssignmentsPending: number;
 }
 
 export async function getPerformance(user: {
@@ -42,16 +45,22 @@ export async function getPerformance(user: {
   const ids = users.map((item) => item.id);
   if (ids.length === 0) return [];
 
-  const assignments = await prisma.orderAssignment.findMany({
-    where: { assigneeId: { in: ids } },
-    select: {
-      assigneeId: true,
-      status: true,
-      createdAt: true,
-      updatedAt: true,
-      doneAt: true,
-    },
-  });
+  const [assignments, customerAssignments] = await Promise.all([
+    prisma.orderAssignment.findMany({
+      where: { assigneeId: { in: ids } },
+      select: {
+        assigneeId: true,
+        status: true,
+        createdAt: true,
+        updatedAt: true,
+        doneAt: true,
+      },
+    }),
+    prisma.customerAssignment.findMany({
+      where: { assigneeId: { in: ids } },
+      select: { assigneeId: true, status: true },
+    }),
+  ]);
 
   return users.map((item) => {
     const userAssignments = assignments.filter(
@@ -82,6 +91,13 @@ export async function getPerformance(user: {
           ) / 10
         : null;
 
+    const userCustomers = customerAssignments.filter(
+      (assignment) => assignment.assigneeId === item.id,
+    );
+    const customerDone = userCustomers.filter(
+      (assignment) => assignment.status === "done",
+    ).length;
+
     const lastAssignedAt =
       userAssignments.length > 0
         ? new Date(
@@ -101,6 +117,9 @@ export async function getPerformance(user: {
       completionRate: total > 0 ? Math.round((done / total) * 100) : 0,
       avgCompletionDays,
       lastAssignedAt,
+      customerAssignmentsTotal: userCustomers.length,
+      customerAssignmentsDone: customerDone,
+      customerAssignmentsPending: userCustomers.length - customerDone,
     };
   });
 }
