@@ -12,7 +12,6 @@ import {
   getSalesReport,
 } from "../../utils/woocommerce";
 import { zonedDayRange } from "../../utils/timezone";
-import { computeCashProfit } from "../../utils/ledger";
 import { getCurrentStoreId } from "../stores/stores.service";
 import { fromPaisa, toPaisa } from "../../utils/money";
 import type {
@@ -604,13 +603,10 @@ export async function getAccountsData(
   );
   const payoutsTotal = fromPaisa(payoutReceivedPaisa);
   const otherExpensesPaisa = toPaisa(Math.max(0, expensesTotal - returnCharges));
-  const cashProfitPaisa = computeCashProfit({
-    payoutReceivedPaisa,
-    walletReceivedPaisa,
-    refundsPaisa,
-    deliveredCostPaisa,
-    otherExpensesPaisa,
-  });
+  // Store-pure operating profit (accrual). Shared SteadFast payouts and courier
+  // fees are intentionally excluded; they are shown as "All stores".
+  const operatingProfitPaisa =
+    deliveredRevenuePaisa - deliveredCostPaisa - otherExpensesPaisa;
   // Receivable is what SteadFast currently owes (get_balance, already net of
   // courier charges), not delivered COD minus net payout, which would count
   // the courier charge itself as money still due.
@@ -638,7 +634,7 @@ export async function getAccountsData(
     returnCharges,
     payoutReceived: fromPaisa(payoutReceivedPaisa),
     receivable: fromPaisa(receivablePaisa),
-    netProfit: fromPaisa(cashProfitPaisa),
+    netProfit: fromPaisa(operatingProfitPaisa),
     coverage,
     monthly: monthlyRows,
     productRows: rows,
