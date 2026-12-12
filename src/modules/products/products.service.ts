@@ -6,6 +6,7 @@ import {
   syncLowStock,
 } from "../inventory/inventory.service";
 import { recordOrderTimeline } from "../orders/orderTimeline.service";
+import { getCurrentStoreId } from "../stores/stores.service";
 import { LOW_STOCK_FALLBACK } from "../../utils/product-options";
 import {
   getOrderById,
@@ -1090,8 +1091,9 @@ export async function restoreProductStocks(
 }
 
 export async function getProductCost(productId: number) {
-  return prisma.productCost.findUnique({
-    where: { productId },
+  const storeId = (await getCurrentStoreId()) ?? 0;
+  return prisma.productCost.findFirst({
+    where: { productId, storeId },
     select: { cost: true, note: true, source: true },
   });
 }
@@ -1101,9 +1103,16 @@ export async function saveProductCost(
   cost: number,
   note?: string,
 ) {
+  const storeId = (await getCurrentStoreId()) ?? 0;
   return prisma.productCost.upsert({
-    where: { productId },
+    where: { storeId_productId: { storeId, productId } },
     update: { cost, note: note ?? null, source: "manual" },
-    create: { productId, cost, note: note ?? null, source: "manual" },
+    create: {
+      storeId,
+      productId,
+      cost,
+      note: note ?? null,
+      source: "manual",
+    },
   });
 }

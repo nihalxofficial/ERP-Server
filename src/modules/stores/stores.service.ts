@@ -272,6 +272,35 @@ export interface WooStoreOption {
 }
 
 // SteadFast webhook token: store-configured first, else the env fallback.
+// The selected store for this request (context) or the active store default.
+export async function getCurrentStoreId(): Promise<number | null> {
+  const contextId = getContextStoreId();
+  if (contextId) return contextId;
+  const active = await getActiveStoreRow();
+  return active?.id ?? null;
+}
+
+// One-time migration: assign existing rows without a store to the current store.
+export async function backfillStoreIds(): Promise<void> {
+  const storeId = await getCurrentStoreId();
+  if (!storeId) return;
+  await Promise.all([
+    prisma.expense.updateMany({ where: { storeId: null }, data: { storeId } }),
+    prisma.productCost.updateMany({ where: { storeId: null }, data: { storeId } }),
+    prisma.expenseCategory.updateMany({ where: { storeId: null }, data: { storeId } }),
+    prisma.reminder.updateMany({ where: { storeId: null }, data: { storeId } }),
+    prisma.orderNote.updateMany({ where: { storeId: null }, data: { storeId } }),
+    prisma.stockLog.updateMany({ where: { storeId: null }, data: { storeId } }),
+    prisma.lowStockAlert.updateMany({ where: { storeId: null }, data: { storeId } }),
+    prisma.customerNote.updateMany({ where: { storeId: null }, data: { storeId } }),
+    prisma.courierBooking.updateMany({ where: { storeId: null }, data: { storeId } }),
+    prisma.receivedLog.updateMany({ where: { storeId: null }, data: { storeId } }),
+    prisma.scanEvent.updateMany({ where: { storeId: null }, data: { storeId } }),
+    prisma.orderTimeline.updateMany({ where: { storeId: null }, data: { storeId } }),
+    prisma.orderAssignment.updateMany({ where: { storeId: null }, data: { storeId } }),
+  ]);
+}
+
 export async function resolveSteadfastWebhookToken(): Promise<string> {
   try {
     const active = await getPrimaryStoreRow();

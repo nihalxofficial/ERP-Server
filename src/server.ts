@@ -3,6 +3,7 @@ import app from "./app";
 import { runScheduledBackupIfDue } from "./modules/backups/backups.service";
 import { reconcileCourierStatuses } from "./modules/courier/courier.service";
 import { reconcileWooOrders } from "./modules/orders/orders.service";
+import { backfillStoreIds } from "./modules/stores/stores.service";
 
 const port = Number(process.env.PORT) || 5000;
 
@@ -49,4 +50,8 @@ app.listen(port, () => {
   timer.unref();
 
   startReconcilePoller();
+
+  backfillStoreIds().catch((error) => {
+    console.error("Store id backfill failed:", error);
+  });
 });

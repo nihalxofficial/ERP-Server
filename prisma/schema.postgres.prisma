@@ -101,6 +101,7 @@ model Attendance {
 
 model Expense {
   id            Int      @id @default(autoincrement())
+  storeId       Int?
   date          DateTime
   category      String
   amount        Float
@@ -109,20 +110,25 @@ model Expense {
   note          String?
   createdBy     String?
   createdAt     DateTime @default(now())
+  @@index([storeId])
 }
 
 model ProductCost {
   id        Int      @id @default(autoincrement())
-  productId Int      @unique
+  storeId   Int?
+  productId Int
   cost      Float
   source    String   @default("manual")
   note      String?
   createdAt DateTime @default(now())
   updatedAt DateTime @updatedAt
+  @@unique([storeId, productId])
+  @@index([storeId])
 }
 
 model Reminder {
   id          Int      @id @default(autoincrement())
+  storeId     Int?
   type        String
   referenceId String?
   dueAt       DateTime
@@ -130,18 +136,22 @@ model Reminder {
   note        String?
   createdAt   DateTime @default(now())
   updatedAt   DateTime @updatedAt
+  @@index([storeId])
 }
 
 model OrderNote {
   id        Int      @id @default(autoincrement())
+  storeId   Int?
   orderId   Int
   note      String
   createdBy String?
   createdAt DateTime @default(now())
+  @@index([storeId])
 }
 
 model StockLog {
   id          Int      @id @default(autoincrement())
+  storeId     Int?
   productId   Int
   variationId Int?
   productName String?
@@ -162,6 +172,7 @@ model StockLog {
 
 model LowStockAlert {
   id          Int      @id @default(autoincrement())
+  storeId     Int?
   alertKey    String?  @unique
   productId   Int
   variationId Int?
@@ -207,6 +218,7 @@ model OrderActivity {
 
 model CustomerNote {
   id          Int      @id @default(autoincrement())
+  storeId     Int?
   customerKey String
   customerId  Int?
   customerEmail String?
@@ -221,7 +233,8 @@ model CustomerNote {
 
 model CourierBooking {
   id            Int      @id @default(autoincrement())
-  invoice       String   @unique
+  storeId       Int?
+  invoice       String
   orderId       Int?
   status        String   @default("pending")
   consignmentId String?
@@ -231,7 +244,9 @@ model CourierBooking {
   lastSyncedAt  DateTime?
   createdAt     DateTime @default(now())
   updatedAt     DateTime @updatedAt
+  @@unique([storeId, invoice])
   @@index([orderId])
+  @@index([storeId])
 }
 
 model PayoutSync {
@@ -248,6 +263,7 @@ model PayoutSync {
 
 model ReceivedLog {
   id            Int      @id @default(autoincrement())
+  storeId       Int?
   consignmentId String?  @unique
   trackingCode  String?  @unique
   invoice       String?
@@ -471,6 +487,7 @@ model OrderTimeline {
 
 model ScanEvent {
   id            Int      @id @default(autoincrement())
+  storeId       Int?
   consignmentId String?
   trackingCode  String?
   invoice       String?
@@ -496,7 +513,10 @@ model ScanEventItem {
 
 model ExpenseCategory {
   id        Int      @id @default(autoincrement())
-  name      String   @unique
+  storeId   Int?
+  name      String
   createdBy String?
   createdAt DateTime @default(now())
+  @@unique([storeId, name])
+  @@index([storeId])
 }
