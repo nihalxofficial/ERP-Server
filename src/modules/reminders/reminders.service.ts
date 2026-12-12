@@ -1,6 +1,7 @@
 import type { ReminderRecord } from "../../models";
 import { prisma } from "../../prisma";
 import { createAppError } from "../../middlewares/errorHandler";
+import { getCurrentStoreId } from "../stores/stores.service";
 
 const FINAL_STATUSES = ["done", "cancelled", "dismissed"];
 
@@ -35,7 +36,9 @@ export async function listReminders(): Promise<{
   items: ReminderRecord[];
   dbConnected: boolean;
 }> {
+  const storeId = await getCurrentStoreId();
   const rows = await prisma.reminder.findMany({
+    where: { ...(storeId ? { storeId } : {}) },
     orderBy: [{ createdAt: "desc" }, { id: "desc" }],
   });
 
@@ -56,10 +59,12 @@ export async function createReminder(input: {
   dueAt: string;
   note?: string;
 }): Promise<{ item: ReminderRecord; dbConnected: boolean }> {
+  const storeId = await getCurrentStoreId();
   const safeDueAt = parseDueAt(input.dueAt);
 
   const row = await prisma.reminder.create({
     data: {
+      storeId,
       type: input.type,
       referenceId: input.referenceId || null,
       dueAt: safeDueAt,
@@ -74,8 +79,9 @@ export async function updateReminderStatus(
   id: number,
   status: ReminderRecord["status"],
 ): Promise<{ id: number; status: ReminderRecord["status"]; dbConnected: boolean }> {
-  const existing = await prisma.reminder.findUnique({
-    where: { id },
+  const storeId = await getCurrentStoreId();
+  const existing = await prisma.reminder.findFirst({
+    where: { id, ...(storeId ? { storeId } : {}) },
     select: { status: true },
   });
   if (!existing) {
@@ -99,8 +105,9 @@ export async function updateReminderStatus(
 export async function deleteReminder(
   id: number,
 ): Promise<{ deleted: boolean; id: number; dbConnected: boolean }> {
-  const exists = await prisma.reminder.findUnique({
-    where: { id },
+  const storeId = await getCurrentStoreId();
+  const exists = await prisma.reminder.findFirst({
+    where: { id, ...(storeId ? { storeId } : {}) },
     select: { id: true },
   });
 

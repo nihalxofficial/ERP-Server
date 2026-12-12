@@ -7,7 +7,7 @@ import {
   bookSteadfastForOrder,
   listReturnRequests,
 } from "../courier/courier.service";
-import { getContextStoreId } from "../../utils/requestContext";
+import { getCurrentStoreId } from "../stores/stores.service";
 import {
   listOrderTimeline,
   recordOrderTimeline,
@@ -814,8 +814,9 @@ export async function reconcileWooOrders() {
 }
 
 export async function listOrderAssignments(orderId: number) {
+  const storeId = await getCurrentStoreId();
   return prisma.orderAssignment.findMany({
-    where: { orderId },
+    where: { orderId, ...(storeId ? { storeId } : {}) },
     orderBy: { createdAt: "desc" },
   });
 }
@@ -849,8 +850,9 @@ async function enrichAssignments(
 }
 
 export async function listMyAssignments(userId: string) {
+  const storeId = await getCurrentStoreId();
   const rows = await prisma.orderAssignment.findMany({
-    where: { assigneeId: userId },
+    where: { assigneeId: userId, ...(storeId ? { storeId } : {}) },
     orderBy: { createdAt: "desc" },
     take: 200,
   });
@@ -858,7 +860,9 @@ export async function listMyAssignments(userId: string) {
 }
 
 export async function listAllAssignments() {
+  const storeId = await getCurrentStoreId();
   const rows = await prisma.orderAssignment.findMany({
+    where: { ...(storeId ? { storeId } : {}) },
     orderBy: { createdAt: "desc" },
     take: 300,
   });
@@ -897,8 +901,10 @@ export async function getAssignmentsPage(input: {
   const range = resolveOrderRange(rangeKey, todayKey);
   const start = new Date(`${range.startDate}T00:00:00.000Z`);
 
+  const storeId = await getCurrentStoreId();
   const where: Record<string, unknown> = {
     createdAt: { gte: start },
+    ...(storeId ? { storeId } : {}),
   };
   if (input.role !== "admin") where.assigneeId = input.userId;
 
@@ -998,7 +1004,7 @@ export async function createOrderAssignment(
     return tx.orderAssignment.create({
       data: {
         orderId,
-        storeId: getContextStoreId() ?? null,
+        storeId: await getCurrentStoreId(),
         assigneeId,
         assigneeName: input.assigneeName?.trim() || null,
         note: input.note?.trim() || null,

@@ -4,6 +4,7 @@ import { createAppError } from "../../middlewares/errorHandler";
 import { prisma } from "../../prisma";
 import { serverFetch } from "../../utils/http";
 import { getOrdersPage } from "../../utils/woocommerce";
+import { getCurrentStoreId } from "../stores/stores.service";
 import type {
   CustomerDetail,
   CustomerListFilters,
@@ -303,8 +304,9 @@ export async function getCustomerDetail(
 
 export async function listCustomerNotes(rawId: string) {
   const customerKey = decodeURIComponent(rawId);
+  const storeId = await getCurrentStoreId();
   return prisma.customerNote.findMany({
-    where: { customerKey },
+    where: { customerKey, ...(storeId ? { storeId } : {}) },
     orderBy: { createdAt: "desc" },
   });
 }
@@ -314,6 +316,7 @@ export async function createCustomerNote(
   input: { note: string; createdBy?: string; createdById?: string; phone?: string },
 ) {
   const customerKey = decodeURIComponent(rawId);
+  const storeId = await getCurrentStoreId();
   const note = String(input.note ?? "").trim();
   if (!note) {
     throw createAppError("Note is required.", 422);
@@ -321,6 +324,7 @@ export async function createCustomerNote(
 
   const created = await prisma.customerNote.create({
     data: {
+      storeId,
       customerKey,
       note,
       createdBy: input.createdBy?.trim() || null,
@@ -332,8 +336,9 @@ export async function createCustomerNote(
 
 export async function deleteCustomerNote(rawId: string, noteId: number) {
   const customerKey = decodeURIComponent(rawId);
+  const storeId = await getCurrentStoreId();
   const note = await prisma.customerNote.findFirst({
-    where: { id: noteId, customerKey },
+    where: { id: noteId, customerKey, ...(storeId ? { storeId } : {}) },
   });
   if (!note) {
     throw createAppError("Note not found.", 404);
