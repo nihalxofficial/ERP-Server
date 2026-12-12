@@ -221,8 +221,40 @@ export async function getCustomersPageData(
   const page = Math.min(filters.page, totalPages);
   const start = (page - 1) * PER_PAGE;
 
+  const storeId = await getCurrentStoreId();
+  const pageCustomers = filtered.slice(start, start + PER_PAGE);
+  const customerKeys = pageCustomers.map((customer) => customer.id);
+  const assignments = customerKeys.length
+    ? await prisma.customerAssignment
+        .findMany({
+          where: {
+            customerKey: { in: customerKeys },
+            ...(storeId ? { storeId } : {}),
+          },
+          orderBy: { createdAt: "desc" },
+          select: {
+            customerKey: true,
+            assigneeName: true,
+            assigneeId: true,
+          },
+        })
+        .catch(() => [])
+    : [];
+  const assigneeByKey = new Map<string, string>();
+  for (const assignment of assignments) {
+    if (!assigneeByKey.has(assignment.customerKey)) {
+      assigneeByKey.set(
+        assignment.customerKey,
+        assignment.assigneeName || assignment.assigneeId,
+      );
+    }
+  }
+
   return {
-    customers: filtered.slice(start, start + PER_PAGE),
+    customers: pageCustomers.map((customer) => ({
+      ...customer,
+      assigneeName: assigneeByKey.get(customer.id) ?? "",
+    })),
     filters: { ...filters, page },
     page,
     perPage: PER_PAGE,
