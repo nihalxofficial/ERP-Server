@@ -24,6 +24,8 @@ export interface EmployeePerformance {
   assignmentsDone: number;
   assignmentsPending: number;
   completionRate: number;
+  oldestPendingDays: number | null;
+  lastAssignedAt: string | null;
 }
 
 export async function getPerformance(user: {
@@ -42,8 +44,10 @@ export async function getPerformance(user: {
 
   const assignments = await prisma.orderAssignment.findMany({
     where: { assigneeId: { in: ids } },
-    select: { assigneeId: true, status: true },
+    select: { assigneeId: true, status: true, createdAt: true },
   });
+
+  const now = Date.now();
 
   return users.map((item) => {
     const userAssignments = assignments.filter(
@@ -53,6 +57,25 @@ export async function getPerformance(user: {
       (assignment) => assignment.status === "done",
     ).length;
     const total = userAssignments.length;
+    const pending = userAssignments.filter(
+      (assignment) => assignment.status !== "done",
+    );
+    const oldestPendingDays =
+      pending.length > 0
+        ? Math.floor(
+            (now -
+              Math.min(...pending.map((row) => row.createdAt.getTime()))) /
+              86_400_000,
+          )
+        : null;
+    const lastAssignedAt =
+      userAssignments.length > 0
+        ? new Date(
+            Math.max(
+              ...userAssignments.map((row) => row.createdAt.getTime()),
+            ),
+          ).toISOString()
+        : null;
 
     return {
       userId: item.id,
@@ -62,6 +85,8 @@ export async function getPerformance(user: {
       assignmentsDone: done,
       assignmentsPending: total - done,
       completionRate: total > 0 ? Math.round((done / total) * 100) : 0,
+      oldestPendingDays,
+      lastAssignedAt,
     };
   });
 }
