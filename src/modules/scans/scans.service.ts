@@ -3,6 +3,7 @@ import { createAppError } from "../../middlewares/errorHandler";
 import { getSteadfastTrackingStatus } from "../../utils/steadfast";
 import { getOrderById } from "../../utils/woocommerce";
 import { restoreProductStocks } from "../products/products.service";
+import { recordOrderTimeline } from "../orders/orderTimeline.service";
 import type { DashboardRangeKey } from "../../types";
 
 const DHAKA = "+06:00";
@@ -65,6 +66,7 @@ export interface ScanResult {
   invoice: string;
   orderId: number | null;
   scannedBy: string;
+  device: string;
   scannedAt: string;
   returnStatus: string;
   parcelStatus: string;
@@ -74,6 +76,7 @@ export interface ScanResult {
 export async function scanParcel(input: {
   code: string;
   scannedBy?: string;
+  device?: string;
 }): Promise<ScanResult> {
   const code = input.code.trim();
   if (!code) throw createAppError("Scan a barcode first.", 422);
@@ -160,6 +163,7 @@ export async function scanParcel(input: {
   }
 
   const scannedBy = input.scannedBy?.trim() || "System";
+  const device = input.device?.trim() || "Manual";
   const scan = await prisma.$transaction(async (tx) => {
     const created = await tx.scanEvent.create({
       data: {
@@ -168,6 +172,7 @@ export async function scanParcel(input: {
         invoice: orderNumber,
         orderId,
         scannedBy,
+        device,
         returnStatus: tracking.returnStatus || null,
         parcelStatus: tracking.deliveryStatus || null,
       },
@@ -185,6 +190,15 @@ export async function scanParcel(input: {
     return created;
   });
 
+  await recordOrderTimeline({
+    orderId,
+    type: "tracking",
+    actor: scannedBy,
+    message: `Courier status: ${
+      tracking.returnStatus || tracking.deliveryStatus || "updated"
+    } (scanned via ${device}).`,
+  });
+
   return {
     scanId: scan.id,
     consignmentId,
@@ -192,6 +206,7 @@ export async function scanParcel(input: {
     invoice: orderNumber,
     orderId,
     scannedBy,
+    device,
     scannedAt: scan.scannedAt.toISOString(),
     returnStatus: tracking.returnStatus || "",
     parcelStatus: tracking.deliveryStatus || "",
@@ -206,6 +221,7 @@ export interface ScanHistoryRow {
   invoice: string;
   orderId: number | null;
   scannedBy: string;
+  device: string;
   returnStatus: string;
   parcelStatus: string;
   scannedAt: string;
@@ -277,6 +293,7 @@ export async function listScanHistory(input: {
       invoice: log.invoice ?? "",
       orderId: log.orderId,
       scannedBy: log.scannedBy ?? "System",
+      device: "Manual",
       returnStatus: log.stockRestored ? "restocked" : "",
       parcelStatus: "received",
       scannedAt: log.receivedAt.toISOString(),
@@ -290,6 +307,7 @@ export async function listScanHistory(input: {
     invoice: event.invoice ?? "",
     orderId: event.orderId,
     scannedBy: event.scannedBy ?? "System",
+    device: event.device ?? "",
     returnStatus: event.returnStatus ?? "",
     parcelStatus: event.parcelStatus ?? "",
     scannedAt: event.scannedAt.toISOString(),

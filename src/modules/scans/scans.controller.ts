@@ -21,6 +21,7 @@ export const scan = asyncHandler(async (req, res) => {
     await scansService.scanParcel({
       code: String(req.body?.code ?? ""),
       scannedBy: user?.name,
+      device: String(req.body?.device ?? ""),
     }),
     201,
   );

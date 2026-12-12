@@ -475,6 +475,7 @@ model ScanEvent {
   invoice       String?
   orderId       Int?
   scannedBy     String?
+  device        String?
   returnStatus  String?
   parcelStatus  String?
   scannedAt     DateTime @default(now())
