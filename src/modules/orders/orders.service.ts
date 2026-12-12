@@ -328,6 +328,7 @@ export async function getOrdersPageData(
   const isReturn = filters.status === "return";
   const specialStatus = isBooked || isResend || isReturn;
 
+  const chipStoreId = await getCurrentStoreId();
   let includeIds: number[] = [];
   if (isBooked || isResend) {
     // Booked: any order with a consignment. Resend: a "-R-" booking or a
@@ -337,6 +338,7 @@ export async function getOrdersPageData(
         .findMany({
           where: {
             orderId: { not: null },
+            ...(chipStoreId ? { storeId: chipStoreId } : {}),
             ...(isBooked
               ? { consignmentId: { not: null } }
               : { invoice: { contains: "-R-" } }),
@@ -348,7 +350,10 @@ export async function getOrdersPageData(
         .catch(() => [] as { orderId: number | null }[]),
       prisma.orderTimeline
         .findMany({
-          where: { type: isBooked ? "booking" : "resend" },
+          where: {
+            type: isBooked ? "booking" : "resend",
+            ...(chipStoreId ? { storeId: chipStoreId } : {}),
+          },
           select: { orderId: true },
           orderBy: { createdAt: "desc" },
           take: 500,
@@ -367,7 +372,10 @@ export async function getOrdersPageData(
     const [timeline, received, requestIds] = await Promise.all([
       prisma.orderTimeline
         .findMany({
-          where: { type: "return" },
+          where: {
+            type: "return",
+            ...(chipStoreId ? { storeId: chipStoreId } : {}),
+          },
           select: { orderId: true },
           orderBy: { createdAt: "desc" },
           take: 500,
@@ -375,7 +383,10 @@ export async function getOrdersPageData(
         .catch(() => [] as { orderId: number }[]),
       prisma.receivedLog
         .findMany({
-          where: { orderId: { not: null } },
+          where: {
+            orderId: { not: null },
+            ...(chipStoreId ? { storeId: chipStoreId } : {}),
+          },
           select: { orderId: true },
           orderBy: { id: "desc" },
           take: 500,

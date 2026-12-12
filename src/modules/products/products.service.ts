@@ -997,6 +997,8 @@ export async function restoreProductStocks(
     }
   };
 
+  const claimStoreId = await getCurrentStoreId();
+
   for (const invoice of orderNumbers) {
     // Claim the oldest not-yet-restocked parcel for this order, so a resent
     // parcel returned again can restock even after an earlier return did.
@@ -1004,6 +1006,7 @@ export async function restoreProductStocks(
     const existing = await prisma.receivedLog.findFirst({
       where: {
         stockRestored: false,
+        storeId: claimStoreId,
         OR: [{ invoice }, ...(orderId ? [{ orderId }] : [])],
       },
       orderBy: { id: "asc" },
@@ -1026,6 +1029,7 @@ export async function restoreProductStocks(
       await prisma.receivedLog.findFirst({
         where: {
           stockRestored: true,
+          storeId: claimStoreId,
           OR: [{ invoice }, ...(orderId ? [{ orderId }] : [])],
         },
         select: { id: true },
@@ -1036,7 +1040,7 @@ export async function restoreProductStocks(
     } else {
       const created = await prisma.receivedLog.create({
         data: {
-          storeId: await getCurrentStoreId(),
+          storeId: claimStoreId,
           invoice,
           stockRestored: true,
           note: "Manual return restock",
