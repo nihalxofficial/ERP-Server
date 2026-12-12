@@ -153,6 +153,63 @@ export async function scanParcel(input: {
     }))
     .filter((line) => line.quantity > 0);
 
+  const scannedBy = input.scannedBy?.trim() || "System";
+  const device = input.device?.trim() || "Manual";
+  const storeId = await getCurrentStoreId();
+  const dedupeKey = `${storeId ?? 0}:${
+    consignmentId || trackingCode || orderNumber
+  }`;
+
+  let scan: { id: number; scannedAt: Date } | undefined;
+  try {
+    scan = await prisma.$transaction(async (tx) => {
+      const created = await tx.scanEvent.create({
+        data: {
+          storeId,
+          dedupeKey,
+          consignmentId: consignmentId || null,
+          trackingCode: trackingCode || null,
+          invoice: orderNumber,
+          orderId,
+          scannedBy,
+          device,
+          returnStatus: tracking.returnStatus || null,
+          parcelStatus: tracking.deliveryStatus || null,
+        },
+      });
+      if (items.length > 0) {
+        await tx.scanEventItem.createMany({
+          data: items.map((item) => ({
+            scanId: created.id,
+            productId: item.productId ?? null,
+            name: item.name,
+            quantity: item.quantity,
+          })),
+        });
+      }
+      return created;
+    });
+  } catch (error) {
+    if (
+      typeof error === "object" &&
+      error !== null &&
+      "code" in error &&
+      (error as { code?: string }).code === "P2002"
+    ) {
+      throw createAppError(
+        "This parcel was already scanned. Nothing was restocked.",
+        409,
+      );
+    }
+    throw error;
+  }
+
+  if (!scan) {
+    throw createAppError("Scan failed.", 500);
+  }
+
+  // Only the scan that won the unique claim restocks, using this parcel's exact
+  // products and quantities.
   if (items.length > 0) {
     await restoreProductStocks(
       items.map((item) => ({
@@ -162,38 +219,9 @@ export async function scanParcel(input: {
         orderNumber,
         orderId,
       })),
+      { skipClaim: true },
     );
   }
-
-  const scannedBy = input.scannedBy?.trim() || "System";
-  const device = input.device?.trim() || "Manual";
-  const storeId = await getCurrentStoreId();
-  const scan = await prisma.$transaction(async (tx) => {
-    const created = await tx.scanEvent.create({
-      data: {
-        storeId,
-        consignmentId: consignmentId || null,
-        trackingCode: trackingCode || null,
-        invoice: orderNumber,
-        orderId,
-        scannedBy,
-        device,
-        returnStatus: tracking.returnStatus || null,
-        parcelStatus: tracking.deliveryStatus || null,
-      },
-    });
-    if (items.length > 0) {
-      await tx.scanEventItem.createMany({
-        data: items.map((item) => ({
-          scanId: created.id,
-          productId: item.productId ?? null,
-          name: item.name,
-          quantity: item.quantity,
-        })),
-      });
-    }
-    return created;
-  });
 
   await recordOrderTimeline({
     orderId,

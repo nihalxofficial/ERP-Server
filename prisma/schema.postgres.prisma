@@ -488,6 +488,7 @@ model OrderTimeline {
 
 model ScanEvent {
   id            Int      @id @default(autoincrement())
+  dedupeKey     String?  @unique
   storeId       Int?
   consignmentId String?
   trackingCode  String?

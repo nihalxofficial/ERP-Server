@@ -936,6 +936,7 @@ export async function restoreProductStocks(
     orderNumber?: string;
     orderId?: number;
   }>,
+  options: { skipClaim?: boolean } = {},
 ) {
   let succeeded = 0;
   let failed = 0;
@@ -999,6 +1000,7 @@ export async function restoreProductStocks(
 
   const claimStoreId = await getCurrentStoreId();
 
+  if (!options.skipClaim) {
   for (const invoice of orderNumbers) {
     // Claim the oldest not-yet-restocked parcel for this order, so a resent
     // parcel returned again can restock even after an earlier return did.
@@ -1048,6 +1050,7 @@ export async function restoreProductStocks(
       });
       claims.push({ id: created.id, created: true });
     }
+  }
   }
 
   for (const item of items) {
