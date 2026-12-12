@@ -4,7 +4,7 @@ import * as usersController from "./users.controller";
 
 const router = Router();
 
-router.get("/", requireRole("admin"), usersController.listUsers);
+router.get("/", requirePermission("viewDashboard"), usersController.listUsers);
 router.patch(
   "/:id/role",
   requireRole("admin"),

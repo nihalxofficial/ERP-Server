@@ -25,7 +25,16 @@ export const updateUserDetails = asyncHandler(async (req, res) => {
 });
 
 export const getAttendance = asyncHandler(async (req, res) => {
-  success(res, await usersService.listAttendance(req.query as Record<string, unknown>));
+  const user = (req as import("../../middlewares/auth").AuthenticatedRequest)
+    .user!;
+  const query = req.query as Record<string, unknown>;
+  success(
+    res,
+    await usersService.listAttendance({
+      ...query,
+      ...(user.role === "admin" ? {} : { userId: user.id }),
+    }),
+  );
 });
 
 export const exportAttendance = asyncHandler(async (req, res) => {
