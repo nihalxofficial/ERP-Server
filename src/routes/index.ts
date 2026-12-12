@@ -100,6 +100,6 @@ router.use("/backups", requireRole("admin"), backupsRoutes);
 router.use("/permissions", requireRole("admin"), permissionsRoutes);
 router.use("/uploads", requirePermission("manageProduct"), uploadsRoutes);
 router.use("/users", usersRoutes);
-router.use("/activity", requirePermission("viewActivity"), activityRoutes);
+router.use("/activity", requireRole("admin"), activityRoutes);
 
 export default router;
