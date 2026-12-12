@@ -124,12 +124,15 @@ async function loadOrders(
 ): Promise<{ orders: WooOrder[]; truncated: boolean }> {
   // Cash events (paid/refunded/completed) can fall in the range for an order
   // created earlier, so load by modification and filter by event date.
-  // Pages after the first are fetched in parallel so the page stays fast.
+  // Also widen to at least the last 12 months so the monthly trend is not
+  // limited to a short range (range stats are still filtered by inRange).
+  const twelveMonthsAgo = addDays(endDate, -365);
+  const fetchStart = startDate < twelveMonthsAgo ? startDate : twelveMonthsAgo;
   const first = await getOrdersPage({
     page: 1,
     perPage: PER_PAGE,
     status: "any",
-    modifiedAfter: `${startDate}T00:00:00`,
+    modifiedAfter: `${fetchStart}T00:00:00`,
   });
 
   const totalPages = Math.min(first.totalPages, MAX_ORDER_PAGES);
@@ -139,7 +142,7 @@ async function loadOrders(
         page: index + 2,
         perPage: PER_PAGE,
         status: "any",
-        modifiedAfter: `${startDate}T00:00:00`,
+        modifiedAfter: `${fetchStart}T00:00:00`,
       }).catch(() => null),
     ),
   );
@@ -381,14 +384,16 @@ export async function getAccountsData(
     value!.slice(0, 10) >= range.startDate &&
     value!.slice(0, 10) <= range.endDate;
 
-  const countedOrders = orderData.orders.filter(
-    (order) =>
-      order.status === "completed" &&
-      inRange(order.date_completed ?? order.date_created),
+  // Monthly trend spans the fetched window (~12 months); range-filtered totals
+  // below are guarded by inR so stats still match the selected range.
+  const monthlyOrders = orderData.orders.filter(
+    (order) => order.status === "completed",
   );
 
-  for (const order of countedOrders) {
-    const month = (order.date_completed ?? order.date_created).slice(0, 7);
+  for (const order of monthlyOrders) {
+    const orderDate = order.date_completed ?? order.date_created;
+    const inR = inRange(orderDate);
+    const month = orderDate.slice(0, 7);
     const monthEntry = monthly.get(month) ?? {
       orders: 0,
       revenue: 0,
@@ -431,14 +436,20 @@ export async function getAccountsData(
       const known = unitCost !== null;
       const cost = known ? unitCost * quantity : 0;
 
-      productRevenue += revenue;
       monthEntry.revenue += revenue;
+
+      if (known) {
+        monthEntry.costedRevenue += revenue;
+        monthEntry.cost += cost;
+      }
+
+      if (!inR) continue;
+
+      productRevenue += revenue;
 
       if (known) {
         costedRevenue += revenue;
         cogs += cost;
-        monthEntry.costedRevenue += revenue;
-        monthEntry.cost += cost;
       }
 
       const rowKey = itemKey || item.product_id;
