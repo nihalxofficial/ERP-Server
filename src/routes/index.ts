@@ -63,6 +63,14 @@ router.use(async (req, res, next) => {
           ? requested
           : options[0]?.id;
     } catch {
+      // Fail closed for non-admins: never fall back to an unverified store.
+      if (user.role !== "admin") {
+        res.status(403).json({
+          success: false,
+          error: "Store access could not be verified.",
+        });
+        return;
+      }
       effective = requested;
     }
   }
