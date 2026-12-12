@@ -2,6 +2,7 @@ import { getCurrencyDisplay, getSteadfastPickupAddressId } from "../../config/en
 import { createAppError } from "../../middlewares/errorHandler";
 import { getCurrentStoreId, resolveIntegrationAvailability } from "../stores/stores.service";
 import { getContextRole } from "../../utils/requestContext";
+import { notifyEvent } from "../notifications/notifications.service";
 import { prisma } from "../../prisma";
 import {
   getSteadfastBalance,
@@ -803,6 +804,14 @@ export async function createSteadfastOrder(
         entityId: String(input.orderId ?? input.invoice),
         meta: { detail: message, invoice: input.invoice },
       },
+    });
+    await notifyEvent({
+      storeId: await getCurrentStoreId(),
+      type: "booking_failed",
+      title: `Booking failed — ${input.invoice}`,
+      message,
+      link: input.orderId ? `/orders/${input.orderId}` : "/courier",
+      eventKey: `bookfail:${input.invoice}:${Date.now()}`,
     });
     throw error;
   }

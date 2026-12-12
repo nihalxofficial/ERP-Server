@@ -16,7 +16,7 @@ export const getNotifications = asyncHandler(async (req, res) => {
   const storeIds = await accessibleStoreIds(req, user.id, user.role);
   success(
     res,
-    await notificationsService.listNotifications(user.id, page, 7, storeIds),
+    await notificationsService.listNotifications(user.id, page, 10, storeIds),
   );
 });
 
