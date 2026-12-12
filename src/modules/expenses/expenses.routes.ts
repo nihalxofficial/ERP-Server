@@ -2,7 +2,7 @@ import { Router } from "express";
 import { requirePermission } from "../../middlewares/auth";
 import { validateBody } from "../../middlewares/validate";
 import * as expensesController from "./expenses.controller";
-import { createExpenseSchema } from "./expenses.validation";
+import { createExpenseSchema, createCategorySchema } from "./expenses.validation";
 
 const router = Router();
 
@@ -16,6 +16,22 @@ router.post(
   requirePermission("manageExpense"),
   validateBody(createExpenseSchema),
   expensesController.createExpense,
+);
+router.get(
+  "/categories",
+  requirePermission("viewAccounts"),
+  expensesController.getCategories,
+);
+router.post(
+  "/categories",
+  requirePermission("manageExpense"),
+  validateBody(createCategorySchema),
+  expensesController.createCategory,
+);
+router.delete(
+  "/categories/:categoryId",
+  requirePermission("deleteExpense"),
+  expensesController.deleteCategory,
 );
 router.delete(
   "/:id",

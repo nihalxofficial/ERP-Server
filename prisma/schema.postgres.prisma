@@ -492,3 +492,10 @@ model ScanEventItem {
   quantity  Int
   @@index([scanId])
 }
+
+model ExpenseCategory {
+  id        Int      @id @default(autoincrement())
+  name      String   @unique
+  createdBy String?
+  createdAt DateTime @default(now())
+}

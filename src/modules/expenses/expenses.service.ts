@@ -1,5 +1,98 @@
 import type { ExpenseRecord } from "../../models";
 import { prisma } from "../../prisma";
+import { createAppError } from "../../middlewares/errorHandler";
+
+const DEFAULT_CATEGORIES = [
+  "Rent",
+  "Salary",
+  "Utilities",
+  "Internet",
+  "Transport",
+  "Fuel",
+  "Packaging",
+  "Marketing",
+  "Software",
+  "Domain",
+  "Hosting",
+  "SSL",
+  "Email",
+  "SMS",
+  "SteadFast",
+  "Courier",
+  "Return",
+  "Refund",
+  "Bank Charge",
+  "Tax",
+  "Maintenance",
+  "Misc",
+];
+
+async function ensureCategories() {
+  await prisma.expenseCategory.createMany({
+    data: DEFAULT_CATEGORIES.map((name) => ({ name })),
+    skipDuplicates: true,
+  });
+}
+
+export async function listExpenseCategories() {
+  await ensureCategories();
+  const rows = await prisma.expenseCategory.findMany({
+    orderBy: { name: "asc" },
+  });
+  return rows.map((row) => ({
+    id: row.id,
+    name: row.name,
+    createdBy: row.createdBy,
+    createdAt: row.createdAt.toISOString(),
+  }));
+}
+
+export async function createExpenseCategory(input: {
+  name: string;
+  createdBy?: string;
+}) {
+  const name = input.name.trim();
+  if (!name) throw createAppError("Category name is required.", 422);
+  await ensureCategories();
+
+  const existing = await prisma.expenseCategory.findFirst({
+    where: { name: { equals: name, mode: "insensitive" } },
+  });
+  if (existing) {
+    return {
+      id: existing.id,
+      name: existing.name,
+      createdBy: existing.createdBy,
+      createdAt: existing.createdAt.toISOString(),
+    };
+  }
+
+  const row = await prisma.expenseCategory.create({
+    data: { name, createdBy: input.createdBy || null },
+  });
+  return {
+    id: row.id,
+    name: row.name,
+    createdBy: row.createdBy,
+    createdAt: row.createdAt.toISOString(),
+  };
+}
+
+export async function deleteExpenseCategory(id: number) {
+  const row = await prisma.expenseCategory.findUnique({ where: { id } });
+  if (!row) throw createAppError("Category not found.", 404);
+
+  const used = await prisma.expense.count({ where: { category: row.name } });
+  if (used > 0) {
+    throw createAppError(
+      "This category is used by expenses and cannot be deleted.",
+      409,
+    );
+  }
+
+  await prisma.expenseCategory.delete({ where: { id } });
+  return { deleted: true, id };
+}
 
 type ExpenseRow = {
   id: number;

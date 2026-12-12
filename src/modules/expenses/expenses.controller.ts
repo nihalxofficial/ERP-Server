@@ -26,3 +26,28 @@ export const deleteExpense = asyncHandler(async (req, res) => {
   const data = await expensesService.deleteExpense(id);
   success(res, data);
 });
+
+export const getCategories = asyncHandler(async (_req, res) => {
+  success(res, await expensesService.listExpenseCategories());
+});
+
+export const createCategory = asyncHandler(async (req, res) => {
+  const actor = (req as import("../../middlewares/auth").AuthenticatedRequest)
+    .user!;
+  success(
+    res,
+    await expensesService.createExpenseCategory({
+      name: String(req.body?.name ?? ""),
+      createdBy: actor.name,
+    }),
+    201,
+  );
+});
+
+export const deleteCategory = asyncHandler(async (req, res) => {
+  const id = Number(req.params.categoryId);
+  if (!Number.isInteger(id) || id <= 0) {
+    throw createAppError("Invalid category id.", 400);
+  }
+  success(res, await expensesService.deleteExpenseCategory(id));
+});

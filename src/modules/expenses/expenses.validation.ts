@@ -9,3 +9,7 @@ export const createExpenseSchema = z.object({
   note: z.string().trim().optional(),
   createdBy: z.string().trim().optional(),
 });
+
+export const createCategorySchema = z.object({
+  name: z.string().trim().min(1, "Category name is required."),
+});
