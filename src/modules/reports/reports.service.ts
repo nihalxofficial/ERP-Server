@@ -58,7 +58,13 @@ export async function getPerformance(user: {
     }),
     prisma.customerAssignment.findMany({
       where: { assigneeId: { in: ids } },
-      select: { assigneeId: true, status: true },
+      select: {
+        assigneeId: true,
+        status: true,
+        createdAt: true,
+        updatedAt: true,
+        doneAt: true,
+      },
     }),
   ]);
 
@@ -66,21 +72,35 @@ export async function getPerformance(user: {
     const userAssignments = assignments.filter(
       (assignment) => assignment.assigneeId === item.id,
     );
-    const doneRows = userAssignments.filter(
+    const orderDoneRows = userAssignments.filter(
       (assignment) => assignment.status === "done",
     );
-    const done = doneRows.length;
-    const total = userAssignments.length;
+    const orderDone = orderDoneRows.length;
+    const orderTotal = userAssignments.length;
 
-    // Average completion time uses the real doneAt (fallback to updatedAt for
-    // legacy rows that were completed before doneAt existed).
-    const durations = doneRows
-      .map((row) => {
-        const finished = (row.doneAt ?? row.updatedAt).getTime();
-        const started = row.createdAt.getTime();
-        return finished - started;
-      })
-      .filter((ms) => ms > 0);
+    const userCustomers = customerAssignments.filter(
+      (assignment) => assignment.assigneeId === item.id,
+    );
+    const customerDoneRows = userCustomers.filter(
+      (assignment) => assignment.status === "done",
+    );
+    const customerDone = customerDoneRows.length;
+    const customerTotal = userCustomers.length;
+
+    const total = orderTotal + customerTotal;
+    const done = orderDone + customerDone;
+
+    // Avg completion and last assigned span both order and customer tasks.
+    const durations = [
+      ...orderDoneRows.map(
+        (row) =>
+          (row.doneAt ?? row.updatedAt).getTime() - row.createdAt.getTime(),
+      ),
+      ...customerDoneRows.map(
+        (row) =>
+          (row.doneAt ?? row.updatedAt).getTime() - row.createdAt.getTime(),
+      ),
+    ].filter((ms) => ms > 0);
     const avgCompletionDays =
       durations.length > 0
         ? Math.round(
@@ -91,35 +111,28 @@ export async function getPerformance(user: {
           ) / 10
         : null;
 
-    const userCustomers = customerAssignments.filter(
-      (assignment) => assignment.assigneeId === item.id,
-    );
-    const customerDone = userCustomers.filter(
-      (assignment) => assignment.status === "done",
-    ).length;
-
+    const createdTimes = [
+      ...userAssignments.map((row) => row.createdAt.getTime()),
+      ...userCustomers.map((row) => row.createdAt.getTime()),
+    ];
     const lastAssignedAt =
-      userAssignments.length > 0
-        ? new Date(
-            Math.max(
-              ...userAssignments.map((row) => row.createdAt.getTime()),
-            ),
-          ).toISOString()
+      createdTimes.length > 0
+        ? new Date(Math.max(...createdTimes)).toISOString()
         : null;
 
     return {
       userId: item.id,
       name: item.name,
       email: item.email,
-      assignmentsTotal: total,
-      assignmentsDone: done,
-      assignmentsPending: total - done,
+      assignmentsTotal: orderTotal,
+      assignmentsDone: orderDone,
+      assignmentsPending: orderTotal - orderDone,
       completionRate: total > 0 ? Math.round((done / total) * 100) : 0,
       avgCompletionDays,
       lastAssignedAt,
-      customerAssignmentsTotal: userCustomers.length,
+      customerAssignmentsTotal: customerTotal,
       customerAssignmentsDone: customerDone,
-      customerAssignmentsPending: userCustomers.length - customerDone,
+      customerAssignmentsPending: customerTotal - customerDone,
     };
   });
 }
