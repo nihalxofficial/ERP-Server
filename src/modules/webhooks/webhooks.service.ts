@@ -169,7 +169,7 @@ export async function handleWooWebhook(
     type: "woo",
     title: `WooCommerce · ${topic.replace("order.", "")}`,
     message: `Order ${order.number ?? order.id} — status ${order.status}.`,
-    link: `/orders/${order.id}`,
+    link: topic === "order.deleted" ? "/orders" : `/orders/${order.id}`,
     eventKey: `woo:${dedupeKey}`,
   });
 

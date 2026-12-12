@@ -34,6 +34,10 @@ export const getCount = asyncHandler(async (req, res) => {
 export const markRead = asyncHandler(async (req, res) => {
   const user = (req as AuthenticatedRequest).user!;
   const id = Number(req.params.id);
+  if (!Number.isInteger(id) || id <= 0) {
+    success(res, { ok: false });
+    return;
+  }
   success(res, await notificationsService.markNotificationRead(user.id, id));
 });
 
