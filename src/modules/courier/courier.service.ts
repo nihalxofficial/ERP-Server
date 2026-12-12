@@ -1,9 +1,7 @@
 import { getCurrencyDisplay, getSteadfastPickupAddressId } from "../../config/env";
 import { createAppError } from "../../middlewares/errorHandler";
-import {
-  getCurrentStoreId,
-  resolveIntegrationAvailability,
-} from "../stores/stores.service";
+import { getCurrentStoreId, resolveIntegrationAvailability } from "../stores/stores.service";
+import { getContextRole } from "../../utils/requestContext";
 import { prisma } from "../../prisma";
 import {
   getSteadfastBalance,
@@ -313,7 +311,8 @@ async function attachWebhookStatus(
   );
   if (consignments.length === 0 && invoices.length === 0) return rows;
 
-  const storeId = await getCurrentStoreId();
+  const storeId =
+    getContextRole() === "admin" ? null : await getCurrentStoreId();
   try {
     const claims = await prisma.courierBooking.findMany({
       where: {
@@ -639,7 +638,8 @@ async function enrichReturnOrderIds(
 
 export async function listReturnRequests(page = 1) {
   const items = await enrichReturnOrderIds(await getSteadfastReturnRequests(page));
-  const storeId = await getCurrentStoreId();
+  const storeId =
+    getContextRole() === "admin" ? null : await getCurrentStoreId();
   if (!storeId || items.length === 0) return items;
 
   const invoices = Array.from(

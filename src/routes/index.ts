@@ -66,7 +66,7 @@ router.use(async (req, res, next) => {
     }
   }
 
-  runWithStore(effective, next);
+  runWithStore(effective, next, user?.role);
 });
 
 router.use(logActivity);
