@@ -13,6 +13,7 @@ import {
 } from "../../utils/woocommerce";
 import { zonedDayRange } from "../../utils/timezone";
 import { computeCashProfit } from "../../utils/ledger";
+import { getCurrentStoreId } from "../stores/stores.service";
 import { fromPaisa, toPaisa } from "../../utils/money";
 import type {
   AccountsData,
@@ -278,6 +279,7 @@ export async function getAccountsData(
   paymentsPage = 1,
 ): Promise<AccountsData> {
   const { currencySymbol } = getCurrencyDisplay();
+  const storeId = await getCurrentStoreId();
   const timeZone = getStoreTimeZone();
   const todayKey = dateKeyInTimeZone(timeZone);
   const range = resolveRange(rangeKey, todayKey);
@@ -304,9 +306,12 @@ export async function getAccountsData(
     getSteadfastBalance(),
     getSteadfastPayments(paymentsPage),
     getSteadfastParcelStates(),
-    prisma.productCost.findMany(),
+    prisma.productCost.findMany({
+      where: { ...(storeId ? { storeId } : {}) },
+    }),
     prisma.expense.findMany({
       where: {
+        ...(storeId ? { storeId } : {}),
         date: {
           gte: zonedDayRange(range.startDate).start,
           lte: zonedDayRange(range.endDate).end,
