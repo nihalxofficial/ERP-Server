@@ -1,4 +1,5 @@
 import { prisma } from "../../prisma";
+import { getCurrentStoreId } from "../stores/stores.service";
 
 const PER_PAGE = 20;
 const TYPES = ["in", "out", "adjust", "return_restock", "price"] as const;
@@ -16,7 +17,9 @@ export async function listStockMovements(query: Record<string, unknown>) {
   const pageRaw = Number(first(query.page));
   const page = Number.isFinite(pageRaw) && pageRaw > 0 ? Math.floor(pageRaw) : 1;
 
+  const storeId = await getCurrentStoreId();
   const where = {
+    ...(storeId ? { storeId } : {}),
     ...(q
       ? {
           OR: [
@@ -80,8 +83,10 @@ export async function recordStockMovement(input: {
   actorName?: string | null;
   note?: string | null;
 }) {
+  const storeId = await getCurrentStoreId();
   return prisma.stockLog.create({
     data: {
+      storeId,
       productId: input.productId,
       variationId: input.variationId ?? null,
       productName: input.productName ?? null,
@@ -107,7 +112,8 @@ export async function syncLowStock(input: {
   stock: number;
   threshold: number;
 }) {
-  const alertKey = `${input.productId}:${input.variationId ?? 0}`;
+  const storeId = await getCurrentStoreId();
+  const alertKey = `${storeId ?? 0}:${input.productId}:${input.variationId ?? 0}`;
   const key = {
     productId: input.productId,
     variationId: input.variationId ?? null,
@@ -125,6 +131,7 @@ export async function syncLowStock(input: {
       },
       create: {
         ...key,
+        storeId,
         alertKey,
         productName: input.productName,
         sku: input.sku ?? null,
@@ -147,7 +154,9 @@ export async function listLowStockAlerts(query: Record<string, unknown>) {
   const pageRaw = Number(first(query.page));
   const page = Number.isFinite(pageRaw) && pageRaw > 0 ? Math.floor(pageRaw) : 1;
 
+  const storeId = await getCurrentStoreId();
   const where = {
+    ...(storeId ? { storeId } : {}),
     ...(q
       ? {
           OR: [

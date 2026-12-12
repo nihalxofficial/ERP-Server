@@ -848,7 +848,7 @@ export async function getReturnRestockCandidates() {
   // A scanned return must appear here whatever the Woo status is, including
   // a resent parcel returned again under a new consignment.
   const pendingLogs = await prisma.receivedLog.findMany({
-    where: { stockRestored: false },
+    where: { stockRestored: false, storeId: await getCurrentStoreId() },
     orderBy: { receivedAt: "desc" },
     take: 100,
     select: { invoice: true, orderId: true },
@@ -872,7 +872,7 @@ export async function getReturnRestockCandidates() {
   const orders = [...orderById.values()];
   const orderNumbers = orders.map((order) => order.number || String(order.id));
   const logs = await prisma.receivedLog.findMany({
-    where: { invoice: { in: orderNumbers } },
+    where: { invoice: { in: orderNumbers }, storeId: await getCurrentStoreId() },
     select: { invoice: true, stockRestored: true },
   });
   const pendingInvoices = new Set(
@@ -1035,7 +1035,12 @@ export async function restoreProductStocks(
       return { succeeded: 0, failed: 0, errors: [], skipped: true };
     } else {
       const created = await prisma.receivedLog.create({
-        data: { invoice, stockRestored: true, note: "Manual return restock" },
+        data: {
+          storeId: await getCurrentStoreId(),
+          invoice,
+          stockRestored: true,
+          note: "Manual return restock",
+        },
       });
       claims.push({ id: created.id, created: true });
     }

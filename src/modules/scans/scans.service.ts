@@ -4,6 +4,7 @@ import { getSteadfastTrackingStatus } from "../../utils/steadfast";
 import { getOrderById } from "../../utils/woocommerce";
 import { restoreProductStocks } from "../products/products.service";
 import { recordOrderTimeline } from "../orders/orderTimeline.service";
+import { getCurrentStoreId } from "../stores/stores.service";
 import type { DashboardRangeKey } from "../../types";
 
 const DHAKA = "+06:00";
@@ -164,9 +165,11 @@ export async function scanParcel(input: {
 
   const scannedBy = input.scannedBy?.trim() || "System";
   const device = input.device?.trim() || "Manual";
+  const storeId = await getCurrentStoreId();
   const scan = await prisma.$transaction(async (tx) => {
     const created = await tx.scanEvent.create({
       data: {
+        storeId,
         consignmentId: consignmentId || null,
         trackingCode: trackingCode || null,
         invoice: orderNumber,
@@ -239,8 +242,12 @@ export async function listScanHistory(input: {
   const range = input.range ?? "today";
   const { start, end } = rangeBounds(range);
 
+  const storeId = await getCurrentStoreId();
   const events = await prisma.scanEvent.findMany({
-    where: { scannedAt: { gte: start, lte: end } },
+    where: {
+      scannedAt: { gte: start, lte: end },
+      ...(storeId ? { storeId } : {}),
+    },
     orderBy: { scannedAt: "desc" },
     take: 1000,
   });
@@ -273,7 +280,10 @@ export async function listScanHistory(input: {
   // Keep older received logs visible in the same history (no product lines).
   const oldLogs = await prisma.receivedLog
     .findMany({
-      where: { receivedAt: { gte: start, lte: end } },
+      where: {
+        receivedAt: { gte: start, lte: end },
+        ...(storeId ? { storeId } : {}),
+      },
       orderBy: { receivedAt: "desc" },
       take: 1000,
     })

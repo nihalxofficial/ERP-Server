@@ -187,6 +187,7 @@ export async function createReceivedLog(input: {
   const item = await prisma.$transaction(async (tx) => {
     const created = await tx.receivedLog.create({
       data: {
+        storeId: await getCurrentStoreId(),
         consignmentId,
         trackingCode,
         invoice,
