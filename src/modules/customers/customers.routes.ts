@@ -23,6 +23,11 @@ router.post(
   customersController.bulkAssignCustomers,
 );
 router.get(
+  "/assignments/page",
+  requirePermission("viewOrders"),
+  customersController.getCustomerAssignmentsPage,
+);
+router.get(
   "/assignments",
   requirePermission("viewOrders"),
   customersController.getCustomerAssignments,

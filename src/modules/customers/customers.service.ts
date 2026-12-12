@@ -492,3 +492,90 @@ export async function listCustomerAssignments(input: {
     updatedAt: row.updatedAt.toISOString(),
   }));
 }
+
+function dhakaDayStart(offsetDays = 0): Date {
+  const now = new Date();
+  const dhaka = new Date(now.getTime() + 6 * 3_600_000);
+  const base = Date.UTC(
+    dhaka.getUTCFullYear(),
+    dhaka.getUTCMonth(),
+    dhaka.getUTCDate(),
+  );
+  return new Date(base - 6 * 3_600_000 - offsetDays * 86_400_000);
+}
+
+export async function getCustomerAssignmentsPage(input: {
+  userId: string;
+  role: string;
+  q?: string;
+  status?: string;
+  sort?: string;
+  range?: string;
+  page?: number;
+  perPage?: number;
+}) {
+  const storeId = await getCurrentStoreId();
+  const perPage = Math.min(Math.max(input.perPage ?? 10, 1), 50);
+  const page = Math.max(input.page ?? 1, 1);
+  const range = input.range ?? "all";
+
+  const where: Record<string, unknown> = {
+    ...(storeId ? { storeId } : {}),
+    ...(input.role !== "admin" ? { assigneeId: input.userId } : {}),
+  };
+  if (range === "today") where.createdAt = { gte: dhakaDayStart(0) };
+  else if (range === "yesterday") {
+    where.createdAt = { gte: dhakaDayStart(1), lt: dhakaDayStart(0) };
+  } else if (range === "7days") where.createdAt = { gte: dhakaDayStart(6) };
+  else if (range === "30days") where.createdAt = { gte: dhakaDayStart(29) };
+  else if (range === "6months") where.createdAt = { gte: dhakaDayStart(182) };
+  else if (range === "1year") where.createdAt = { gte: dhakaDayStart(364) };
+
+  const base = await prisma.customerAssignment.findMany({
+    where,
+    select: { status: true },
+  });
+  const done = base.filter((row) => row.status === "done").length;
+  const stats = { total: base.length, done, pending: base.length - done };
+
+  const orderBy =
+    input.sort === "created-asc"
+      ? { createdAt: "asc" as const }
+      : input.sort === "status"
+        ? { status: "asc" as const }
+        : { createdAt: "desc" as const };
+
+  let rows = await prisma.customerAssignment.findMany({ where, orderBy });
+
+  const status = (input.status ?? "any").trim() || "any";
+  if (status !== "any") rows = rows.filter((row) => row.status === status);
+
+  const q = (input.q ?? "").trim().toLowerCase();
+  if (q) {
+    rows = rows.filter((row) =>
+      [row.customerName ?? "", row.customerKey, row.note ?? ""]
+        .join(" ")
+        .toLowerCase()
+        .includes(q),
+    );
+  }
+
+  const total = rows.length;
+  const totalPages = Math.max(1, Math.ceil(total / perPage));
+  const paged = rows.slice((page - 1) * perPage, page * perPage);
+
+  return {
+    rows: paged.map((row) => ({
+      ...row,
+      doneAt: row.doneAt ? row.doneAt.toISOString() : null,
+      createdAt: row.createdAt.toISOString(),
+      updatedAt: row.updatedAt.toISOString(),
+    })),
+    page,
+    perPage,
+    totalPages,
+    totalResults: total,
+    stats,
+    filters: { q: input.q ?? "", status, sort: input.sort ?? "created-desc", range },
+  };
+}

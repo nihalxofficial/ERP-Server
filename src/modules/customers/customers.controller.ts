@@ -90,3 +90,22 @@ export const updateCustomerAssignment = asyncHandler(async (req, res) => {
     }),
   );
 });
+
+export const getCustomerAssignmentsPage = asyncHandler(async (req, res) => {
+  const actor = (req as import("../../middlewares/auth").AuthenticatedRequest)
+    .user!;
+  const query = req.query;
+  success(
+    res,
+    await customersService.getCustomerAssignmentsPage({
+      userId: actor.id,
+      role: actor.role,
+      q: typeof query.q === "string" ? query.q : "",
+      status: typeof query.status === "string" ? query.status : "any",
+      sort: typeof query.sort === "string" ? query.sort : "created-desc",
+      range: typeof query.range === "string" ? query.range : "all",
+      page: Number(query.page) || 1,
+      perPage: Number(query.perPage) || 10,
+    }),
+  );
+});
