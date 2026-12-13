@@ -115,9 +115,12 @@ export async function scanParcel(input: {
       select: { orderId: true },
     })
     .catch(() => null);
+  const plainInvoice = invoice
+    .replace(/^S\d+-/, "")
+    .split("-R-")[0];
   const orderId =
     booking?.orderId ??
-    (invoice && /^\d+$/.test(invoice) ? Number(invoice) : null);
+    (/^\d+$/.test(plainInvoice) ? Number(plainInvoice) : null);
   if (!orderId) {
     throw createAppError("No ERP order is linked to this parcel.", 404);
   }
