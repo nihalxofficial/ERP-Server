@@ -933,24 +933,19 @@ export async function disconnectSteadfast(id: number, clearCredentials = false) 
   return mapStore(updated);
 }
 
-// Runtime credential resolvers used by WooCommerce/SteadFast clients and domain services.
+// WordPress uploads must use the WordPress account saved on the selected store.
+// No env fallback: otherwise an image could land in a different store's media.
 export async function resolveWordpressCredentials(): Promise<{
   username: string;
   password: string;
 }> {
-  const envUsername = process.env.WORDPRESS_USERNAME?.trim() ?? "";
-  const envPassword = process.env.WORDPRESS_APPLICATION_PASSWORD?.trim() ?? "";
+  const row = await getSelectedStoreRow();
+  const woo = row?.woocommerce[0];
 
-  try {
-    const row = await getSelectedStoreRow();
-    const woo = row?.woocommerce[0];
-    return {
-      username: woo?.wordpressUsername?.trim() || envUsername,
-      password: decryptSecret(woo?.wordpressApplicationPassword) || envPassword,
-    };
-  } catch {
-    return { username: envUsername, password: envPassword };
-  }
+  return {
+    username: woo?.wordpressUsername?.trim() ?? "",
+    password: decryptSecret(woo?.wordpressApplicationPassword),
+  };
 }
 
 export async function resolveWooCommerceConfig(): Promise<WooCommerceConfig> {
