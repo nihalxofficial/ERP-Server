@@ -72,9 +72,10 @@ async function withOrderBookingLock<T>(
   orderId: number,
   fn: () => Promise<T>,
 ): Promise<T> {
+  const storeId = (await getCurrentStoreId()) ?? 0;
   return prisma.$transaction(
     async (tx) => {
-      await tx.$executeRaw`SELECT pg_advisory_xact_lock(hashtext(${`courier-order:${orderId}`}))`;
+      await tx.$executeRaw`SELECT pg_advisory_xact_lock(hashtext(${`courier-order:${storeId}:${orderId}`}))`;
       return fn();
     },
     { timeout: 60_000 },
@@ -795,6 +796,7 @@ export async function createSteadfastOrder(
     const active = await prisma.courierBooking.findFirst({
       where: {
         orderId: input.orderId,
+        storeId: bookingStoreId,
         invoice: { not: input.invoice },
         status: { notIn: ["superseded", "failed"] },
       },
@@ -934,18 +936,17 @@ async function resendSteadfastOrderLocked(
     throw createAppError("Order ID is required to resend a parcel.", 422);
   }
 
+  const bookingStoreId = (await getCurrentStoreId()) ?? 0;
   const conditions: Array<Record<string, unknown>> = [
-    { orderId: input.orderId },
+    { orderId: input.orderId, storeId: bookingStoreId },
   ];
   if (input.originalInvoice?.trim()) {
     const original = input.originalInvoice.trim();
     conditions.push({
+      storeId: bookingStoreId,
       invoice: {
         in: Array.from(
-          new Set([
-            original,
-            storeInvoice(await getCurrentStoreId(), original),
-          ]),
+          new Set([original, storeInvoice(bookingStoreId, original)]),
         ),
       },
     });
@@ -1039,6 +1040,7 @@ async function resendSteadfastOrderLocked(
       await prisma.courierBooking.updateMany({
         where: {
           orderId: input.orderId,
+          storeId: bookingStoreId,
           status: { notIn: ["superseded", "failed"] },
         },
         data: { status: "superseded" },
@@ -1221,6 +1223,7 @@ export async function createSteadfastBulkOrders(
     ? await prisma.courierBooking.findMany({
         where: {
           orderId: { in: orderIds },
+          storeId: bookingStoreId,
           status: { notIn: ["superseded", "failed"] },
         },
         select: { orderId: true, consignmentId: true },
