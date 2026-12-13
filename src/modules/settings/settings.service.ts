@@ -3,35 +3,74 @@ import {
   getStoreTimeZone,
   isSteadfastAutoBookEnabled,
 } from "../../config/env";
+import { prisma } from "../../prisma";
 import type { SettingRecord } from "../../models";
+
+const GENERAL_DEFAULTS: Record<string, string> = {
+  appName: "Commerce ERP",
+  slogan: "Operations Suite",
+  phone: "",
+  email: "",
+  address: "",
+  copyright: "© 2026 Commerce ERP",
+  description:
+    "Commerce ERP dashboard for orders, delivery, and operations.",
+};
 
 export async function getSettings(): Promise<{
   settings: Record<string, string>;
   dbConnected: boolean;
 }> {
   const { currency, currencySymbol } = getCurrencyDisplay();
-  const defaults: Record<string, string> = {
-    currency,
-    currencySymbol,
-    timeZone: getStoreTimeZone(),
-    steadfastAutoBook: String(isSteadfastAutoBookEnabled()),
-  };
 
-  // TODO (PostgreSQL): Query `SELECT key, value FROM erp_settings` and merge with defaults
-  return { settings: defaults, dbConnected: false };
+  let stored: Record<string, string> = {};
+  let dbConnected = true;
+  try {
+    const rows = await prisma.setting.findMany();
+    stored = Object.fromEntries(rows.map((row) => [row.key, row.value]));
+  } catch {
+    dbConnected = false;
+  }
+
+  return {
+    settings: {
+      ...GENERAL_DEFAULTS,
+      currency,
+      currencySymbol,
+      timeZone: getStoreTimeZone(),
+      steadfastAutoBook: String(isSteadfastAutoBookEnabled()),
+      ...stored,
+    },
+    dbConnected,
+  };
 }
 
 export async function updateSettings(
   settings: Record<string, string>,
 ): Promise<{ updated: SettingRecord[]; dbConnected: boolean }> {
-  const now = new Date().toISOString();
-  // TODO (PostgreSQL): Upsert rows into `erp_settings (key, value, updated_at)`
-  const updated: SettingRecord[] = Object.entries(settings).map(
-    ([key, value]) => ({
-      key,
-      value,
-      updated_at: now,
-    }),
+  const entries = Object.entries(settings).filter(
+    ([, value]) => typeof value === "string",
   );
-  return { updated, dbConnected: false };
+
+  if (entries.length > 0) {
+    await prisma.$transaction(
+      entries.map(([key, value]) =>
+        prisma.setting.upsert({
+          where: { key },
+          update: { value },
+          create: { key, value },
+        }),
+      ),
+    );
+  }
+
+  const rows = await prisma.setting.findMany();
+  return {
+    updated: rows.map((row) => ({
+      key: row.key,
+      value: row.value,
+      updated_at: row.updatedAt.toISOString(),
+    })),
+    dbConnected: true,
+  };
 }
