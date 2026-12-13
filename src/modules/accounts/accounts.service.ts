@@ -122,7 +122,7 @@ function monthLabel(key: string): string {
 async function loadOrders(
   startDate: string,
   endDate: string,
-): Promise<{ orders: WooOrder[]; truncated: boolean }> {
+): Promise<{ orders: WooOrder[]; truncated: boolean; failedPages: number }> {
   // Cash events (paid/refunded/completed) can fall in the range for an order
   // created earlier, so load by modification and filter by event date.
   // Also widen to at least the last 12 months so the monthly trend is not
@@ -153,8 +153,9 @@ async function loadOrders(
     ...rest.flatMap((result) => result?.orders ?? []),
   ];
   const truncated = first.total > MAX_ORDER_PAGES * PER_PAGE;
+  const failedPages = rest.filter((result) => result === null).length;
 
-  return { orders, truncated };
+  return { orders, truncated, failedPages };
 }
 
 function mapPayouts(
@@ -368,9 +369,27 @@ export async function getAccountsData(
   const orderData =
     ordersResult.status === "fulfilled"
       ? ordersResult.value
-      : { orders: [], truncated: false };
+      : { orders: [], truncated: false, failedPages: 0 };
+  if (orderData.failedPages > 0) {
+    warnings.push(
+      `Some WooCommerce order pages could not be loaded (${orderData.failedPages}); profit may be understated.`,
+    );
+  }
+  if (orderData.truncated) {
+    warnings.push(
+      `Only the newest ${MAX_ORDER_PAGES * PER_PAGE} orders were loaded; older orders are excluded, so profit may be understated. Use a shorter range.`,
+    );
+  }
   const products =
-    productsResult.status === "fulfilled" ? productsResult.value : [];
+    productsResult.status === "fulfilled" ? productsResult.value.products : [];
+  if (
+    productsResult.status === "fulfilled" &&
+    productsResult.value.failedPages > 0
+  ) {
+    warnings.push(
+      `Some WooCommerce product pages could not be loaded (${productsResult.value.failedPages}); product costs may be incomplete.`,
+    );
+  }
   const balance =
     balanceResult.status === "fulfilled" ? balanceResult.value : null;
   const payments =

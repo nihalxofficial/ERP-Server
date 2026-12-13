@@ -911,7 +911,7 @@ export async function getWooRangeSnapshot(
   const timeZone = availability.timeZone;
   const todayKey = dateKeyInTimeZone(timeZone);
   const range = resolveRange(rangeKey, todayKey);
-  const orders = await getRecentOrders(range.startDate, WOO_ORDER_PAGES);
+  const { orders } = await getRecentOrders(range.startDate, WOO_ORDER_PAGES);
   const topProducts = buildTopProducts(orders, range.startDate);
   const recentOrders = buildRecentOrders(orders, range.startDate, timeZone);
   const topCustomers = buildTopCustomers(orders, range.startDate);
@@ -994,8 +994,28 @@ export async function getDashboardData(
       monthlyResult.status === "fulfilled" ? monthlyResult.value : null;
     allTimeReport =
       allTimeResult.status === "fulfilled" ? allTimeResult.value : null;
-    orders = ordersResult.status === "fulfilled" ? ordersResult.value : null;
-    products = productsResult.status === "fulfilled" ? productsResult.value : [];
+    orders =
+      ordersResult.status === "fulfilled" ? ordersResult.value.orders : null;
+    products =
+      productsResult.status === "fulfilled"
+        ? productsResult.value.products
+        : [];
+    if (
+      ordersResult.status === "fulfilled" &&
+      ordersResult.value.truncated
+    ) {
+      warnings.push(
+        "WOO orders: only the newest orders were loaded; older orders in this range are excluded.",
+      );
+    }
+    if (
+      productsResult.status === "fulfilled" &&
+      productsResult.value.failedPages > 0
+    ) {
+      warnings.push(
+        `WOO products: ${productsResult.value.failedPages} product page(s) could not be loaded; stock/cost data may be incomplete.`,
+      );
+    }
 
     if (totalsResult.status === "rejected") {
       warnings.push(`WOO order totals: ${errorMessage(totalsResult.reason)}`);

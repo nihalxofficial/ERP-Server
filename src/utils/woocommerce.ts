@@ -129,7 +129,7 @@ export async function getSalesReport(
 export async function getRecentOrders(
   afterDate: string,
   maxPages = 5,
-): Promise<WooOrder[]> {
+): Promise<{ orders: WooOrder[]; truncated: boolean }> {
   const config = await resolveWooCommerceConfig();
   const perPage = 100;
   const orders: WooOrder[] = [];
@@ -149,13 +149,16 @@ export async function getRecentOrders(
     );
 
     orders.push(...data);
-    if (data.length < perPage) break;
+    if (data.length < perPage) return { orders, truncated: false };
   }
 
-  return orders;
+  // Every fetched page was full, so older orders may exist beyond the cap.
+  return { orders, truncated: true };
 }
 
-export async function getProducts(maxPages = 5): Promise<WooProduct[]> {
+export async function getProducts(
+  maxPages = 5,
+): Promise<{ products: WooProduct[]; failedPages: number }> {
   const config = await resolveWooCommerceConfig();
   const perPage = 100;
 
@@ -172,14 +175,19 @@ export async function getProducts(maxPages = 5): Promise<WooProduct[]> {
   };
 
   const first = await fetchPage(1);
-  if (first.length < perPage || maxPages <= 1) return first;
+  if (first.length < perPage || maxPages <= 1) {
+    return { products: first, failedPages: 0 };
+  }
 
-  const rest = await Promise.all(
-    Array.from({ length: maxPages - 1 }, (_, index) =>
-      fetchPage(index + 2).catch(() => [] as WooProduct[]),
-    ),
+  const rest = await Promise.allSettled(
+    Array.from({ length: maxPages - 1 }, (_, index) => fetchPage(index + 2)),
   );
-  return [...first, ...rest.flat()];
+  const failedPages = rest.filter((r) => r.status === "rejected").length;
+  const products = [
+    ...first,
+    ...rest.flatMap((r) => (r.status === "fulfilled" ? r.value : [])),
+  ];
+  return { products, failedPages };
 }
 
 export async function getProductsPage(options: {
