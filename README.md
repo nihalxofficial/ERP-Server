@@ -99,3 +99,14 @@ npm run dev
 npm run build
 npm start
 ```
+
+## Current behavior (2026-12-13)
+
+- **Per-user permissions** (`UserPermission`); roles no longer grant permissions. `employees.view`, `employees.manage`, `settings.view` removed. Employees can list employees (admin does CRUD), change their own password, and see their own Tasks/Attendance. Admin routes (stores, backups, activity, user permissions) are role-gated.
+- **Multi-store:** all Woo data/actions are scoped by the request's selected store (`x-woo-store` -> AsyncLocalStorage). Non-admin with no store context is rejected (fail-closed). Store-scoped tables include expenses, product costs, notes, reminders, stock logs, courier bookings, received logs, scans, timeline, assignments and activity.
+- **One shared SteadFast account** for all Woo stores: payouts, balance and courier stats are account-level ("All stores"); no per-store payout split (SteadFast has no such endpoint). Employee courier views are store-filtered by claim.
+- **Accounts:** per-store revenue/COGS/expenses/costs; Net Profit is store-pure accrual excluding shared SteadFast payouts/courier fees. Refunds are recorded only via Expenses; the `/orders/:id/refund` route and `refundOrder` service were removed.
+- **Scan:** unique per-consignment `dedupeKey`; one successful scan restocks exact product/variation quantities; duplicate scans blocked; restock uses `skipClaim` from scan.
+- **Notifications:** `UserNotification` with `(userId, eventKey)` dedupe from Woo/SteadFast webhooks, order assignment, booking failures and new SteadFast payouts; shared items to admins.
+- **Backups** include permission, timeline, scan, notification, assignment and expense-category tables; restore clears sessions and restores the rest.
+- **Sync:** internal reconcile poller (`RECONCILE_INTERVAL_MINUTES`) plus a Vercel daily cron route.
