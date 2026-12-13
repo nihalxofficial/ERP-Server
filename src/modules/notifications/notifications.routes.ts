@@ -1,4 +1,4 @@
-import { Router } from "express";
+﻿import { Router } from "express";
 import { requirePermission } from "../../middlewares/auth";
 import * as notificationsController from "./notifications.controller";
 
@@ -6,22 +6,22 @@ const router = Router();
 
 router.get(
   "/",
-  requirePermission("viewDashboard"),
+  requirePermission("notifications.view"),
   notificationsController.getNotifications,
 );
 router.get(
   "/count",
-  requirePermission("viewDashboard"),
+  requirePermission("notifications.view"),
   notificationsController.getCount,
 );
 router.patch(
   "/:id/read",
-  requirePermission("viewDashboard"),
+  requirePermission("notifications.view"),
   notificationsController.markRead,
 );
 router.post(
   "/read-all",
-  requirePermission("viewDashboard"),
+  requirePermission("notifications.view"),
   notificationsController.markAllRead,
 );
 

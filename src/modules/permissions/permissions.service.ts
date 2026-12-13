@@ -102,9 +102,13 @@ function emptyValues(): Record<string, boolean> {
   return Object.fromEntries(NEW_KEYS.map((key) => [key, false]));
 }
 
+function allTrueValues(): Record<string, boolean> {
+  return Object.fromEntries(NEW_KEYS.map((key) => [key, true]));
+}
+
 async function deriveValuesFromRole(role: string): Promise<Record<string, boolean>> {
   if (role === "admin") {
-    return Object.fromEntries(NEW_KEYS.map((key) => [key, true]));
+    return allTrueValues();
   }
 
   const values = emptyValues();
@@ -153,6 +157,11 @@ export async function getUserPermissions(
   userId: string,
   role = "employee",
 ): Promise<Record<string, boolean>> {
+  // Admins are always fully authorized. Permission rows only tune employees.
+  if (role === "admin") {
+    return allTrueValues();
+  }
+
   const cached = cache.get(userId);
   if (cached && cached.expires > Date.now()) return cached.values;
 
@@ -243,7 +252,7 @@ export async function listUsersPermissions() {
       role: user.role,
       status: user.status,
       lastLoginAt: user.lastLoginAt ? user.lastLoginAt.toISOString() : null,
-      values: toValues(byUser.get(user.id) ?? []),
+      values: user.role === "admin" ? allTrueValues() : toValues(byUser.get(user.id) ?? []),
       storeIds: storeIdsByUser.get(user.id) ?? [],
     })),
   };
@@ -258,19 +267,23 @@ export async function updateUserPermissions(
   const user = await prisma.user.findUnique({ where: { id: userId } });
   if (!user) throw createAppError("User not found.", 404);
 
-  const changed = NEW_KEYS.filter(
-    (key) => typeof values[key] === "boolean",
-  );
+  const isAdmin = user.role === "admin";
+  // Admin access is immutable: a request cannot revoke any admin permission.
+  const changed = isAdmin
+    ? []
+    : NEW_KEYS.filter((key) => typeof values[key] === "boolean");
 
-  await prisma.$transaction(
-    changed.map((key) =>
-      prisma.userPermission.upsert({
-        where: { userId_permission: { userId, permission: key } },
-        update: { allowed: values[key] },
-        create: { userId, permission: key, allowed: values[key] },
-      }),
-    ),
-  );
+  if (changed.length > 0) {
+    await prisma.$transaction(
+      changed.map((key) =>
+        prisma.userPermission.upsert({
+          where: { userId_permission: { userId, permission: key } },
+          update: { allowed: values[key] },
+          create: { userId, permission: key, allowed: values[key] },
+        }),
+      ),
+    );
+  }
 
   if (Array.isArray(storeIds)) {
     const valid = await prisma.store.findMany({
@@ -317,7 +330,7 @@ export async function updateUserPermissions(
   ]);
   return {
     userId,
-    values: toValues(rows),
+    values: isAdmin ? allTrueValues() : toValues(rows),
     storeIds: storeRows.map((row) => row.storeId),
   };
 }

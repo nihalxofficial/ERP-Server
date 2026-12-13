@@ -102,6 +102,7 @@ npm start
 
 ## Current behavior (2026-12-13)
 
+- **Dashboard access:** the `/dashboard` route is open to admin and employee (`viewDashboard` removed). Admin always gets every permission, even if `UserPermission` rows say otherwise; `updateUserPermissions` ignores changes for an admin target. Notifications use `notifications.view`.
 - **Settings:** `GET /settings` and `PATCH /settings` (admin) persist the General keys (`appName`, `slogan`, `phone`, `email`, `address`, `copyright`, `description`) in the `Setting` table; the currency endpoint remains open to signed-in admins/employees.
 - **Pending parcels:** SteadFast exposes no `pending` state; pending rows are `delivery_processing` parcels whose `delivery_status` is `pending`. `GET /courier?filter=pending` reads those live pages, and the orders filter `steadfast_pending` maps their invoices through `CourierBooking` rows to Woo order ids (directly-booked parcels without a claim are omitted).
 - **Per-user permissions** (`UserPermission`); roles no longer grant permissions. `employees.view`, `employees.manage`, `settings.view` removed. Employees can list employees (admin does CRUD), change their own password, and see their own Tasks/Attendance. Admin routes (stores, backups, activity, user permissions) are role-gated.
