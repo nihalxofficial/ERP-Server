@@ -4,7 +4,7 @@ import * as usersController from "./users.controller";
 
 const router = Router();
 
-router.get("/", requirePermission("viewDashboard"), usersController.listUsers);
+router.get("/", usersController.listUsers);
 router.patch(
   "/:id/role",
   requireRole("admin"),
@@ -16,46 +16,22 @@ router.patch(
   usersController.updateUserDetails,
 );
 
-router.get(
-  "/attendance",
-  requirePermission("viewDashboard"),
-  usersController.getAttendance,
-);
+router.get("/attendance", usersController.getAttendance);
 router.get(
   "/assignable",
   requirePermission("viewOrders"),
   usersController.getAssignableEmployees,
 );
-router.get(
-  "/attendance/export",
-  requirePermission("viewDashboard"),
-  usersController.exportAttendance,
-);
-router.post(
-  "/attendance/check-in",
-  requirePermission("viewDashboard"),
-  usersController.createCheckIn,
-);
-router.post(
-  "/attendance/check-out",
-  requirePermission("viewDashboard"),
-  usersController.createCheckOut,
-);
+router.get("/attendance/export", usersController.exportAttendance);
+router.post("/attendance/check-in", usersController.createCheckIn);
+router.post("/attendance/check-out", usersController.createCheckOut);
 
-router.get(
-  "/tasks",
-  requirePermission("viewDashboard"),
-  usersController.getTasks,
-);
+router.get("/tasks", usersController.getTasks);
 router.post(
   "/tasks",
   requireRole("admin"),
   usersController.createTask,
 );
-router.patch(
-  "/tasks/:id/status",
-  requirePermission("viewDashboard"),
-  usersController.updateTask,
-);
+router.patch("/tasks/:id/status", usersController.updateTask);
 
 export default router;

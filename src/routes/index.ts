@@ -80,11 +80,7 @@ router.use(async (req, res, next) => {
 
 router.use(logActivity);
 
-router.use(
-  "/dashboard",
-  requirePermission("viewDashboard"),
-  dashboardRoutes,
-);
+router.use("/dashboard", dashboardRoutes);
 router.use("/orders", ordersRoutes);
 router.use("/products", productsRoutes);
 router.use("/customers", customersRoutes);

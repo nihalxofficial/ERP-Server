@@ -1,5 +1,5 @@
 import { Router } from "express";
-import { requirePermission, requireRole } from "../../middlewares/auth";
+import { requireRole } from "../../middlewares/auth";
 import { validateBody } from "../../middlewares/validate";
 import * as settingsController from "./settings.controller";
 import { updateSettingsSchema } from "./settings.validation";
@@ -11,11 +11,7 @@ router.get(
   requireRole("admin"),
   settingsController.getSettings,
 );
-router.get(
-  "/currency",
-  requirePermission("viewDashboard"),
-  settingsController.getCurrency,
-);
+router.get("/currency", settingsController.getCurrency);
 router.patch(
   "/",
   requireRole("admin"),

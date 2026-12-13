@@ -26,7 +26,6 @@ const NEW_KEYS: string[] = PERMISSIONS.map((permission) => permission.key);
 
 // Legacy route/page keys still used across the app, mapped onto the new keys.
 const LEGACY_MAP: Record<string, string> = {
-  viewDashboard: "orders.view",
   viewOrders: "orders.view",
   manageOrder: "orders.edit",
   bulkManage: "orders.edit",
@@ -62,7 +61,7 @@ const LEGACY_MAP: Record<string, string> = {
 
 // New key -> legacy keys it replaces (used to derive defaults from old roles).
 const NEW_TO_LEGACY: Record<string, string[]> = {
-  "orders.view": ["viewOrders", "viewDashboard"],
+  "orders.view": ["viewOrders"],
   "orders.edit": ["manageOrder", "bulkManage", "bulkDelete"],
   "orders.book": ["bookParcel"],
   "courier.view": [
@@ -91,7 +90,7 @@ const NEW_TO_LEGACY: Record<string, string[]> = {
   "stores.manage": ["manageStore"],
   "backup.manage": ["manageBackup"],
   "reports.view": ["viewReports"],
-  "notifications.view": ["viewDashboard"],
+  "notifications.view": ["viewOrders"],
 };
 
 export function resolvePermissionKey(key: string): string {
