@@ -1,6 +1,7 @@
 import type { NextFunction, Request, Response } from "express";
 import type { AuthenticatedRequest } from "./auth";
 import { prisma } from "../prisma";
+import { getContextStoreId } from "../utils/requestContext";
 
 const WRITE_METHODS = new Set(["POST", "PUT", "PATCH", "DELETE"]);
 
@@ -329,6 +330,7 @@ export function logActivity(
     void prisma.activityLog
       .create({
         data: {
+          storeId: getContextStoreId() ?? null,
           actor: user.name,
           actorId: user.id,
           actorRole: user.role,
