@@ -13,6 +13,7 @@ import {
 } from "../../utils/woocommerce";
 import { zonedDayRange } from "../../utils/timezone";
 import { getCurrentStoreId } from "../stores/stores.service";
+import { notifyEvent } from "../notifications/notifications.service";
 import { fromPaisa, toPaisa } from "../../utils/money";
 import type {
   AccountsData,
@@ -227,6 +228,13 @@ export async function syncPayouts(force = false): Promise<number> {
     })
     .filter((row): row is NonNullable<typeof row> => row !== null);
 
+  const known = await prisma.payoutSync.findMany({
+    where: { paymentId: { in: rows.map((row) => row.paymentId) } },
+    select: { paymentId: true },
+  });
+  const knownIds = new Set(known.map((row) => row.paymentId));
+  const newRows = rows.filter((row) => !knownIds.has(row.paymentId));
+
   for (let i = 0; i < rows.length; i += 20) {
     await Promise.all(
       rows.slice(i, i + 20).map((row) =>
@@ -237,6 +245,21 @@ export async function syncPayouts(force = false): Promise<number> {
         }),
       ),
     );
+  }
+
+  // Notify once per newly-seen payout (shared SteadFast account → admins).
+  const { currencySymbol } = getCurrencyDisplay();
+  for (const row of newRows) {
+    await notifyEvent({
+      storeId: null,
+      type: "payout",
+      title: "Payout received",
+      message: `${currencySymbol}${fromPaisa(
+        row.amountPaisa,
+      )} · ${row.method || "—"} · ${row.paymentId}`,
+      link: "/accounts/settlements",
+      eventKey: `payout:${row.paymentId}`,
+    });
   }
 
   return rows.length;
