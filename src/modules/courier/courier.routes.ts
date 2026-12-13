@@ -67,7 +67,7 @@ router.post(
 );
 router.post(
   "/book-orders",
-  requirePermission("bookParcel"),
+  requirePermission("orders.book"),
   courierController.bookOrders,
 );
 router.post(

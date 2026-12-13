@@ -4,20 +4,76 @@ import { listWooStores } from "../stores/stores.service";
 
 // Canonical per-user permission keys (Phase 1 foundation).
 export const PERMISSIONS = [
-  { key: "orders.view", label: "View Orders" },
-  { key: "orders.edit", label: "Edit Orders" },
-  { key: "orders.book", label: "Book Orders" },
-  { key: "courier.view", label: "View Courier" },
-  { key: "courier.book", label: "Book Parcel" },
-  { key: "courier.resend", label: "Resend Parcel" },
-  { key: "products.view", label: "View Products" },
-  { key: "products.edit", label: "Edit Products" },
-  { key: "accounts.view", label: "View Accounts" },
-  { key: "accounts.edit", label: "Edit Accounts" },
-  { key: "stores.manage", label: "Manage Stores" },
-  { key: "backup.manage", label: "Manage Backups" },
-  { key: "reports.view", label: "View Reports" },
-  { key: "notifications.view", label: "View Notifications" },
+  {
+    key: "orders.view",
+    label: "View Orders",
+    description: "Orders and customers lists, details, notes, timeline and assignments.",
+  },
+  {
+    key: "orders.edit",
+    label: "Edit Orders",
+    description: "Edit order details/customer note, status, bulk update, notes and assignments. Orders cannot be deleted.",
+  },
+  {
+    key: "orders.book",
+    label: "Book Orders",
+    description: "Bulk Book Selected from the Orders page.",
+  },
+  {
+    key: "courier.view",
+    label: "View Courier",
+    description: "Bookings, tracking, return requests, pickups, reminders and barcode scan.",
+  },
+  {
+    key: "courier.book",
+    label: "Book Parcel",
+    description: "Create a parcel from Courier -> Add Booking.",
+  },
+  {
+    key: "courier.resend",
+    label: "Resend Parcel",
+    description: "Order Edit & Resend creates a new consignment.",
+  },
+  {
+    key: "products.view",
+    label: "View Products",
+    description: "Products, categories, stock views, low/out-of-stock and product history.",
+  },
+  {
+    key: "products.edit",
+    label: "Edit Products",
+    description: "Add/edit/delete products, variations and categories, stock adjustments and return restock.",
+  },
+  {
+    key: "accounts.view",
+    label: "View Accounts",
+    description: "Accounts overview, revenue, profit, settlements and expenses.",
+  },
+  {
+    key: "accounts.edit",
+    label: "Edit Accounts",
+    description: "Add/delete expenses and set product costs.",
+  },
+  {
+    key: "stores.manage",
+    label: "Manage Stores",
+    description: "Settings -> Stores credentials and connection tests (admin role required).",
+  },
+  {
+    key: "backup.manage",
+    label: "Manage Backups",
+    description: "Create/download/restore backups and schedule (admin role required).",
+  },
+  {
+    key: "reports.view",
+    label: "View Reports",
+    description: "Reports page, performance tables and CSV export.",
+  },
+  {
+    key: "notifications.view",
+    label: "View Notifications",
+    description: "Notification bell, unread count and mark read.",
+  },
 ] as const;
 
 export type PermissionKey = string;
