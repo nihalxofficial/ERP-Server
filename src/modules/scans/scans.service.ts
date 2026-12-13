@@ -74,6 +74,15 @@ export interface ScanResult {
   items: ScanResultItem[];
 }
 
+async function releaseScanClaim(scanId: number): Promise<void> {
+  await prisma
+    .$transaction([
+      prisma.scanEventItem.deleteMany({ where: { scanId } }),
+      prisma.scanEvent.deleteMany({ where: { id: scanId } }),
+    ])
+    .catch(() => undefined);
+}
+
 export async function scanParcel(input: {
   code: string;
   scannedBy?: string;
@@ -212,18 +221,44 @@ export async function scanParcel(input: {
   }
 
   // Only the scan that won the unique claim restocks, using this parcel's exact
-  // products and quantities.
+  // products and quantities. A failed Woo stock update must never look like
+  // success: total failure releases the claim so staff can scan again, partial
+  // failure keeps the claim (no double restock) and tells staff to fix manually.
   if (items.length > 0) {
-    await restoreProductStocks(
-      items.map((item) => ({
-        productId: item.productId,
-        variationId: item.variationId,
-        quantity: item.quantity,
-        orderNumber,
-        orderId,
-      })),
-      { skipClaim: true },
-    );
+    let result: Awaited<ReturnType<typeof restoreProductStocks>>;
+    try {
+      result = await restoreProductStocks(
+        items.map((item) => ({
+          productId: item.productId,
+          variationId: item.variationId,
+          quantity: item.quantity,
+          orderNumber,
+          orderId,
+        })),
+        { skipClaim: true },
+      );
+    } catch (error) {
+      await releaseScanClaim(scan.id);
+      throw createAppError(
+        `Scan recorded but stock could not be restocked: ${
+          error instanceof Error ? error.message : "WooCommerce update failed"
+        }. Nothing was restocked — scan the parcel again to retry.`,
+        502,
+      );
+    }
+    if (result.failed > 0 && result.succeeded === 0) {
+      await releaseScanClaim(scan.id);
+      throw createAppError(
+        `Scan recorded but stock could not be restocked: ${result.errors.join(" ")} Nothing was restocked — scan the parcel again to retry.`,
+        502,
+      );
+    }
+    if (result.failed > 0) {
+      throw createAppError(
+        `Parcel scanned and partly restocked (${result.succeeded} item(s) done, ${result.failed} failed: ${result.errors.join(" ")}). Do not scan again — fix the failed item(s) manually.`,
+        502,
+      );
+    }
   }
 
   await recordOrderTimeline({
