@@ -18,6 +18,7 @@ export const ordersQuerySchema = z.object({
       z.literal("return"),
       z.literal("resend"),
       z.literal("booked"),
+      z.literal("steadfast_pending"),
     ])
     .optional()
     .default("any"),

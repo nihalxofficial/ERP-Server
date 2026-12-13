@@ -8,6 +8,7 @@ export const courierBookingsQuerySchema = z.object({
       "delivery_processing",
       "cod_processing",
       "return_requests",
+      "pending",
     ])
     .optional()
     .default("all"),

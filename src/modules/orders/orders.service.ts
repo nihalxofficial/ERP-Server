@@ -5,7 +5,9 @@ import { createAppError } from "../../middlewares/errorHandler";
 import { prisma } from "../../prisma";
 import {
   bookSteadfastForOrder,
+  listPendingParcelInvoices,
   listReturnRequests,
+  orderNumberFromInvoice,
 } from "../courier/courier.service";
 import { getCurrentStoreId } from "../stores/stores.service";
 import {
@@ -315,6 +317,46 @@ async function steadfastReturnOrderIds(): Promise<number[]> {
   return Array.from(ids);
 }
 
+// Pending SteadFast parcels are the delivery_processing entries whose
+// delivery_status is "pending". SteadFast exposes no order id, so map the live
+// invoice back through the local booking that created it.
+async function steadfastPendingOrderIds(
+  storeId: number | null,
+): Promise<number[]> {
+  try {
+    const invoices = await listPendingParcelInvoices();
+    if (invoices.length === 0) return [];
+
+    const candidates = Array.from(
+      new Set(
+        invoices.flatMap((invoice) => [
+          invoice,
+          orderNumberFromInvoice(invoice),
+        ]),
+      ),
+    );
+    const claims = await prisma.courierBooking.findMany({
+      where: {
+        invoice: { in: candidates },
+        orderId: { not: null },
+        ...(storeId ? { storeId } : {}),
+      },
+      select: { orderId: true },
+    });
+
+    return Array.from(
+      new Set(
+        claims
+          .map((claim) => claim.orderId)
+          .filter((id): id is number => id !== null),
+      ),
+    );
+  } catch {
+    // SteadFast unavailable: the chip shows an empty list, not stale orders.
+    return [];
+  }
+}
+
 export async function getOrdersPageData(
   filters: OrderListFilters,
 ): Promise<OrderListPageData> {
@@ -327,7 +369,9 @@ export async function getOrdersPageData(
   const isBooked = filters.status === "booked";
   const isResend = filters.status === "resend";
   const isReturn = filters.status === "return";
-  const specialStatus = isBooked || isResend || isReturn;
+  const isSteadfastPending = filters.status === "steadfast_pending";
+  const specialStatus =
+    isBooked || isResend || isReturn || isSteadfastPending;
 
   const chipStoreId = await getCurrentStoreId();
   let includeIds: number[] = [];
@@ -403,6 +447,9 @@ export async function getOrdersPageData(
       ...requestIds,
     ];
     includeIds = Array.from(new Set(ids)).slice(0, 200);
+  } else if (isSteadfastPending) {
+    // Live SteadFast pending parcels, mapped back to their Woo order ids.
+    includeIds = (await steadfastPendingOrderIds(chipStoreId)).slice(0, 200);
   }
 
   const ordersPromise = specialStatus

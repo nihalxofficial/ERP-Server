@@ -66,6 +66,33 @@ const STATE_LABELS: Record<SteadfastParcelStateKey, string> = {
   return_requests: "Return Requests",
 };
 
+// SteadFast has no separate "pending" state: an approved parcel still with the
+// rider sits in delivery_processing and reports delivery_status "pending".
+// Older payloads may omit the status, but the state already means in transit.
+function isPendingParcel(item: SteadfastParcelItem): boolean {
+  const status = String(item.delivery_status ?? item.status ?? "")
+    .trim()
+    .toLowerCase();
+  return !status || status === "pending";
+}
+
+export async function listPendingParcelInvoices(): Promise<string[]> {
+  const invoices = new Set<string>();
+
+  for (let page = 1; page <= 10; page += 1) {
+    const list = await getSteadfastParcelsByState("delivery_processing", page);
+    const data = list.data ?? [];
+    for (const item of data) {
+      if (!isPendingParcel(item)) continue;
+      const invoice = String(item.invoice ?? "").trim();
+      if (invoice) invoices.add(invoice);
+    }
+    if (data.length === 0 || page >= (list.meta?.last_page ?? 1)) break;
+  }
+
+  return Array.from(invoices);
+}
+
 // One booking flow per order at a time, so two simultaneous resends cannot
 // both pass the active-parcel check and book two parcels.
 async function withOrderBookingLock<T>(
@@ -403,6 +430,28 @@ export async function getCourierBookingsData(
 
   if (balanceResult.status === "rejected" || statesResult.status === "rejected") {
     warnings.push("Some SteadFast summary metrics could not be loaded.");
+  }
+
+  if (filter === "pending") {
+    const list = await getSteadfastParcelsByState("delivery_processing", page);
+    const rows = (list.data ?? [])
+      .filter(isPendingParcel)
+      .map((item) => ({
+        ...mapParcel(item, "delivery_processing"),
+        stateLabel: "Pending",
+      }));
+
+    return {
+      balance,
+      states,
+      bookings: await attachWebhookStatus(rows),
+      filter: "pending",
+      page: list.meta?.current_page ?? page,
+      totalPages: list.meta?.last_page ?? 1,
+      totalResults: list.meta?.total ?? rows.length,
+      currencySymbol,
+      warnings,
+    };
   }
 
   if (filter !== "all") {

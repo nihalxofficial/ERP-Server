@@ -171,7 +171,8 @@ export type CourierStateFilter =
   | "in_review"
   | "delivery_processing"
   | "cod_processing"
-  | "return_requests";
+  | "return_requests"
+  | "pending";
 
 export interface CourierBookingRow {
   consignmentId: string;
