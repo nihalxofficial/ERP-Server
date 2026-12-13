@@ -5,6 +5,8 @@ const wooFieldsSchema = z.object({
   consumerKey: z.string().trim().optional().default(""),
   consumerSecret: z.string().trim().optional().default(""),
   webhookSecret: z.string().trim().optional().default(""),
+  wordpressUsername: z.string().trim().optional().default(""),
+  wordpressApplicationPassword: z.string().trim().optional().default(""),
   enabled: z.boolean().optional(),
 });
 

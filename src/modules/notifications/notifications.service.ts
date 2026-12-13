@@ -62,7 +62,12 @@ export async function listNotifications(
   storeIds?: number[],
 ) {
   const currentPage = Math.max(1, page);
-  const where = { userId, ...storeFilter(storeIds) };
+  const since = new Date(Date.now() - 7 * 24 * 60 * 60 * 1000);
+  const where = {
+    userId,
+    createdAt: { gte: since },
+    ...storeFilter(storeIds),
+  };
 
   const [rows, total] = await Promise.all([
     prisma.userNotification.findMany({
@@ -90,8 +95,14 @@ export async function unreadNotificationCount(
   userId: string,
   storeIds?: number[],
 ) {
+  const since = new Date(Date.now() - 7 * 24 * 60 * 60 * 1000);
   return prisma.userNotification.count({
-    where: { userId, isRead: false, ...storeFilter(storeIds) },
+    where: {
+      userId,
+      isRead: false,
+      createdAt: { gte: since },
+      ...storeFilter(storeIds),
+    },
   });
 }
 

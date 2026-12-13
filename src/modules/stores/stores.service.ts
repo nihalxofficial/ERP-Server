@@ -1,4 +1,4 @@
-import { Buffer } from "node:buffer";
+﻿import { Buffer } from "node:buffer";
 import { resetExternalBreaker } from "../../utils/http";
 import {
   getCurrencyDisplay,
@@ -33,6 +33,9 @@ export interface StoreIntegrationView {
     consumerSecretMasked: string;
     hasWebhookSecret: boolean;
     webhookSecretMasked: string;
+    wordpressUsername: string;
+    hasWordpressPassword: boolean;
+    wordpressPasswordMasked: string;
     status: string;
     lastError: string | null;
     lastCheckedAt: string | null;
@@ -61,8 +64,8 @@ const DEFAULT_SF_BASE = "https://portal.packzy.com/api/v1";
 function maskSecret(value?: string | null): string {
   const raw = (value ?? "").trim();
   if (!raw) return "";
-  if (raw.length <= 6) return "••••••";
-  return `${raw.slice(0, 3)}••••${raw.slice(-4)}`;
+  if (raw.length <= 6) return "â€¢â€¢â€¢â€¢â€¢â€¢";
+  return `${raw.slice(0, 3)}â€¢â€¢â€¢â€¢${raw.slice(-4)}`;
 }
 
 function cleanUrl(value?: string | null): string {
@@ -211,6 +214,7 @@ function mapStore(
   const sf = row.steadfast[0];
   const wooSecret = decryptSecret(woo?.consumerSecret);
   const wooWebhook = decryptSecret(woo?.webhookSecret);
+  const wordpressPassword = decryptSecret(woo?.wordpressApplicationPassword);
   const sfSecret = decryptSecret(sf?.secretKey);
   const sfWebhook = decryptSecret(sf?.webhookToken);
 
@@ -229,6 +233,9 @@ function mapStore(
       consumerSecretMasked: maskSecret(wooSecret),
       hasWebhookSecret: Boolean(wooWebhook),
       webhookSecretMasked: maskSecret(wooWebhook),
+      wordpressUsername: woo?.wordpressUsername ?? "",
+      hasWordpressPassword: Boolean(wordpressPassword),
+      wordpressPasswordMasked: maskSecret(wordpressPassword),
       status: woo?.status ?? "disconnected",
       lastError: woo?.lastError ?? null,
       lastCheckedAt: woo?.lastCheckedAt ? woo.lastCheckedAt.toISOString() : null,
@@ -392,6 +399,8 @@ export async function createStore(input: {
     consumerKey?: string;
     consumerSecret?: string;
     webhookSecret?: string;
+    wordpressUsername?: string;
+    wordpressApplicationPassword?: string;
     enabled?: boolean;
   };
   steadfast?: {
@@ -430,7 +439,7 @@ export async function createStore(input: {
         domain: cleanUrl(input.domain) || wooDomain,
         isActive: shouldActivate,
         currency: (input.currency ?? "BDT").toUpperCase(),
-        currencySymbol: input.currencySymbol ?? "৳",
+        currencySymbol: input.currencySymbol ?? "à§³",
         timeZone: input.timeZone ?? "Asia/Dhaka",
         woocommerce: {
           create: {
@@ -441,6 +450,10 @@ export async function createStore(input: {
             webhookSecret: (input.woocommerce?.webhookSecret ?? "").trim()
               ? encryptSecret((input.woocommerce?.webhookSecret ?? "").trim())
               : null,
+            wordpressUsername: (input.woocommerce?.wordpressUsername ?? "").trim(),
+            wordpressApplicationPassword: (input.woocommerce?.wordpressApplicationPassword ?? "").trim()
+              ? encryptSecret((input.woocommerce?.wordpressApplicationPassword ?? "").trim())
+              : "",
             status: wooConnected ? "connected" : "disconnected",
           },
         },
@@ -479,6 +492,8 @@ export async function updateStore(
       consumerKey?: string;
       consumerSecret?: string;
       webhookSecret?: string;
+      wordpressUsername?: string;
+      wordpressApplicationPassword?: string;
       enabled?: boolean;
     };
     steadfast?: {
@@ -537,6 +552,17 @@ export async function updateStore(
         input.woocommerce.webhookSecret && input.woocommerce.webhookSecret.trim()
           ? encryptSecret(input.woocommerce.webhookSecret.trim())
           : (wooRow?.webhookSecret ?? null);
+      const nextWordpressUsername =
+        input.woocommerce.wordpressUsername !== undefined
+          ? input.woocommerce.wordpressUsername.trim()
+          : (wooRow?.wordpressUsername ?? "");
+      const nextWordpressPassword =
+        input.woocommerce.wordpressApplicationPassword &&
+        input.woocommerce.wordpressApplicationPassword.trim()
+          ? encryptSecret(
+              input.woocommerce.wordpressApplicationPassword.trim(),
+            )
+          : (wooRow?.wordpressApplicationPassword ?? "");
 
       const hasAll = Boolean(nextDomain && nextKey && nextSecret);
       const nextStatus =
@@ -554,6 +580,8 @@ export async function updateStore(
             consumerKey: nextKey,
             consumerSecret: nextSecret,
             webhookSecret: nextWebhook,
+            wordpressUsername: nextWordpressUsername,
+            wordpressApplicationPassword: nextWordpressPassword,
             status: nextStatus,
             lastError: null,
           },
@@ -567,6 +595,8 @@ export async function updateStore(
             consumerKey: nextKey,
             consumerSecret: nextSecret,
             webhookSecret: nextWebhook,
+            wordpressUsername: nextWordpressUsername,
+            wordpressApplicationPassword: nextWordpressPassword,
             status: nextStatus,
           },
         });
@@ -904,6 +934,25 @@ export async function disconnectSteadfast(id: number, clearCredentials = false) 
 }
 
 // Runtime credential resolvers used by WooCommerce/SteadFast clients and domain services.
+export async function resolveWordpressCredentials(): Promise<{
+  username: string;
+  password: string;
+}> {
+  const envUsername = process.env.WORDPRESS_USERNAME?.trim() ?? "";
+  const envPassword = process.env.WORDPRESS_APPLICATION_PASSWORD?.trim() ?? "";
+
+  try {
+    const row = await getSelectedStoreRow();
+    const woo = row?.woocommerce[0];
+    return {
+      username: woo?.wordpressUsername?.trim() || envUsername,
+      password: decryptSecret(woo?.wordpressApplicationPassword) || envPassword,
+    };
+  } catch {
+    return { username: envUsername, password: envPassword };
+  }
+}
+
 export async function resolveWooCommerceConfig(): Promise<WooCommerceConfig> {
   try {
     const active = await getSelectedStoreRow();
@@ -1023,3 +1072,5 @@ export async function resolveIntegrationAvailability(): Promise<{
     autoBook: isSteadfastAutoBookEnabled(),
   };
 }
+
+

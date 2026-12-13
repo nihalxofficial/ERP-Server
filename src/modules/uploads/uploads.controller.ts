@@ -1,6 +1,9 @@
 import { basename } from "node:path";
 import type { Request, Response } from "express";
-import { resolveWooCommerceConfig } from "../stores/stores.service";
+import {
+  resolveWooCommerceConfig,
+  resolveWordpressCredentials,
+} from "../stores/stores.service";
 import { success } from "../../utils/apiResponse";
 import asyncHandler from "../../utils/asyncHandler";
 
@@ -26,13 +29,13 @@ const ALLOWED_TYPES = new Set([
 
 export const uploadImage = asyncHandler(
   async (req: Request, res: Response) => {
-    const username = process.env.WORDPRESS_USERNAME?.trim();
-    const password = process.env.WORDPRESS_APPLICATION_PASSWORD?.trim();
+    const { username, password } = await resolveWordpressCredentials();
 
     if (!username || !password) {
       return res.status(503).json({
         success: false,
-        message: "WordPress upload is not configured.",
+        message:
+          "WordPress media upload is not configured. Add the WordPress username and application password in Settings -> Stores.",
       });
     }
 

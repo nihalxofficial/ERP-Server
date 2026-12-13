@@ -31,6 +31,8 @@ model WooCommerceStore {
   consumerKey    String    @default("")
   consumerSecret String    @default("")
   webhookSecret  String?
+  wordpressUsername            String  @default("")
+  wordpressApplicationPassword String  @default("")
   status         String    @default("disconnected")
   lastError      String?
   lastCheckedAt  DateTime?
