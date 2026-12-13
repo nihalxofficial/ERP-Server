@@ -10,7 +10,7 @@
     "dev": "ts-node-dev --respawn --transpile-only src/server.ts",
     "build": "tsc",
     "start": "node dist/server.js",
-    "postinstall": "prisma generate",
+    "postinstall": "node -e \"if (require('fs').existsSync('prisma.config.ts')) require('child_process').execSync('npx prisma generate', { stdio: 'inherit' })\"",
     "db:migrate": "node scripts/db.mjs migrate dev",
     "db:deploy": "node scripts/db.mjs migrate deploy",
     "db:push": "node scripts/db.mjs db push",
