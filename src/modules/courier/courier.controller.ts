@@ -1,7 +1,8 @@
-import asyncHandler from "../../utils/asyncHandler";
+﻿import asyncHandler from "../../utils/asyncHandler";
 import { timingSafeEqual } from "node:crypto";
 import { createAppError } from "../../middlewares/errorHandler";
 import { success } from "../../utils/apiResponse";
+import { isWeakSecret } from "../../utils/secrets";
 import * as courierService from "./courier.service";
 import * as ordersService from "../orders/orders.service";
 import type {
@@ -103,7 +104,10 @@ export const reconcileCron = asyncHandler(async (req, res) => {
   ).trim();
   const a = Buffer.from(provided);
   const b = Buffer.from(expected);
-  if (!expected || a.length !== b.length || !timingSafeEqual(a, b)) {
+  if (!expected || isWeakSecret(expected)) {
+    throw createAppError("CRON_SECRET is missing or weak.", 503);
+  }
+  if (a.length !== b.length || !timingSafeEqual(a, b)) {
     throw createAppError("Invalid reconcile secret.", 401);
   }
   const [steadfast, orders] = await Promise.all([

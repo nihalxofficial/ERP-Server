@@ -1,6 +1,7 @@
-import { timingSafeEqual } from "node:crypto";
+﻿import { timingSafeEqual } from "node:crypto";
 import { createAppError } from "../../middlewares/errorHandler";
 import { success } from "../../utils/apiResponse";
+import { isWeakSecret } from "../../utils/secrets";
 import asyncHandler from "../../utils/asyncHandler";
 import * as backupsService from "./backups.service";
 
@@ -62,10 +63,14 @@ export const runCronBackup = asyncHandler(async (req, res) => {
 
   const a = Buffer.from(provided);
   const b = Buffer.from(expected);
-  if (!expected || a.length !== b.length || !timingSafeEqual(a, b)) {
+  if (!expected || isWeakSecret(expected)) {
+    throw createAppError("CRON_SECRET is missing or weak.", 503);
+  }
+  if (a.length !== b.length || !timingSafeEqual(a, b)) {
     throw createAppError("Invalid backup cron secret.", 401);
   }
 
   const data = await backupsService.runScheduledBackupIfDue();
   success(res, data);
 });
+

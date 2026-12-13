@@ -12,6 +12,11 @@ function getEncryptionKey(): Buffer {
   if (!raw) {
     throw new Error("ENCRYPTION_KEY is required to save or read secrets.");
   }
+  if (raw.includes("CRON_SECRET=") || /\s/.test(raw)) {
+    throw new Error(
+      "ENCRYPTION_KEY is malformed (another env line may have been pasted into it). Use one random value per line.",
+    );
+  }
   return createHash("sha256").update(raw, "utf8").digest();
 }
 

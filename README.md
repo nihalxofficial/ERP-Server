@@ -56,6 +56,7 @@ The codebase follows a clean **Layered Modular Architecture**:
 ## 4. Security Architecture
 
 - **Encryption at Rest:** Sensitive integration secrets (store consumer secrets, webhook secrets, and courier secret keys) are encrypted using **AES-256-GCM** before persistence and masked on read.
+- **Key separation:** keep `ENCRYPTION_KEY` stable and different from `CRON_SECRET`; never use all-zero or repeated-character secrets. A malformed `ENCRYPTION_KEY` (for example another env line pasted after it) is rejected. Changing `ENCRYPTION_KEY` requires re-encrypting existing `enc:v1:` store secrets and backup payloads.
 - **Stateless Auth & RBAC:** Verifies Better Auth JWTs against remote JWKS and enforces role-based permissions (`admin` / `employee` + granular per-action keys) on every protected operation.
 - **HTTP Hardening:** Configured with `helmet` security headers, reverse-proxy IP awareness (`trust proxy`), and strict origin CORS.
 - **Rate Limiting:** Protects service endpoints against brute-force and traffic spikes via `express-rate-limit`.
