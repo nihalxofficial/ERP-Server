@@ -1,4 +1,4 @@
-import { Router } from "express";
+﻿import { Router } from "express";
 import { requirePermission } from "../../middlewares/auth";
 import { validateQuery } from "../../middlewares/validate";
 import * as customersController from "./customers.controller";
@@ -49,13 +49,14 @@ router.get(
 );
 router.post(
   "/:id/notes",
-  requirePermission("viewCustomers"),
+  requirePermission("manageOrder"),
   customersController.createNote,
 );
 router.delete(
   "/:id/notes/:noteId",
-  requirePermission("viewCustomers"),
+  requirePermission("manageOrder"),
   customersController.deleteNote,
 );
 
 export default router;
+

@@ -1,4 +1,4 @@
-import { Router } from "express";
+﻿import { Router } from "express";
 import { requirePermission } from "../../middlewares/auth";
 import { validateBody, validateQuery } from "../../middlewares/validate";
 import * as courierController from "./courier.controller";
@@ -50,12 +50,12 @@ router.post(
 );
 router.get(
   "/police-stations",
-  requirePermission("managePickups"),
+  requirePermission("courier.pickup"),
   courierController.getPoliceStations,
 );
 router.post(
   "/pickups",
-  requirePermission("managePickups"),
+  requirePermission("courier.pickup"),
   validateBody(courierPickupBodySchema),
   courierController.createPickup,
 );
@@ -67,7 +67,7 @@ router.post(
 );
 router.post(
   "/book-orders",
-  requirePermission("orders.book"),
+  requirePermission("courier.book"),
   courierController.bookOrders,
 );
 router.post(
@@ -79,9 +79,10 @@ router.post(
 
 router.post(
   "/received",
-  requirePermission("scanReceive"),
+  requirePermission("courier.scan"),
   validateBody(courierReceivedBodySchema),
   courierController.createReceived,
 );
 
 export default router;
+

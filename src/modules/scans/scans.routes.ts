@@ -1,4 +1,4 @@
-import { Router } from "express";
+﻿import { Router } from "express";
 import { requirePermission } from "../../middlewares/auth";
 import { validateBody } from "../../middlewares/validate";
 import * as scansController from "./scans.controller";
@@ -8,14 +8,15 @@ const router = Router();
 
 router.post(
   "/",
-  requirePermission("scanReceive"),
+  requirePermission("courier.scan"),
   validateBody(scanBodySchema),
   scansController.scan,
 );
 router.get(
   "/history",
-  requirePermission("scanReceive"),
+  requirePermission("courier.scan"),
   scansController.history,
 );
 
 export default router;
+

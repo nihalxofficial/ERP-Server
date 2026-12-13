@@ -1,4 +1,4 @@
-# Commerce ERP — Backend Server
+﻿# Commerce ERP â€” Backend Server
 
 A layered **Express 5 + TypeScript + Prisma + PostgreSQL** backend service powering Commerce ERP operations, third-party e-commerce/courier integrations, security enforcement, and automated database backups.
 
@@ -42,7 +42,7 @@ The codebase follows a clean **Layered Modular Architecture**:
   - COD is capped server-side to the unpaid balance (integer paisa) on single, bulk and resend booking; paid orders default to COD 0.
   - Resend runs under a per-order lock. When a previous parcel is still active it returns an `ACTIVE_PARCEL` confirmation warning instead of a hard block; a confirmed (`force`) resend supersedes the old booking and is audited with the acting user.
   - Refunds are capped at order total minus prior refunds; undelivered COD orders cannot be refunded because no money was received.
-  - Profit is payout-based cash: SteadFast net payouts (all pages synced) + gross wallet receipts − refunds once − delivered product cost − other expenses.
+  - Profit is payout-based cash: SteadFast net payouts (all pages synced) + gross wallet receipts âˆ’ refunds once âˆ’ delivered product cost âˆ’ other expenses.
   - Scanned returns appear in Return Restock whatever the Woo status; restock claims one received parcel, requires its order, and verifies quantity against the Woo order.
 - **Operational Persistence:** PostgreSQL-backed modules for expenses, product costs, stock movement logs, customer/order notes, delivery reminders, employee attendance, and task management.
 - **Order Detail:** A single-order view returning order/COD totals, refund total, paid state, payment timestamps and transaction ID, SteadFast consignment/tracking from order meta, line-item SKU/price/subtotal, notes, order activity and assignments.
@@ -110,7 +110,10 @@ npm start
 - **One shared SteadFast account** for all Woo stores: payouts, balance and courier stats are account-level ("All stores"); no per-store payout split (SteadFast has no such endpoint). Employee courier views are store-filtered by claim. New SteadFast invoices are store-prefixed (`S{storeId}-{orderNumber}`) so the same order number in two stores cannot duplicate-fail; old plain invoices still resolve for tracking/resend/scan. Scan restock failure is surfaced: total failure releases the scan claim for retry, partial failure keeps it and asks for manual fix. Active-parcel guard and resend supersede are scoped by store + order, so the same order ID in another store is never blocked or superseded.
 - **Accounts:** per-store revenue/COGS/expenses/costs; Net Profit is store-pure accrual excluding shared SteadFast payouts/courier fees. Refunds are recorded only via Expenses; the `/orders/:id/refund` route and `refundOrder` service were removed. If a WooCommerce order/product page fails to load, or the 1000-order cap is hit, Accounts/Dashboard show a warning that profit may be understated instead of silently using partial data.
 - **Scan:** unique per-consignment `dedupeKey`; one successful scan restocks exact product/variation quantities; duplicate scans blocked; restock uses `skipClaim` from scan.
-- **Permissions:** each `PERMISSIONS` entry has a description. Delete/category actions are consolidated into `products.edit`/`accounts.edit`; `orders.book` gates `/courier/book-orders`, `courier.book` gates `/courier/book`. Stores/backup routes stay admin-role gated.
+- **Permissions:** each `PERMISSIONS` entry has a description. Delete/category actions are consolidated into `products.edit`; product cost also uses `products.edit`; return restock uses `courier.scan`. One `courier.book` key gates both `/courier/book` and `/courier/book-orders`; resend, scan and pickup are separate keys. Stores/backup routes stay admin-role gated. Every gated route returns 403; new permission keys are backfilled for existing users from legacy role defaults.
 - **Notifications:** `UserNotification` with `(userId, eventKey)` dedupe from Woo/SteadFast webhooks, order assignment, booking failures and new SteadFast payouts; shared items go to admins. `OrderStatusSnapshot` stores the last Woo status per store+order, so metadata-only `order.updated` webhooks do not create repeated notifications.
 - **Backups** include permission, timeline, scan, notification, assignment and expense-category tables; restore clears sessions and restores the rest.
 - **Sync:** internal reconcile poller (`RECONCILE_INTERVAL_MINUTES`) plus a Vercel daily cron route.
+
+
+

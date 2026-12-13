@@ -1,4 +1,4 @@
-import { Router } from "express";
+﻿import { Router } from "express";
 import { requirePermission } from "../../middlewares/auth";
 import { validateBody, validateQuery } from "../../middlewares/validate";
 import * as productsController from "./products.controller";
@@ -73,7 +73,7 @@ router.get(
 );
 router.post(
   "/restock",
-  requirePermission("returnStock"),
+  requirePermission("courier.scan"),
   validateBody(restockBodySchema),
   productsController.restockItems,
 );
@@ -137,3 +137,4 @@ router.delete(
 );
 
 export default router;
+

@@ -15,24 +15,29 @@ export const PERMISSIONS = [
     description: "Edit order details/customer note, status, bulk update, notes and assignments. Orders cannot be deleted.",
   },
   {
-    key: "orders.book",
-    label: "Book Orders",
-    description: "Bulk Book Selected from the Orders page.",
-  },
-  {
     key: "courier.view",
     label: "View Courier",
-    description: "Bookings, tracking, return requests, pickups, reminders and barcode scan.",
+    description: "Courier bookings, tracking, return requests and reminders.",
   },
   {
     key: "courier.book",
-    label: "Book Parcel",
-    description: "Create a parcel from Courier -> Add Booking.",
+    label: "Create Booking",
+    description: "One booking permission: Courier -> Add Booking, Orders -> Book Selected, and order-edit booking.",
   },
   {
     key: "courier.resend",
     label: "Resend Parcel",
     description: "Order Edit & Resend creates a new consignment.",
+  },
+  {
+    key: "courier.scan",
+    label: "Scan & Restock",
+    description: "Barcode scan for received/returned parcels; restocks exact product quantities automatically.",
+  },
+  {
+    key: "courier.pickup",
+    label: "Pickup Request",
+    description: "Create SteadFast pickup requests.",
   },
   {
     key: "products.view",
@@ -42,7 +47,7 @@ export const PERMISSIONS = [
   {
     key: "products.edit",
     label: "Edit Products",
-    description: "Add/edit/delete products, variations and categories, stock adjustments and return restock.",
+    description: "Add/edit/delete products, variations and categories, stock adjustments, return restock and product cost.",
   },
   {
     key: "accounts.view",
@@ -52,7 +57,7 @@ export const PERMISSIONS = [
   {
     key: "accounts.edit",
     label: "Edit Accounts",
-    description: "Add/delete expenses and set product costs.",
+    description: "Add/delete expenses.",
   },
   {
     key: "stores.manage",
@@ -90,7 +95,6 @@ const LEGACY_MAP: Record<string, string> = {
   manageProduct: "products.edit",
   deleteProduct: "products.edit",
   adjustStock: "products.edit",
-  returnStock: "products.edit",
   manageVariations: "products.edit",
   deleteVariation: "products.edit",
   manageCategories: "products.edit",
@@ -101,9 +105,10 @@ const LEGACY_MAP: Record<string, string> = {
   resendParcel: "courier.resend",
   trackParcel: "courier.view",
   manageReturns: "courier.view",
-  managePickups: "courier.view",
+  managePickups: "courier.pickup",
   manageReminders: "courier.view",
-  scanReceive: "courier.view",
+  scanReceive: "courier.scan",
+  returnStock: "courier.scan",
   viewAccounts: "accounts.view",
   manageExpense: "accounts.edit",
   deleteExpense: "accounts.edit",
@@ -119,23 +124,21 @@ const LEGACY_MAP: Record<string, string> = {
 const NEW_TO_LEGACY: Record<string, string[]> = {
   "orders.view": ["viewOrders"],
   "orders.edit": ["manageOrder", "bulkManage", "bulkDelete"],
-  "orders.book": ["bookParcel"],
   "courier.view": [
     "viewCourier",
     "trackParcel",
     "manageReturns",
-    "managePickups",
     "manageReminders",
-    "scanReceive",
   ],
   "courier.book": ["bookParcel"],
   "courier.resend": ["resendParcel"],
+  "courier.scan": ["scanReceive", "returnStock"],
+  "courier.pickup": ["managePickups"],
   "products.view": ["viewProducts"],
   "products.edit": [
     "manageProduct",
     "deleteProduct",
     "adjustStock",
-    "returnStock",
     "manageVariations",
     "deleteVariation",
     "manageCategories",
@@ -226,6 +229,27 @@ export async function getUserPermissions(
     select: { permission: true, allowed: true },
   });
 
+  // New permission keys are backfilled from the role/legacy defaults without
+  // overwriting anything an admin already saved.
+  const missing = NEW_KEYS.filter(
+    (key) => !rows.some((row) => row.permission === key),
+  );
+  if (rows.length > 0 && missing.length > 0) {
+    const defaults = await deriveValuesFromRole(role);
+    await prisma.userPermission.createMany({
+      data: missing.map((key) => ({
+        userId,
+        permission: key,
+        allowed: Boolean(defaults[key]),
+      })),
+      skipDuplicates: true,
+    });
+    rows = await prisma.userPermission.findMany({
+      where: { userId },
+      select: { permission: true, allowed: true },
+    });
+  }
+
   let values: Record<string, boolean>;
   if (rows.length === 0) {
     values = await seedUser(userId, role);
@@ -245,11 +269,29 @@ export async function getUserPermissions(
 export async function seedAllUsers() {
   const users = await prisma.user.findMany({ select: { id: true, role: true } });
   for (const user of users) {
-    const count = await prisma.userPermission.count({
+    const rows = await prisma.userPermission.findMany({
       where: { userId: user.id },
+      select: { permission: true },
     });
-    if (count === 0) {
+    if (rows.length === 0) {
       await seedUser(user.id, user.role);
+      invalidate(user.id);
+      continue;
+    }
+
+    const missing = NEW_KEYS.filter(
+      (key) => !rows.some((row) => row.permission === key),
+    );
+    if (missing.length > 0) {
+      const defaults = await deriveValuesFromRole(user.role);
+      await prisma.userPermission.createMany({
+        data: missing.map((key) => ({
+          userId: user.id,
+          permission: key,
+          allowed: Boolean(defaults[key]),
+        })),
+        skipDuplicates: true,
+      });
       invalidate(user.id);
     }
   }
