@@ -6,7 +6,6 @@ import {
   bulkOrderBodySchema,
   orderNoteBodySchema,
   ordersQuerySchema,
-  refundOrderBodySchema,
   updateOrderBodySchema,
 } from "./orders.validation";
 
@@ -52,12 +51,6 @@ router.post(
   requirePermission("manageOrder"),
   validateBody(orderNoteBodySchema),
   ordersController.createOrderNote,
-);
-router.post(
-  "/:id/refund",
-  requirePermission("manageOrder"),
-  validateBody(refundOrderBodySchema),
-  ordersController.refundOrder,
 );
 router.get(
   "/:id/assignments",

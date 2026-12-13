@@ -67,12 +67,6 @@ export const createOrderNote = asyncHandler(async (req, res) => {
   success(res, data, 201);
 });
 
-export const refundOrder = asyncHandler(async (req, res) => {
-  const id = parseId(String(req.params.id));
-  const data = await ordersService.refundOrder(id, req.body);
-  success(res, data, 201);
-});
-
 export const getAssignments = asyncHandler(async (req, res) => {
   const id = parseId(String(req.params.id));
   success(res, await ordersService.listOrderAssignments(id));
