@@ -157,6 +157,34 @@ export async function handleWooWebhook(
     },
   });
 
+  const storeId = await resolveOrderStoreId(order.id);
+  const status = String(order.status ?? "");
+  // Woo sends order.updated for metadata writes too (ERP writes SteadFast
+  // status/meta back to Woo). Notify only when the order status itself moved.
+  const snapshotStoreId = storeId ?? 0;
+  const previous = await prisma.orderStatusSnapshot
+    .findUnique({
+      where: { storeId_orderId: { storeId: snapshotStoreId, orderId: order.id } },
+      select: { status: true },
+    })
+    .catch(() => null);
+  const statusChanged = previous?.status !== status;
+  if (statusChanged && status) {
+    await prisma.orderStatusSnapshot
+      .upsert({
+        where: {
+          storeId_orderId: { storeId: snapshotStoreId, orderId: order.id },
+        },
+        update: { status },
+        create: { storeId: snapshotStoreId, orderId: order.id, status },
+      })
+      .catch(() => undefined);
+  }
+
+  if (!statusChanged) {
+    return { received: true, booking, unchanged: true };
+  }
+
   await recordOrderTimeline({
     orderId: order.id,
     type: "woo",
@@ -165,7 +193,7 @@ export async function handleWooWebhook(
   });
 
   await notifyEvent({
-    storeId: await resolveOrderStoreId(order.id),
+    storeId,
     type: "woo",
     title: `WooCommerce · ${topic.replace("order.", "")}`,
     message: `Order ${order.number ?? order.id} — status ${order.status}.`,

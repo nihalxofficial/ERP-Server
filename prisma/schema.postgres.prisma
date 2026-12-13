@@ -487,6 +487,18 @@ model OrderTimeline {
   @@index([storeId])
 }
 
+// Last Woo order status seen by the webhook, so metadata-only order.updated
+// events do not create repeated notifications.
+model OrderStatusSnapshot {
+  id        Int      @id @default(autoincrement())
+  storeId   Int      @default(0)
+  orderId   Int
+  status    String
+  updatedAt DateTime @updatedAt
+  @@unique([storeId, orderId])
+  @@index([orderId])
+}
+
 model ScanEvent {
   id            Int      @id @default(autoincrement())
   dedupeKey     String?  @unique
