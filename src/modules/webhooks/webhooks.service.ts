@@ -262,9 +262,13 @@ export async function handleSteadfastWebhook(
 
   let matched = false;
 
-  if (deliveryEvent && (invoice || consignmentId)) {
+  if (deliveryEvent && (consignmentId || trackingCode || invoice)) {
     const booking = await prisma.courierBooking.findFirst({
-      where: invoice ? { invoice } : { consignmentId },
+      where: consignmentId
+        ? { consignmentId }
+        : trackingCode
+          ? { trackingCode }
+          : { invoice },
       select: { id: true, orderId: true, storeId: true },
     });
 

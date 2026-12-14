@@ -236,6 +236,7 @@ model CustomerNote {
 
 model CourierBooking {
   id            Int      @id @default(autoincrement())
+  bookingUid    String?  @unique @default(cuid())
   storeId       Int?
   invoice       String
   orderId       Int?

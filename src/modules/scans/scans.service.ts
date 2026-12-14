@@ -124,9 +124,7 @@ export async function scanParcel(input: {
       select: { orderId: true },
     })
     .catch(() => null);
-  const plainInvoice = invoice
-    .replace(/^S\d+-/, "")
-    .split("-R-")[0];
+  const plainInvoice = invoice.split("-R-")[0];
   const orderId =
     booking?.orderId ??
     (/^\d+$/.test(plainInvoice) ? Number(plainInvoice) : null);

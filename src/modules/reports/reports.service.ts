@@ -1,4 +1,4 @@
-import { resolveIntegrationAvailability } from "../stores/stores.service";
+import { getCurrentStoreId, resolveIntegrationAvailability } from "../stores/stores.service";
 import {
   getSteadfastReturnRequests,
   getSteadfastStats,
@@ -214,6 +214,7 @@ export async function getReportsData(
 
   const start = new Date(`${from}T00:00:00.000Z`);
   const end = new Date(`${to}T23:59:59.999Z`);
+  const storeId = await getCurrentStoreId();
   const [
     salesRes,
     sfStatsRes,
@@ -234,7 +235,7 @@ export async function getReportsData(
       where: { type: "Reschedule", dueAt: { gte: start, lte: end } },
     }),
     prisma.receivedLog.aggregate({
-      where: { receivedAt: { gte: start, lte: end } },
+      where: { receivedAt: { gte: start, lte: end }, ...(storeId ? { storeId } : {}) },
       _count: { _all: true },
       _sum: { returnCharge: true },
     }),
@@ -295,6 +296,7 @@ export async function getReportsData(
       ? await prisma.receivedLog.count({
           where: {
             receivedAt: { gte: start, lte: end },
+            ...(storeId ? { storeId } : {}),
             returnCharge: { gt: 0 },
           },
         })

@@ -870,16 +870,27 @@ export async function getReturnRestockCandidates() {
   }
 
   const orders = [...orderById.values()];
+  const storeId = await getCurrentStoreId();
+  const orderIds = orders.map((order) => order.id);
   const orderNumbers = orders.map((order) => order.number || String(order.id));
   const logs = await prisma.receivedLog.findMany({
-    where: { invoice: { in: orderNumbers }, storeId: await getCurrentStoreId() },
-    select: { invoice: true, stockRestored: true },
+    where: {
+      storeId,
+      OR: [
+        ...(orderIds.length ? [{ orderId: { in: orderIds } }] : []),
+        ...(orderNumbers.length ? [{ invoice: { in: orderNumbers } }] : []),
+      ],
+    },
+    select: { orderId: true, invoice: true, stockRestored: true },
   });
   const pendingInvoices = new Set(
     logs.filter((row) => !row.stockRestored).map((row) => row.invoice),
   );
   const restockedInvoices = new Set(
     logs.filter((row) => row.stockRestored).map((row) => row.invoice),
+  );
+  const restockedOrderIds = new Set(
+    logs.filter((row) => row.stockRestored && row.orderId).map((row) => row.orderId),
   );
 
   const pendingOrderIdSet = new Set(
@@ -893,7 +904,7 @@ export async function getReturnRestockCandidates() {
       return (
         pendingOrderIdSet.has(order.id) ||
         pendingInvoices.has(number) ||
-        !restockedInvoices.has(number)
+        (!restockedOrderIds.has(order.id) && !restockedInvoices.has(number))
       );
     })
     .map((order) => {
