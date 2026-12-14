@@ -514,6 +514,52 @@ export async function getCourierBookingsData(
   };
 }
 
+// All parcels matching the courier page filter (every SteadFast page, not
+// just the table page) for label printing. Store scoping comes from
+// attachWebhookStatus, same as the bookings list.
+export async function getCourierLabelsData(
+  filter: CourierStateFilter = "all",
+): Promise<{ bookings: CourierBookingRow[]; totalResults: number; currencySymbol: string; warnings: string[] }> {
+  const { currencySymbol } = getCurrencyDisplay();
+  const warnings: string[] = [];
+  const states: SteadfastParcelStateKey[] =
+    filter === "all"
+      ? ["in_review", "delivery_processing", "cod_processing", "return_requests"]
+      : filter === "pending"
+        ? ["delivery_processing"]
+        : [filter];
+  const byConsignment = new Map<string, CourierBookingRow>();
+  for (const state of states) {
+    let page = 1;
+    let totalPages = 1;
+    while (page <= totalPages && page <= 50) {
+      try {
+        const list = await getSteadfastParcelsByState(state, page);
+        totalPages = list.meta?.last_page ?? 1;
+        for (const item of list.data ?? []) {
+          if (filter === "pending" && !isPendingParcel(item)) continue;
+          const row = mapParcel(item, state);
+          if (filter === "pending") row.stateLabel = "Pending";
+          const key = row.consignmentId || row.invoice || `${row.recipientPhone}:${row.createdAt}`;
+          if (!byConsignment.has(key) || state === "return_requests") {
+            byConsignment.set(key, row);
+          }
+        }
+      } catch {
+        warnings.push(`Some ${state} parcels could not be loaded for labels.`);
+        break;
+      }
+      page += 1;
+    }
+    if (totalPages > 50) {
+      warnings.push("Label list was capped at 50 pages per state.");
+    }
+  }
+  const bookings = await attachWebhookStatus(Array.from(byConsignment.values()));
+  bookings.sort((a, b) => new Date(b.createdAt).getTime() - new Date(a.createdAt).getTime());
+  return { bookings, totalResults: bookings.length, currencySymbol, warnings };
+}
+
 export async function getUnbookedWooOrders(): Promise<UnbookedWooOrder[]> {
   const availability = await resolveIntegrationAvailability();
   if (!availability.wooConfigured) return [];

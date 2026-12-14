@@ -17,6 +17,12 @@ export const getBookings = asyncHandler(async (req, res) => {
   success(res, data);
 });
 
+export const getLabels = asyncHandler(async (req, res) => {
+  const filter = (req.query.filter as CourierStateFilter) ?? "all";
+  const data = await courierService.getCourierLabelsData(filter);
+  success(res, data);
+});
+
 export const getUnbooked = asyncHandler(async (_req, res) => {
   const data = await courierService.getUnbookedWooOrders();
   success(res, data);

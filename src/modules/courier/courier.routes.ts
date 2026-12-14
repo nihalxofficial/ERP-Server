@@ -21,6 +21,12 @@ router.get(
   courierController.getBookings,
 );
 router.get(
+  "/labels",
+  requirePermission("viewCourier"),
+  validateQuery(courierBookingsQuerySchema),
+  courierController.getLabels,
+);
+router.get(
   "/unbooked",
   requirePermission("bookParcel"),
   courierController.getUnbooked,
