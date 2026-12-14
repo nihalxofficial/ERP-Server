@@ -1,8 +1,8 @@
-import type { Prisma } from "../../generated/prisma/client";
+﻿import type { Prisma } from "../../generated/prisma/client";
 import { prisma } from "../../prisma";
 import { zonedDayRange } from "../../utils/timezone";
 
-const PER_PAGE = 30;
+const PER_PAGE = 20;
 
 function first(value: unknown): string {
   if (Array.isArray(value)) return String(value[0] ?? "");
@@ -101,5 +101,6 @@ export async function listActivityLogs(
     totalResults,
   };
 }
+
 
 

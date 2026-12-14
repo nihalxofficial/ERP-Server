@@ -1,4 +1,4 @@
-import { getCurrencyDisplay, getStoreTimeZone } from "../../config/env";
+﻿import { getCurrencyDisplay, getStoreTimeZone } from "../../config/env";
 import { fromPaisa, orderCodCapPaisa, toPaisa } from "../../utils/money";
 import { normalizeBdState } from "../../config/bd-districts";
 import { createAppError } from "../../middlewares/errorHandler";
@@ -42,7 +42,7 @@ import type {
   WooOrderNote,
 } from "../../types";
 
-const PER_PAGE = 10;
+const PER_PAGE = 20;
 
 const RANGE_LABELS: Record<DashboardRangeKey, string> = {
   today: "Today",
@@ -190,7 +190,7 @@ function mapOrderListItem(order: WooOrder, timeZone: string): OrderListItem {
     items,
     date: order.date_created,
     dateLabel: formatOrderDate(order.date_created, timeZone),
-    paymentMethod: order.payment_method_title ?? order.payment_method ?? "—",
+    paymentMethod: order.payment_method_title ?? order.payment_method ?? "â€”",
     city: billing?.city ?? "",
   };
 }
@@ -260,17 +260,17 @@ function mapOrderDetail(
     dateLabel: formatOrderDate(order.date_created, timeZone),
     datePaidLabel: order.date_paid
       ? formatOrderDate(order.date_paid, timeZone)
-      : "—",
+      : "â€”",
     dateCompletedLabel: order.date_completed
       ? formatOrderDate(order.date_completed, timeZone)
-      : "—",
+      : "â€”",
     customerName: customerName(order),
     firstName: billing.first_name ?? "",
     lastName: billing.last_name ?? "",
     email: billing.email ?? "",
     phone: billing.phone ?? "",
     company: billing.company ?? "",
-    address: address || "—",
+    address: address || "â€”",
     address1: shipping.address_1 ?? "",
     address2: shipping.address_2 ?? "",
     city: shipping.city ?? "",
@@ -278,7 +278,7 @@ function mapOrderDetail(
     postcode: shipping.postcode ?? "",
     country: shipping.country ?? "",
     paymentMethod:
-      order.payment_method_title ?? order.payment_method ?? "—",
+      order.payment_method_title ?? order.payment_method ?? "â€”",
     paymentMethodId: order.payment_method ?? "",
     transactionId: order.transaction_id ?? "",
     customerNote: order.customer_note ?? "",
@@ -1140,3 +1140,4 @@ async function recordOrderActivity(
     },
   });
 }
+

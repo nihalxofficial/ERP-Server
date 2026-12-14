@@ -1,4 +1,4 @@
-import { getCurrencyDisplay } from "../../config/env";
+﻿import { getCurrencyDisplay } from "../../config/env";
 import { resolveSteadfastConfig } from "../stores/stores.service";
 import { createAppError } from "../../middlewares/errorHandler";
 import { prisma } from "../../prisma";
@@ -69,7 +69,7 @@ function mapOrderSummary(order: WooOrder): CustomerOrderSummary {
     dateCreated: order.date_created,
     total: Number(order.total) || 0,
     itemsCount,
-    paymentMethod: order.payment_method_title || order.payment_method || "—",
+    paymentMethod: order.payment_method_title || order.payment_method || "â€”",
   };
 }
 
@@ -364,11 +364,11 @@ export async function getCustomerDetail(
     else if (order.status === "cancelled") statusCounts.cancelled += 1;
     else statusCounts.other += 1;
 
-    const method = order.paymentMethod || "—";
+    const method = order.paymentMethod || "â€”";
     paymentFrequency.set(method, (paymentFrequency.get(method) ?? 0) + 1);
   }
   const preferredPaymentMethod =
-    [...paymentFrequency.entries()].sort((a, b) => b[1] - a[1])[0]?.[0] ?? "—";
+    [...paymentFrequency.entries()].sort((a, b) => b[1] - a[1])[0]?.[0] ?? "â€”";
 
   const isCodMethod = (method: string) => /cod|cash/i.test(method);
   let codCount = 0;
@@ -608,7 +608,7 @@ export async function getCustomerAssignmentsPage(input: {
   perPage?: number;
 }) {
   const storeId = await getCurrentStoreId();
-  const perPage = Math.min(Math.max(input.perPage ?? 10, 1), 50);
+  const perPage = Math.min(Math.max(input.perPage ?? 20, 1), 50);
   const page = Math.max(input.page ?? 1, 1);
   const range = input.range ?? "all";
 
@@ -672,3 +672,5 @@ export async function getCustomerAssignmentsPage(input: {
     filters: { q: input.q ?? "", status, sort: input.sort ?? "created-desc", range },
   };
 }
+
+

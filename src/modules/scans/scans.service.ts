@@ -1,4 +1,4 @@
-import { prisma } from "../../prisma";
+﻿import { prisma } from "../../prisma";
 import { createAppError } from "../../middlewares/errorHandler";
 import { getSteadfastTrackingStatus } from "../../utils/steadfast";
 import { getOrderById } from "../../utils/woocommerce";
@@ -242,20 +242,20 @@ export async function scanParcel(input: {
       throw createAppError(
         `Scan recorded but stock could not be restocked: ${
           error instanceof Error ? error.message : "WooCommerce update failed"
-        }. Nothing was restocked — scan the parcel again to retry.`,
+        }. Nothing was restocked â€” scan the parcel again to retry.`,
         502,
       );
     }
     if (result.failed > 0 && result.succeeded === 0) {
       await releaseScanClaim(scan.id);
       throw createAppError(
-        `Scan recorded but stock could not be restocked: ${result.errors.join(" ")} Nothing was restocked — scan the parcel again to retry.`,
+        `Scan recorded but stock could not be restocked: ${result.errors.join(" ")} Nothing was restocked â€” scan the parcel again to retry.`,
         502,
       );
     }
     if (result.failed > 0) {
       throw createAppError(
-        `Parcel scanned and partly restocked (${result.succeeded} item(s) done, ${result.failed} failed: ${result.errors.join(" ")}). Do not scan again — fix the failed item(s) manually.`,
+        `Parcel scanned and partly restocked (${result.succeeded} item(s) done, ${result.failed} failed: ${result.errors.join(" ")}). Do not scan again â€” fix the failed item(s) manually.`,
         502,
       );
     }
@@ -305,7 +305,7 @@ export async function listScanHistory(input: {
   page?: number;
   perPage?: number;
 }) {
-  const perPage = Math.min(Math.max(input.perPage ?? 10, 1), 50);
+  const perPage = Math.min(Math.max(input.perPage ?? 20, 1), 50);
   const page = Math.max(input.page ?? 1, 1);
   const range = input.range ?? "today";
   const { start, end } = rangeBounds(range);
@@ -422,3 +422,4 @@ export async function listScanHistory(input: {
     filters: { q: input.q ?? "", range },
   };
 }
+

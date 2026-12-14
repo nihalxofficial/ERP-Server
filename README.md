@@ -103,7 +103,7 @@ npm start
 
 ## Current behavior (2026-12-13)
 
-- **Dashboard access:** the `/dashboard` route is open to admin and employee (`viewDashboard` removed). Admin always gets every permission, even if `UserPermission` rows say otherwise; `updateUserPermissions` ignores changes for an admin target. Notifications use `notifications.view`.
+- **Users & access:** admins can `DELETE /users/:id` (non-admin only, not self); Better Auth sessions/accounts plus permissions, stores, notifications, attendance, tasks and assignments are removed. `PATCH /users/me` updates only name/phone/department/designation; status, email and employee code stay admin-managed. Non-active users get 403 from the API.\n- **Dashboard access:** the `/dashboard` route is open to admin and employee (`viewDashboard` removed). Admin always gets every permission, even if `UserPermission` rows say otherwise; `updateUserPermissions` ignores changes for an admin target. Notifications use `notifications.view`.
 - **Settings:** `GET /settings` and `PATCH /settings` (admin) persist the General keys (`appName`, `slogan`, `phone`, `email`, `address`, `copyright`, `description`) in the `Setting` table; the currency endpoint remains open to signed-in admins/employees.
 - **Pending parcels:** SteadFast exposes no `pending` state; pending rows are `delivery_processing` parcels whose `delivery_status` is `pending`. `GET /courier?filter=pending` reads those live pages, and the orders filter `steadfast_pending` maps their invoices through `CourierBooking` rows to Woo order ids (directly-booked parcels without a claim are omitted).
 - **Per-user permissions** (`UserPermission`); roles no longer grant permissions. `employees.view`, `employees.manage`, `settings.view` removed. Employees can list employees (admin does CRUD), change their own password, and see their own Tasks/Attendance. Admin routes (stores, backups, activity, user permissions) are role-gated.
@@ -115,6 +115,7 @@ npm start
 - **Notifications:** `UserNotification` with `(userId, eventKey)` dedupe from Woo/SteadFast webhooks, order assignment, booking failures and new SteadFast payouts; shared items go to admins. `OrderStatusSnapshot` stores the last Woo status per store+order, so metadata-only `order.updated` webhooks do not create repeated notifications. The panel and unread badge only count the last 7 days. Store cards persist per-store WordPress username/application password (encrypted) for media uploads; the selected store is used and there is no cross-store env fallback.
 - **Backups** include permission, timeline, scan, notification, assignment and expense-category tables; restore clears sessions and restores the rest.
 - **Sync:** internal reconcile poller (`RECONCILE_INTERVAL_MINUTES`) plus a Vercel daily cron route.
+
 
 
 

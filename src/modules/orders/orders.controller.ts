@@ -1,4 +1,4 @@
-import { createAppError } from "../../middlewares/errorHandler";
+﻿import { createAppError } from "../../middlewares/errorHandler";
 import asyncHandler from "../../utils/asyncHandler";
 import { success } from "../../utils/apiResponse";
 import * as ordersService from "./orders.service";
@@ -108,7 +108,7 @@ export const getAssignmentsPage = asyncHandler(async (req, res) => {
           ? (query.range as "today" | "yesterday" | "7days" | "30days" | "6months" | "1year" | "all")
           : "all",
       page: Number(query.page) || 1,
-      perPage: Number(query.perPage) || 10,
+      perPage: Number(query.perPage) || 20,
     }),
   );
 });
@@ -172,3 +172,4 @@ export const getActivity = asyncHandler(async (req, res) => {
   const id = parseId(String(req.params.id));
   success(res, await ordersService.listOrderActivity(id));
 });
+

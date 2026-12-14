@@ -15,6 +15,24 @@ export const updateUserRole = asyncHandler(async (req, res) => {
   success(res, await usersService.updateUserRole(id, role, actor.id));
 });
 
+export const updateOwnProfile = asyncHandler(async (req, res) => {
+  const actor = (req as import("../../middlewares/auth").AuthenticatedRequest)
+    .user!;
+  success(res, await usersService.updateOwnProfile(actor.id, req.body));
+});
+
+export const deleteUser = asyncHandler(async (req, res) => {
+  const actor = (req as import("../../middlewares/auth").AuthenticatedRequest)
+    .user!;
+  success(
+    res,
+    await usersService.deleteUserAccount(String(req.params.id), {
+      id: actor.id,
+      role: actor.role,
+    }),
+  );
+});
+
 export const updateUserDetails = asyncHandler(async (req, res) => {
   const actor = (req as import("../../middlewares/auth").AuthenticatedRequest)
     .user!;

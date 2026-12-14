@@ -1,4 +1,4 @@
-import { decryptSecret, encryptSecret } from "../../utils/crypto";
+﻿import { decryptSecret, encryptSecret } from "../../utils/crypto";
 import { createAppError } from "../../middlewares/errorHandler";
 import { prisma } from "../../prisma";
 import { invalidateStoreCache } from "../stores/stores.service";
@@ -154,7 +154,7 @@ export async function listBackups(): Promise<{
   const [rows, schedule] = await Promise.all([
     prisma.backupLog.findMany({
       orderBy: { createdAt: "desc" },
-      take: 50,
+      take: 20,
       select: {
         id: true,
         fileName: true,
@@ -673,3 +673,4 @@ export async function runScheduledBackupIfDue(): Promise<{
 
   return { ran: true, reason: "Scheduled backup completed.", backup };
 }
+

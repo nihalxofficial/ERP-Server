@@ -1,4 +1,4 @@
-import asyncHandler from "../../utils/asyncHandler";
+﻿import asyncHandler from "../../utils/asyncHandler";
 import { success } from "../../utils/apiResponse";
 import * as customersService from "./customers.service";
 import type { CustomerListFilters } from "../../types";
@@ -105,7 +105,9 @@ export const getCustomerAssignmentsPage = asyncHandler(async (req, res) => {
       sort: typeof query.sort === "string" ? query.sort : "created-desc",
       range: typeof query.range === "string" ? query.range : "all",
       page: Number(query.page) || 1,
-      perPage: Number(query.perPage) || 10,
+      perPage: Number(query.perPage) || 20,
     }),
   );
 });
+
+

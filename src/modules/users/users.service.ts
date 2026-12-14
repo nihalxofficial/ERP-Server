@@ -1,4 +1,4 @@
-import type { Prisma } from "../../generated/prisma/client";
+﻿import type { Prisma } from "../../generated/prisma/client";
 import { createAppError } from "../../middlewares/errorHandler";
 import { prisma } from "../../prisma";
 import { getCurrentStoreId } from "../stores/stores.service";
@@ -7,7 +7,7 @@ import { dateKeyInTimeZone, zonedDayRange } from "../../utils/timezone";
 const ROLES = ["user", "employee", "admin"];
 const STATUSES = ["active", "suspended"];
 const SORTS = ["newest", "oldest", "name-asc", "name-desc", "role-asc"];
-const PER_PAGE = 10;
+const PER_PAGE = 20;
 
 export interface UserListFilters {
   q: string;
@@ -181,6 +181,87 @@ export async function updateUserRole(
     data: { role },
     select: { id: true, role: true },
   });
+}
+
+export async function updateOwnProfile(
+  userId: string,
+  input: {
+    name?: string;
+    phone?: string;
+    department?: string;
+    designation?: string;
+  },
+) {
+  const data: Record<string, string | null> = {};
+  if (input.name !== undefined) {
+    const name = input.name.trim();
+    if (name.length < 2 || name.length > 80) {
+      throw createAppError("Name must be 2-80 characters.", 422);
+    }
+    data.name = name;
+  }
+  if (input.phone !== undefined) data.phone = input.phone.trim() || null;
+  if (input.department !== undefined)
+    data.department = input.department.trim() || null;
+  if (input.designation !== undefined)
+    data.designation = input.designation.trim() || null;
+
+  const user = await prisma.user.update({
+    where: { id: userId },
+    data,
+    select: {
+      id: true,
+      name: true,
+      email: true,
+      role: true,
+      status: true,
+      phone: true,
+      department: true,
+      designation: true,
+      employeeCode: true,
+    },
+  });
+
+  return user;
+}
+
+// Deletes the Better Auth account (sessions, credentials, user) plus the app
+// rows that belong to that user. Historical logs keep the actor id/name.
+export async function deleteUserAccount(
+  id: string,
+  actor: { id: string; role: string },
+) {
+  if (actor.role !== "admin") {
+    throw createAppError("Only admins can delete accounts.", 403);
+  }
+  if (actor.id === id) {
+    throw createAppError("You cannot delete your own account.", 403);
+  }
+
+  const target = await prisma.user.findUnique({
+    where: { id },
+    select: { email: true, role: true },
+  });
+  if (!target) throw createAppError("User not found.", 404);
+  if (target.role === "admin") {
+    throw createAppError("Admin accounts cannot be deleted here.", 403);
+  }
+
+  await prisma.$transaction([
+    prisma.session.deleteMany({ where: { userId: id } }),
+    prisma.account.deleteMany({ where: { userId: id } }),
+    prisma.verification.deleteMany({ where: { identifier: target.email } }),
+    prisma.userPermission.deleteMany({ where: { userId: id } }),
+    prisma.userStore.deleteMany({ where: { userId: id } }),
+    prisma.userNotification.deleteMany({ where: { userId: id } }),
+    prisma.userAttendance.deleteMany({ where: { userId: id } }),
+    prisma.employeeTask.deleteMany({ where: { userId: id } }),
+    prisma.orderAssignment.deleteMany({ where: { assigneeId: id } }),
+    prisma.customerAssignment.deleteMany({ where: { assigneeId: id } }),
+    prisma.user.delete({ where: { id } }),
+  ]);
+
+  return { id };
 }
 
 export async function updateUserDetails(
@@ -477,3 +558,4 @@ return employees.map((employee) => {
     return { id: employee.id, name: employee.name, permitted };
   });
 }
+

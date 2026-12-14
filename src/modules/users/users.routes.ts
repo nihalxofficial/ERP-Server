@@ -5,6 +5,8 @@ import * as usersController from "./users.controller";
 const router = Router();
 
 router.get("/", usersController.listUsers);
+router.patch("/me", usersController.updateOwnProfile);
+router.delete("/:id", requireRole("admin"), usersController.deleteUser);
 router.patch(
   "/:id/role",
   requireRole("admin"),
