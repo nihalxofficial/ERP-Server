@@ -236,7 +236,7 @@ model CustomerNote {
 
 model CourierBooking {
   id            Int      @id @default(autoincrement())
-  bookingUid    String?  @unique @default(cuid())
+  bookingUid    String?  @default(cuid())
   storeId       Int?
   invoice       String
   orderId       Int?
@@ -249,6 +249,7 @@ model CourierBooking {
   lastSyncedAt  DateTime?
   createdAt     DateTime @default(now())
   updatedAt     DateTime @updatedAt
+  @@index([bookingUid])
   @@index([storeId, invoice])
   @@index([storeId, orderId])
   @@index([orderId])
