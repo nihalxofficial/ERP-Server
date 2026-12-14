@@ -7,7 +7,7 @@ import {
   bookSteadfastForOrder,
   listPendingParcelInvoices,
   listReturnRequests,
-  orderNumberFromInvoice,
+
 } from "../courier/courier.service";
 import { getCurrentStoreId } from "../stores/stores.service";
 import {
@@ -282,6 +282,8 @@ function mapOrderDetail(
     paymentMethodId: order.payment_method ?? "",
     transactionId: order.transaction_id ?? "",
     customerNote: order.customer_note ?? "",
+    productName: metaValue(order, "_erp_product_name") || items[0]?.name || "",
+    invoice: metaValue(order, "_erp_invoice") || order.number || String(order.id),
     courier: {
       consignmentId:
         metaValue(order, "_steadfast_consignment_id") ||
@@ -331,7 +333,7 @@ async function steadfastPendingOrderIds(
       new Set(
         invoices.flatMap((invoice) => [
           invoice,
-          orderNumberFromInvoice(invoice),
+          invoice,
         ]),
       ),
     );
@@ -576,8 +578,15 @@ function billingPayload(input: OrderUpdateInput): Record<string, string> {
     if (value !== undefined) billing[key] = value;
   };
 
-  set("first_name", input.firstName);
-  set("last_name", input.lastName);
+  if (input.name !== undefined) {
+    const parts = input.name.trim().split(/\s+/).filter(Boolean);
+    set("first_name", parts[0] ?? "");
+    set("last_name", parts.slice(1).join(" "));
+  } else {
+    set("first_name", input.firstName);
+    set("last_name", input.lastName);
+  }
+
   set("email", input.email);
   set("phone", input.phone);
   set("company", input.company);
@@ -613,7 +622,44 @@ export async function updateOrder(
   }
   if (input.customerNote !== undefined) payload.customer_note = input.customerNote;
 
+  const metaData: Array<{ key: string; value: string }> = [];
+  if (input.productName !== undefined) {
+    const trimmedProduct = input.productName.trim();
+    metaData.push({ key: "_erp_product_name", value: trimmedProduct });
+    if (trimmedProduct) {
+      const currentOrder = await getOrderById(id);
+      const firstItemId = currentOrder.line_items?.[0]?.id;
+      if (firstItemId) {
+        payload.line_items = [{ id: firstItemId, name: trimmedProduct }];
+      }
+    }
+  }
+  if (input.codAmount !== undefined) {
+    metaData.push({ key: "_erp_cod_amount", value: String(input.codAmount) });
+  }
+  if (input.invoice !== undefined) {
+    metaData.push({ key: "_erp_invoice", value: input.invoice.trim() });
+  }
+  if (metaData.length > 0) {
+    payload.meta_data = metaData;
+  }
+
   await wooWrite<WooOrder>(`/orders/${id}`, "PUT", payload);
+
+  const storeId = (await getCurrentStoreId()) ?? 0;
+  if (input.customerNote !== undefined || (input.invoice !== undefined && input.invoice.trim())) {
+    const bookingUpdate: { note?: string | null; invoice?: string } = {};
+    if (input.customerNote !== undefined) {
+      bookingUpdate.note = input.customerNote.trim() || null;
+    }
+    if (input.invoice !== undefined && input.invoice.trim()) {
+      bookingUpdate.invoice = input.invoice.trim();
+    }
+    await prisma.courierBooking.updateMany({
+      where: { storeId, orderId: id },
+      data: bookingUpdate,
+    });
+  }
 
   if (input.status) {
     await recordOrderTimeline({
@@ -623,7 +669,11 @@ export async function updateOrder(
       message: `Status changed to ${input.status}.`,
     });
   }
-  if (Object.keys(billing).length > 0 || input.customerNote !== undefined) {
+  if (
+    Object.keys(billing).length > 0 ||
+    input.customerNote !== undefined ||
+    metaData.length > 0
+  ) {
     await recordOrderTimeline({
       orderId: id,
       type: "edit",
@@ -726,6 +776,14 @@ export async function createOrderNote(id: number, input: OrderNoteInput) {
     note: input.note,
     customer_note: input.customerNote ?? false,
   });
+  if (input.customerNote) {
+    await wooWrite(`/orders/${id}`, "PUT", { customer_note: input.note }).catch(() => {});
+    const storeId = (await getCurrentStoreId()) ?? 0;
+    await prisma.courierBooking.updateMany({
+      where: { storeId, orderId: id },
+      data: { note: input.note.trim() || null },
+    });
+  }
   await recordOrderActivity(id, {
     action: "note_added",
     detail: input.note,

@@ -75,6 +75,7 @@ export interface WooOrderMeta {
 }
 
 interface WooOrderLineItem {
+  id?: number;
   product_id: number;
   variation_id?: number;
   name?: string;
@@ -548,6 +549,8 @@ export interface OrderDetail {
   paymentMethodId: string;
   transactionId: string;
   customerNote: string;
+  productName: string;
+  invoice: string;
   courier: {
     consignmentId: string;
     trackingCode: string;
@@ -620,6 +623,7 @@ export interface OrderListPageData {
 
 export interface OrderUpdateInput {
   status?: WooOrderStatus;
+  name?: string;
   firstName?: string;
   lastName?: string;
   email?: string;
@@ -631,6 +635,9 @@ export interface OrderUpdateInput {
   state?: string;
   postcode?: string;
   country?: string;
+  codAmount?: number;
+  productName?: string;
+  invoice?: string;
   customerNote?: string;
 }
 

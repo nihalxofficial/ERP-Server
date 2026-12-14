@@ -242,12 +242,14 @@ model CourierBooking {
   status        String   @default("pending")
   consignmentId String?
   trackingCode  String?
+  note          String?
   error         String?
   lastStatus    String?
   lastSyncedAt  DateTime?
   createdAt     DateTime @default(now())
   updatedAt     DateTime @updatedAt
-  @@unique([storeId, invoice])
+  @@index([storeId, invoice])
+  @@index([storeId, orderId])
   @@index([orderId])
   @@index([storeId])
 }

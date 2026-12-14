@@ -36,6 +36,7 @@ export const ordersQuerySchema = z.object({
 
 export const updateOrderBodySchema = z.object({
   status: editableOrderStatus.optional(),
+  name: z.string().optional(),
   firstName: z.string().optional(),
   lastName: z.string().optional(),
   email: z.string().optional(),
@@ -47,6 +48,9 @@ export const updateOrderBodySchema = z.object({
   state: z.string().optional(),
   postcode: z.string().optional(),
   country: z.string().optional(),
+  codAmount: z.coerce.number().min(0).optional(),
+  productName: z.string().optional(),
+  invoice: z.string().optional(),
   customerNote: z.string().optional(),
 });
 

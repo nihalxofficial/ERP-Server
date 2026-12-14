@@ -46,17 +46,14 @@ const STATUS_META = "_steadfast_status";
 // store prefix (S{storeId}-{orderNumber}). Old plain invoices stay valid for
 // tracking/resend/scan lookups of already-booked parcels.
 export function storeInvoice(
-  storeId: number | null | undefined,
+  _storeId: number | null | undefined,
   invoice: string,
 ): string {
-  const raw = invoice.trim();
-  if (!storeId || !raw) return raw;
-  const prefix = `S${storeId}-`;
-  return raw.startsWith(prefix) ? raw : `${prefix}${raw}`;
+  return invoice.trim();
 }
 
 export function orderNumberFromInvoice(invoice: string): string {
-  return invoice.trim().replace(/^S\d+-/, "");
+  return invoice.trim();
 }
 
 const STATE_LABELS: Record<SteadfastParcelStateKey, string> = {
@@ -376,6 +373,7 @@ async function attachWebhookStatus(
         invoice: true,
         lastStatus: true,
         orderId: true,
+        note: true,
       },
     });
 
@@ -404,6 +402,7 @@ async function attachWebhookStatus(
         ...row,
         webhookStatus: claim.lastStatus ?? row.webhookStatus,
         orderId: claim.orderId ?? row.orderId ?? null,
+        note: claim.note ?? row.note ?? "",
       };
     });
   } catch {
@@ -539,31 +538,28 @@ export async function getUnbookedWooOrders(): Promise<UnbookedWooOrder[]> {
       if (orders.length === 0) break;
 
       const storeId = await getCurrentStoreId();
-      const invoices = orders.flatMap((order) => {
-        const number = order.number || String(order.id);
-        return [number, storeInvoice(storeId, number)];
-      });
-      const bookedClaims = invoices.length
+      const orderIds = orders.map((order) => order.id);
+      const bookedClaims = orderIds.length
         ? await prisma.courierBooking.findMany({
             where: {
-              invoice: { in: invoices },
+              orderId: { in: orderIds },
               ...(storeId ? { storeId } : {}),
               consignmentId: { not: null },
             },
-            select: { invoice: true },
+            select: { orderId: true },
           })
         : [];
-      const bookedInvoices = new Set(
-        bookedClaims.map((claim) => orderNumberFromInvoice(claim.invoice ?? "")),
+      const bookedOrderIds = new Set(
+        bookedClaims.map((claim) => claim.orderId).filter((id): id is number => id !== null),
       );
 
       for (const order of orders) {
         if (results.length >= maxResults) break;
 
-        const invoice = order.number || String(order.id);
+        const invoice = metaValue(order, "_erp_invoice") || order.number || String(order.id);
         if (metaValue(order, CONSIGNMENT_META)) continue;
         if (metaValue(order, "steadfast_consignment_id")) continue;
-        if (bookedInvoices.has(invoice)) continue;
+        if (bookedOrderIds.has(order.id)) continue;
 
         results.push({
           id: order.id,
@@ -692,6 +688,7 @@ async function enrichReturnOrderIds(
         consignmentId: true,
         trackingCode: true,
         orderId: true,
+        note: true,
       },
     });
 
@@ -787,30 +784,8 @@ export async function createSteadfastOrder(
   const bookingStoreId = (await getCurrentStoreId()) ?? 0;
   const input = {
     ...rawInput,
-    invoice: storeInvoice(bookingStoreId, rawInput.invoice),
+    invoice: rawInput.invoice.trim(),
   };
-  const existing = await prisma.courierBooking.findFirst({
-    where: {
-      invoice: {
-        in: Array.from(
-          new Set([input.invoice, orderNumberFromInvoice(input.invoice)]),
-        ),
-      },
-      storeId: bookingStoreId,
-    },
-    orderBy: { updatedAt: "desc" },
-    select: { consignmentId: true, trackingCode: true, status: true },
-  });
-  // A failed claim with no consignment may retry with the same invoice:
-  // SteadFast refuses duplicate invoices, so a retry cannot double-book.
-  if (existing && !(existing.status === "failed" && !existing.consignmentId)) {
-    throw createAppError(
-      `Invoice ${input.invoice} is already ${existing.status}${
-        existing.consignmentId ? ` (${existing.consignmentId})` : ""
-      }.`,
-      409,
-    );
-  }
 
   const phone = normalizeBdPhone(input.recipientPhone);
   const address = input.recipientAddress.trim();
@@ -846,7 +821,6 @@ export async function createSteadfastOrder(
       where: {
         orderId: input.orderId,
         storeId: bookingStoreId,
-        invoice: { not: input.invoice },
         status: { notIn: ["superseded", "failed"] },
       },
       select: { consignmentId: true },
@@ -859,25 +833,15 @@ export async function createSteadfastOrder(
     }
   }
 
-  const claim = await prisma.courierBooking.findFirst({
-    where: { invoice: input.invoice, storeId: bookingStoreId },
-    select: { id: true },
+  const createdBooking = await prisma.courierBooking.create({
+    data: {
+      storeId: bookingStoreId,
+      invoice: input.invoice,
+      orderId: input.orderId ?? null,
+      note: input.note?.trim() || null,
+      status: "pending",
+    },
   });
-  if (claim) {
-    await prisma.courierBooking.updateMany({
-      where: { id: claim.id },
-      data: { orderId: input.orderId ?? null, status: "pending", error: null },
-    });
-  } else {
-    await prisma.courierBooking.create({
-      data: {
-        storeId: bookingStoreId,
-        invoice: input.invoice,
-        orderId: input.orderId ?? null,
-        status: "pending",
-      },
-    });
-  }
 
   let data: Record<string, unknown>;
   try {
@@ -891,8 +855,8 @@ export async function createSteadfastOrder(
     });
   } catch (error) {
     const message = error instanceof Error ? error.message : "Booking failed";
-    await prisma.courierBooking.updateMany({
-      where: { invoice: input.invoice, storeId: bookingStoreId, status: "pending" },
+    await prisma.courierBooking.update({
+      where: { id: createdBooking.id },
       data: { status: "failed", error: message },
     });
     await prisma.activityLog.create({
@@ -930,15 +894,15 @@ export async function createSteadfastOrder(
   if (!consignmentId) {
     const msg =
       typeof data.message === "string" ? data.message : "No consignment returned";
-    await prisma.courierBooking.updateMany({
-      where: { invoice: input.invoice, storeId: bookingStoreId },
+    await prisma.courierBooking.update({
+      where: { id: createdBooking.id },
       data: { status: "failed", error: msg },
     });
     throw createAppError(`SteadFast booking failed: ${msg}`, 502);
   }
 
-  await prisma.courierBooking.updateMany({
-    where: { invoice: input.invoice, storeId: bookingStoreId },
+  await prisma.courierBooking.update({
+    where: { id: createdBooking.id },
     data: {
       status: "booked",
       consignmentId,
@@ -946,6 +910,12 @@ export async function createSteadfastOrder(
       error: null,
     },
   });
+
+  if (input.orderId && input.note !== undefined) {
+    await wooWrite(`/orders/${input.orderId}`, "PUT", {
+      customer_note: input.note.trim(),
+    }).catch(() => {});
+  }
 
   return { consignmentId, trackingCode, status };
 }
@@ -1215,43 +1185,8 @@ export async function createSteadfastBulkOrders(
   const bookingStoreId = (await getCurrentStoreId()) ?? 0;
   items = items.map((item) => ({
     ...item,
-    invoice: storeInvoice(bookingStoreId, item.invoice),
+    invoice: item.invoice.trim(),
   }));
-  const invoices = items
-    .map((item) => item.invoice.trim())
-    .filter(Boolean);
-
-  const existing = invoices.length
-    ? await prisma.courierBooking.findMany({
-        where: { invoice: { in: invoices }, storeId: bookingStoreId },
-        select: { invoice: true, status: true, consignmentId: true },
-      })
-    : [];
-
-  const retryable = new Set(
-    existing
-      .filter(
-        (row) =>
-          !row.consignmentId &&
-          row.status === "failed",
-      )
-      .map((row) => row.invoice),
-  );
-
-  if (retryable.size > 0) {
-    await prisma.courierBooking.deleteMany({
-      where: {
-        invoice: { in: Array.from(retryable) },
-        storeId: bookingStoreId,
-      },
-    });
-  }
-
-  const blocked = new Map(
-    existing
-      .filter((row) => !retryable.has(row.invoice))
-      .map((row) => [row.invoice, row]),
-  );
 
   const pending: Array<{
     item: SteadfastCreateOrderInput;
@@ -1307,15 +1242,7 @@ export async function createSteadfastBulkOrders(
       continue;
     }
 
-    const already = blocked.get(invoice);
-    if (already) {
-      results.push({
-        invoice,
-        status: "error",
-        error: `Invoice ${invoice} is already ${already.status}.`,
-      });
-      continue;
-    }
+
 
     if (seenInvoices.has(invoice)) {
       results.push({
@@ -1409,40 +1336,25 @@ export async function createSteadfastBulkOrders(
     };
   }
 
-  await prisma.courierBooking.createMany({
-    data: pending.map(({ item, payload }) => ({
-      storeId: bookingStoreId,
-      invoice: payload.invoice,
-      orderId: item.orderId ?? null,
-      status: "pending",
-    })),
-    skipDuplicates: true,
-  });
-
-  let response: { data?: unknown };
-  const inserted = await prisma.courierBooking.findMany({
-    where: {
-      invoice: { in: pending.map(({ payload }) => payload.invoice) },
-      storeId: bookingStoreId,
-      status: "pending",
-      consignmentId: null,
-    },
-    select: { invoice: true },
-  });
-  const insertedSet = new Set(inserted.map((row) => row.invoice));
-
-  const toSend = pending.filter(({ payload }) =>
-    insertedSet.has(payload.invoice),
+  const createdRows = await Promise.all(
+    pending.map(({ item, payload }) =>
+      prisma.courierBooking.create({
+        data: {
+          storeId: bookingStoreId,
+          invoice: payload.invoice,
+          orderId: item.orderId ?? null,
+          note: item.note?.trim() || null,
+          status: "pending",
+        },
+        select: { id: true, invoice: true, orderId: true },
+      }),
+    ),
   );
-  for (const { payload } of pending) {
-    if (!insertedSet.has(payload.invoice)) {
-      results.push({
-        invoice: payload.invoice,
-        status: "error",
-        error: "This invoice is already being booked.",
-      });
-    }
-  }
+  const bookingIdByInvoice = new Map(
+    createdRows.map((row) => [row.invoice, row.id]),
+  );
+  const toSend = pending;
+  let response: { data?: unknown };
 
   if (toSend.length === 0) {
     return {
@@ -1461,14 +1373,13 @@ export async function createSteadfastBulkOrders(
   } catch (error) {
     const message =
       error instanceof Error ? error.message : "Bulk booking failed.";
-    await prisma.courierBooking.updateMany({
-      where: {
-        invoice: { in: toSend.map(({ payload }) => payload.invoice) },
-        storeId: bookingStoreId,
-        consignmentId: null,
-      },
-      data: { status: "failed", error: message },
-    });
+    const createdIds = createdRows.map((row) => row.id);
+    if (createdIds.length > 0) {
+      await prisma.courierBooking.updateMany({
+        where: { id: { in: createdIds } },
+        data: { status: "failed", error: message },
+      });
+    }
     throw error;
   }
 
@@ -1482,17 +1393,20 @@ export async function createSteadfastBulkOrders(
     if (invoice) byInvoice.set(invoice, record);
   }
 
-  for (const { payload } of toSend) {
+  for (const { item, payload } of toSend) {
     const invoice = payload.invoice;
+    const bookingId = bookingIdByInvoice.get(invoice);
     const row = byInvoice.get(invoice);
 
     if (!row) {
       const error = "SteadFast did not return a result for this invoice.";
       results.push({ invoice, status: "error", error });
-      await prisma.courierBooking.updateMany({
-        where: { invoice, storeId: bookingStoreId },
-        data: { status: "failed", error },
-      });
+      if (bookingId) {
+        await prisma.courierBooking.update({
+          where: { id: bookingId },
+          data: { status: "failed", error },
+        });
+      }
       continue;
     }
 
@@ -1513,23 +1427,32 @@ export async function createSteadfastBulkOrders(
         consignmentId,
         trackingCode,
       });
-      await prisma.courierBooking.updateMany({
-        where: { invoice, storeId: bookingStoreId },
-        data: {
-          status: "booked",
-          consignmentId,
-          trackingCode: trackingCode || null,
-          error: null,
-          lastStatus: "in_review",
-        },
-      });
+      if (bookingId) {
+        await prisma.courierBooking.update({
+          where: { id: bookingId },
+          data: {
+            status: "booked",
+            consignmentId,
+            trackingCode: trackingCode || null,
+            error: null,
+            lastStatus: "in_review",
+          },
+        });
+      }
+      if (item.orderId && item.note !== undefined) {
+        await wooWrite(`/orders/${item.orderId}`, "PUT", {
+          customer_note: item.note.trim(),
+        }).catch(() => {});
+      }
     } else {
       const message = error || "SteadFast rejected this parcel.";
       results.push({ invoice, status: "error", error: message });
-      await prisma.courierBooking.updateMany({
-        where: { invoice, storeId: bookingStoreId },
-        data: { status: "failed", error: message },
-      });
+      if (bookingId) {
+        await prisma.courierBooking.update({
+          where: { id: bookingId },
+          data: { status: "failed", error: message },
+        });
+      }
     }
   }
 
@@ -1767,19 +1690,15 @@ export async function bookSteadfastForOrder(
   }
 
   const bookingStoreId = (await getCurrentStoreId()) ?? 0;
-  const invoice = storeInvoice(
-    bookingStoreId,
-    order.number ?? String(order.id),
-  );
+  const invoice =
+    metaValue(order, "_erp_invoice") || order.number || String(order.id);
   const claim = await prisma.courierBooking.findFirst({
     where: {
-      invoice: {
-        in: Array.from(new Set([invoice, orderNumberFromInvoice(invoice)])),
-      },
+      orderId: order.id,
       storeId: bookingStoreId,
     },
     orderBy: { updatedAt: "desc" },
-    select: { status: true, consignmentId: true, updatedAt: true },
+    select: { id: true, status: true, consignmentId: true, updatedAt: true },
   });
   if (claim?.consignmentId) {
     return {
@@ -1797,8 +1716,8 @@ export async function bookSteadfastForOrder(
     try {
       const existing = await getSteadfastTrackingStatus("invoice", invoice);
       if (existing?.consignmentId) {
-        await prisma.courierBooking.updateMany({
-          where: { invoice, storeId: bookingStoreId },
+        await prisma.courierBooking.update({
+          where: { id: claim.id },
           data: {
             status: "booked",
             consignmentId: existing.consignmentId,
@@ -1819,8 +1738,8 @@ export async function bookSteadfastForOrder(
     } catch {
       // No existing parcel; safe to retry.
     }
-    await prisma.courierBooking.deleteMany({
-      where: { invoice, storeId: bookingStoreId },
+    await prisma.courierBooking.delete({
+      where: { id: claim.id },
     });
   }
 
