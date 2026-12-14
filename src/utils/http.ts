@@ -82,7 +82,16 @@ function apiLevelError(
 
   if (!failed) return null;
 
-  const message = validationDetails(data) || cleanMessage(data);
+  const rawValidation = validationDetails(data);
+  const rawClean = cleanMessage(data);
+  const combined = rawValidation || rawClean;
+  const duplicateInvoice =
+    /invoice.*already.*taken|already.*taken.*invoice|duplicate.*invoice/i.test(
+      combined,
+    )
+      ? "SteadFast rejected this invoice because it has already been used on SteadFast. Please enter a different custom invoice."
+      : "";
+  const message = duplicateInvoice || combined;
   const statusCode =
     typeof status === "number" && status >= 400 ? status : undefined;
 

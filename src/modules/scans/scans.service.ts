@@ -1,4 +1,4 @@
-﻿import { prisma } from "../../prisma";
+import { prisma } from "../../prisma";
 import { createAppError } from "../../middlewares/errorHandler";
 import { getSteadfastTrackingStatus } from "../../utils/steadfast";
 import { getOrderById } from "../../utils/woocommerce";
@@ -124,10 +124,7 @@ export async function scanParcel(input: {
       select: { orderId: true },
     })
     .catch(() => null);
-  const plainInvoice = invoice.split("-R-")[0];
-  const orderId =
-    booking?.orderId ??
-    (/^\d+$/.test(plainInvoice) ? Number(plainInvoice) : null);
+  const orderId = booking?.orderId ?? null;
   if (!orderId) {
     throw createAppError("No ERP order is linked to this parcel.", 404);
   }

@@ -1,3 +1,5 @@
+import { randomUUID } from "node:crypto";
+import { runWithStore } from "../../utils/requestContext";
 import { getCurrencyDisplay, getSteadfastPickupAddressId } from "../../config/env";
 import { createAppError } from "../../middlewares/errorHandler";
 import { getCurrentStoreId, resolveIntegrationAvailability } from "../stores/stores.service";
@@ -297,35 +299,38 @@ export async function reconcileCourierStatuses(limit = 20) {
 
   for (const booking of bookings) {
     try {
-      const tracking = await getSteadfastTrackingStatus(
-        "cid",
-        booking.consignmentId!,
-      );
-      await prisma.courierBooking.updateMany({
-        where: { id: booking.id },
-        data: {
-          lastStatus: tracking.deliveryStatus,
-          lastSyncedAt: new Date(),
-          trackingCode: tracking.trackingCode ?? booking.trackingCode,
-        },
-      });
-
-      if (booking.orderId) {
-        await wooWrite(`/orders/${booking.orderId}`, "PUT", {
-          meta_data: [
-            { key: STATUS_META, value: tracking.deliveryStatus },
-            { key: TRACKING_META, value: tracking.trackingCode ?? booking.trackingCode ?? "" },
-          ],
+      await runWithStore(booking.storeId ?? undefined, async () => {
+        const tracking = await getSteadfastTrackingStatus(
+          "cid",
+          booking.consignmentId!,
+        );
+        await prisma.courierBooking.updateMany({
+          where: { id: booking.id },
+          data: {
+            ...(booking.bookingUid ? {} : { bookingUid: randomUUID() }),
+            lastStatus: tracking.deliveryStatus,
+            lastSyncedAt: new Date(),
+            trackingCode: tracking.trackingCode ?? booking.trackingCode,
+          },
         });
-        if ((booking.lastStatus ?? "") !== (tracking.deliveryStatus ?? "")) {
-          await recordOrderTimeline({
-            orderId: booking.orderId,
-            type: "tracking",
-            actor: "SteadFast",
-            message: `SteadFast status: ${tracking.deliveryStatus || "updated"}.`,
+
+        if (booking.orderId) {
+          await wooWrite(`/orders/${booking.orderId}`, "PUT", {
+            meta_data: [
+              { key: STATUS_META, value: tracking.deliveryStatus },
+              { key: TRACKING_META, value: tracking.trackingCode ?? booking.trackingCode ?? "" },
+            ],
           });
+          if ((booking.lastStatus ?? "") !== (tracking.deliveryStatus ?? "")) {
+            await recordOrderTimeline({
+              orderId: booking.orderId,
+              type: "tracking",
+              actor: "SteadFast",
+              message: `SteadFast status: ${tracking.deliveryStatus || "updated"}.`,
+            });
+          }
         }
-      }
+      });
       updated += 1;
     } catch {
       failed += 1;
@@ -581,12 +586,14 @@ export async function trackParcel(
   const invoiceCandidates = [query];
   const local = query
     ? await prisma.courierBooking.findFirst({
-        where:
-          mode === "cid"
+        where: {
+          ...(storeId ? { storeId } : {}),
+          ...(mode === "cid"
             ? { consignmentId: query }
             : mode === "invoice"
               ? { invoice: { in: invoiceCandidates } }
-              : { trackingCode: query },
+              : { trackingCode: query }),
+        },
         select: {
           invoice: true,
           consignmentId: true,
@@ -850,7 +857,7 @@ export async function createSteadfastOrder(
         action: "SteadFast booking failed",
         entity: "courier",
         entityId: String(input.orderId ?? input.invoice),
-        meta: { detail: message, invoice: input.invoice },
+        meta: { detail: message, invoice: input.invoice, bookingUid: createdBooking.bookingUid },
       },
     });
     await notifyEvent({

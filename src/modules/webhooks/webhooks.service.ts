@@ -286,16 +286,18 @@ export async function handleSteadfastWebhook(
 
       if (booking.orderId && (status || trackingCode)) {
         try {
-          await wooWrite(`/orders/${booking.orderId}`, "PUT", {
-            meta_data: [
-              ...(status
-                ? [{ key: "_steadfast_status", value: status }]
-                : []),
-              ...(trackingCode
-                ? [{ key: "_steadfast_tracking_code", value: trackingCode }]
-                : []),
-            ],
-          });
+          await runWithStore(booking.storeId ?? undefined, () =>
+            wooWrite(`/orders/${booking.orderId}`, "PUT", {
+              meta_data: [
+                ...(status
+                  ? [{ key: "_steadfast_status", value: status }]
+                  : []),
+                ...(trackingCode
+                  ? [{ key: "_steadfast_tracking_code", value: trackingCode }]
+                  : []),
+              ],
+            }),
+          );
         } catch {
           // The webhook is still valid even if the Woo metadata sync fails.
         }
