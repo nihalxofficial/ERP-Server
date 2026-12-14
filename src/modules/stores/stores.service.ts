@@ -64,8 +64,8 @@ const DEFAULT_SF_BASE = "https://portal.packzy.com/api/v1";
 function maskSecret(value?: string | null): string {
   const raw = (value ?? "").trim();
   if (!raw) return "";
-  if (raw.length <= 6) return "â€¢â€¢â€¢â€¢â€¢â€¢";
-  return `${raw.slice(0, 3)}â€¢â€¢â€¢â€¢${raw.slice(-4)}`;
+  if (raw.length <= 6) return "••••••";
+  return `${raw.slice(0, 3)}••••${raw.slice(-4)}`;
 }
 
 function cleanUrl(value?: string | null): string {

@@ -69,7 +69,7 @@ function mapOrderSummary(order: WooOrder): CustomerOrderSummary {
     dateCreated: order.date_created,
     total: Number(order.total) || 0,
     itemsCount,
-    paymentMethod: order.payment_method_title || order.payment_method || "â€”",
+    paymentMethod: order.payment_method_title || order.payment_method || "—",
   };
 }
 
@@ -364,11 +364,11 @@ export async function getCustomerDetail(
     else if (order.status === "cancelled") statusCounts.cancelled += 1;
     else statusCounts.other += 1;
 
-    const method = order.paymentMethod || "â€”";
+    const method = order.paymentMethod || "—";
     paymentFrequency.set(method, (paymentFrequency.get(method) ?? 0) + 1);
   }
   const preferredPaymentMethod =
-    [...paymentFrequency.entries()].sort((a, b) => b[1] - a[1])[0]?.[0] ?? "â€”";
+    [...paymentFrequency.entries()].sort((a, b) => b[1] - a[1])[0]?.[0] ?? "—";
 
   const isCodMethod = (method: string) => /cod|cash/i.test(method);
   let codCount = 0;

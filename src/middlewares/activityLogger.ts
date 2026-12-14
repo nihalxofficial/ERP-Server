@@ -319,7 +319,7 @@ export function logActivity(
       text(errorBody.message) || text(errorBody.error) || `HTTP ${res.statusCode}`;
     const action = failed ? `${described.action} failed` : described.action;
     const detail = failed
-      ? [described.detail, errorMessage].filter(Boolean).join(" · ")
+      ? [described.detail, errorMessage].filter(Boolean).join(" - ")
       : described.detail;
     const entityId =
       text(bodyData.orderId) ||

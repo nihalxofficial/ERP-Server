@@ -242,20 +242,20 @@ export async function scanParcel(input: {
       throw createAppError(
         `Scan recorded but stock could not be restocked: ${
           error instanceof Error ? error.message : "WooCommerce update failed"
-        }. Nothing was restocked â€” scan the parcel again to retry.`,
+        }. Nothing was restocked — scan the parcel again to retry.`,
         502,
       );
     }
     if (result.failed > 0 && result.succeeded === 0) {
       await releaseScanClaim(scan.id);
       throw createAppError(
-        `Scan recorded but stock could not be restocked: ${result.errors.join(" ")} Nothing was restocked â€” scan the parcel again to retry.`,
+        `Scan recorded but stock could not be restocked: ${result.errors.join(" ")} Nothing was restocked — scan the parcel again to retry.`,
         502,
       );
     }
     if (result.failed > 0) {
       throw createAppError(
-        `Parcel scanned and partly restocked (${result.succeeded} item(s) done, ${result.failed} failed: ${result.errors.join(" ")}). Do not scan again â€” fix the failed item(s) manually.`,
+        `Parcel scanned and partly restocked (${result.succeeded} item(s) done, ${result.failed} failed: ${result.errors.join(" ")}). Do not scan again — fix the failed item(s) manually.`,
         502,
       );
     }

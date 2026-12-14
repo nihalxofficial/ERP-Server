@@ -1,4 +1,4 @@
-﻿# Commerce ERP â€” Backend Server
+﻿# Commerce ERP — Backend Server
 
 A layered **Express 5 + TypeScript + Prisma + PostgreSQL** backend service powering Commerce ERP operations, third-party e-commerce/courier integrations, security enforcement, and automated database backups.
 
@@ -42,7 +42,7 @@ The codebase follows a clean **Layered Modular Architecture**:
   - COD is capped server-side to the unpaid balance (integer paisa) on single, bulk and resend booking; paid orders default to COD 0.
   - Resend runs under a per-order lock. When a previous parcel is still active it returns an `ACTIVE_PARCEL` confirmation warning instead of a hard block; a confirmed (`force`) resend supersedes the old booking and is audited with the acting user.
   - Refunds are capped at order total minus prior refunds; undelivered COD orders cannot be refunded because no money was received.
-  - Profit is payout-based cash: SteadFast net payouts (all pages synced) + gross wallet receipts âˆ’ refunds once âˆ’ delivered product cost âˆ’ other expenses.
+  - Profit is payout-based cash: SteadFast net payouts (all pages synced) + gross wallet receipts — refunds once — delivered product cost — other expenses.
   - Scanned returns appear in Return Restock whatever the Woo status; restock claims one received parcel, requires its order, and verifies quantity against the Woo order.
 - **Operational Persistence:** PostgreSQL-backed modules for expenses, product costs, stock movement logs, customer/order notes, delivery reminders, employee attendance, and task management.
 - **Order Detail:** A single-order view returning order/COD totals, refund total, paid state, payment timestamps and transaction ID, SteadFast consignment/tracking from order meta, line-item SKU/price/subtotal, notes, order activity and assignments.

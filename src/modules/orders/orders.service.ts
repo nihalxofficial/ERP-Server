@@ -190,7 +190,7 @@ function mapOrderListItem(order: WooOrder, timeZone: string): OrderListItem {
     items,
     date: order.date_created,
     dateLabel: formatOrderDate(order.date_created, timeZone),
-    paymentMethod: order.payment_method_title ?? order.payment_method ?? "â€”",
+    paymentMethod: order.payment_method_title ?? order.payment_method ?? "—",
     city: billing?.city ?? "",
   };
 }
@@ -260,17 +260,17 @@ function mapOrderDetail(
     dateLabel: formatOrderDate(order.date_created, timeZone),
     datePaidLabel: order.date_paid
       ? formatOrderDate(order.date_paid, timeZone)
-      : "â€”",
+      : "—",
     dateCompletedLabel: order.date_completed
       ? formatOrderDate(order.date_completed, timeZone)
-      : "â€”",
+      : "—",
     customerName: customerName(order),
     firstName: billing.first_name ?? "",
     lastName: billing.last_name ?? "",
     email: billing.email ?? "",
     phone: billing.phone ?? "",
     company: billing.company ?? "",
-    address: address || "â€”",
+    address: address || "—",
     address1: shipping.address_1 ?? "",
     address2: shipping.address_2 ?? "",
     city: shipping.city ?? "",
@@ -278,7 +278,7 @@ function mapOrderDetail(
     postcode: shipping.postcode ?? "",
     country: shipping.country ?? "",
     paymentMethod:
-      order.payment_method_title ?? order.payment_method ?? "â€”",
+      order.payment_method_title ?? order.payment_method ?? "—",
     paymentMethodId: order.payment_method ?? "",
     transactionId: order.transaction_id ?? "",
     customerNote: order.customer_note ?? "",
