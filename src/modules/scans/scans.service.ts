@@ -91,43 +91,115 @@ export async function scanParcel(input: {
   const code = input.code.trim();
   if (!code) throw createAppError("Scan a barcode first.", 422);
 
+  const contextStoreId = await getCurrentStoreId();
+  const claimFields = {
+    id: true,
+    storeId: true,
+    consignmentId: true,
+    trackingCode: true,
+    invoice: true,
+    orderId: true,
+    lastStatus: true,
+  } as const;
+
+  let booking = await prisma.courierBooking
+    .findFirst({
+      where: {
+        ...(contextStoreId ? { storeId: contextStoreId } : {}),
+        OR: [
+          { consignmentId: code },
+          { trackingCode: code },
+          { invoice: code },
+        ],
+      },
+      orderBy: { updatedAt: "desc" },
+      select: claimFields,
+    })
+    .catch(() => null);
+
+  // SteadFast status is optional: an in-review parcel with a pending return
+  // request may not resolve there yet, but the ERP booking still identifies it.
   let tracking: Awaited<
     ReturnType<typeof getSteadfastTrackingStatus>
   > | null = null;
-  for (const mode of ["cid", "tracking", "invoice"] as const) {
+  const lookupModes = booking
+    ? (["cid"] as const)
+    : (["cid", "tracking", "invoice"] as const);
+  for (const mode of lookupModes) {
     try {
       tracking = await getSteadfastTrackingStatus(mode, code);
       if (tracking) break;
     } catch {
-      // Try the next lookup mode.
+      // Fall back to the local booking / next lookup mode.
     }
   }
-  if (!tracking) {
-    throw createAppError("No parcel found for this barcode.", 404);
+
+  if (!booking && tracking) {
+    const trackingKeys = Array.from(
+      new Set(
+        [tracking.consignmentId, tracking.trackingCode, tracking.invoice]
+          .map((value) => String(value ?? "").trim())
+          .filter((value) => value && value !== code),
+      ),
+    );
+    if (trackingKeys.length > 0) {
+      booking = await prisma.courierBooking
+        .findFirst({
+          where: {
+            ...(contextStoreId ? { storeId: contextStoreId } : {}),
+            OR: trackingKeys.flatMap((value) => [
+              { consignmentId: value },
+              { trackingCode: value },
+              { invoice: value },
+            ]),
+          },
+          orderBy: { updatedAt: "desc" },
+          select: claimFields,
+        })
+        .catch(() => null);
+    }
   }
 
-  const consignmentId = String(tracking.consignmentId ?? "").trim();
-  const trackingCode = String(tracking.trackingCode ?? "").trim();
-  const invoice = String(tracking.invoice ?? "").trim();
+  if (!booking) {
+    const otherStore = contextStoreId
+      ? await prisma.courierBooking
+          .findFirst({
+            where: {
+              storeId: { not: contextStoreId },
+              OR: [
+                { consignmentId: code },
+                { trackingCode: code },
+                { invoice: code },
+              ],
+            },
+            select: { storeId: true },
+          })
+          .catch(() => null)
+      : null;
 
-  const orderStoreId = await getCurrentStoreId();
-  const booking = await prisma.courierBooking
-    .findFirst({
-      where: {
-        ...(orderStoreId ? { storeId: orderStoreId } : {}),
-        OR: [
-          ...(consignmentId ? [{ consignmentId }] : []),
-          ...(trackingCode ? [{ trackingCode }] : []),
-          ...(invoice ? [{ invoice }] : []),
-        ],
-      },
-      select: { orderId: true },
-    })
-    .catch(() => null);
-  const orderId = booking?.orderId ?? null;
+    if (otherStore?.storeId) {
+      throw createAppError(
+        `This parcel belongs to another store (#${otherStore.storeId}). Switch to that store and scan again.`,
+        409,
+      );
+    }
+    if (!tracking) {
+      throw createAppError("No parcel found for this barcode.", 404);
+    }
+    throw createAppError("No ERP order is linked to this parcel.", 404);
+  }
+
+  const consignmentId = (booking.consignmentId || tracking?.consignmentId || "").trim();
+  const trackingCode = (booking.trackingCode || tracking?.trackingCode || "").trim();
+  const invoice = (booking.invoice || tracking?.invoice || "").trim();
+  const orderId = booking.orderId;
   if (!orderId) {
     throw createAppError("No ERP order is linked to this parcel.", 404);
   }
+
+  const returnStatus = tracking?.returnStatus || "";
+  const parcelStatus =
+    tracking?.deliveryStatus || booking.lastStatus || "";
 
   const duplicate = await prisma.scanEvent.findFirst({
     where: {
@@ -162,7 +234,7 @@ export async function scanParcel(input: {
 
   const scannedBy = input.scannedBy?.trim() || "System";
   const device = input.device?.trim() || "Manual";
-  const storeId = await getCurrentStoreId();
+  const storeId = contextStoreId ?? booking.storeId ?? null;
   const dedupeKey = `${storeId ?? 0}:${
     consignmentId || trackingCode || orderNumber
   }`;
@@ -180,8 +252,8 @@ export async function scanParcel(input: {
           orderId,
           scannedBy,
           device,
-          returnStatus: tracking.returnStatus || null,
-          parcelStatus: tracking.deliveryStatus || null,
+          returnStatus: returnStatus || null,
+          parcelStatus: parcelStatus || null,
         },
       });
       if (items.length > 0) {
@@ -261,7 +333,7 @@ export async function scanParcel(input: {
     type: "tracking",
     actor: scannedBy,
     message: `Courier status: ${
-      tracking.returnStatus || tracking.deliveryStatus || "updated"
+      returnStatus || parcelStatus || "updated"
     } (scanned via ${device}).`,
   });
 
@@ -274,8 +346,8 @@ export async function scanParcel(input: {
     scannedBy,
     device,
     scannedAt: scan.scannedAt.toISOString(),
-    returnStatus: tracking.returnStatus || "",
-    parcelStatus: tracking.deliveryStatus || "",
+    returnStatus,
+    parcelStatus,
     items,
   };
 }
