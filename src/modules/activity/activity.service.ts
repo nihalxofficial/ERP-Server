@@ -1,4 +1,4 @@
-﻿import type { Prisma } from "../../generated/prisma/client";
+import type { Prisma } from "../../generated/prisma/client";
 import { prisma } from "../../prisma";
 import { getCurrentStoreId } from "../stores/stores.service";
 import { zonedDayRange } from "../../utils/timezone";
