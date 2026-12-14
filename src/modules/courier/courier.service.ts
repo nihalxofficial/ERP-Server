@@ -1,7 +1,7 @@
 import { getCurrencyDisplay, getSteadfastPickupAddressId } from "../../config/env";
 import { createAppError } from "../../middlewares/errorHandler";
 import { getCurrentStoreId, resolveIntegrationAvailability } from "../stores/stores.service";
-import { getContextRole } from "../../utils/requestContext";
+
 import { notifyEvent } from "../notifications/notifications.service";
 import { prisma } from "../../prisma";
 import {
@@ -45,16 +45,7 @@ const STATUS_META = "_steadfast_status";
 // invoices. Two stores can share an order number, so new bookings carry a
 // store prefix (S{storeId}-{orderNumber}). Old plain invoices stay valid for
 // tracking/resend/scan lookups of already-booked parcels.
-export function storeInvoice(
-  _storeId: number | null | undefined,
-  invoice: string,
-): string {
-  return invoice.trim();
-}
 
-export function orderNumberFromInvoice(invoice: string): string {
-  return invoice.trim();
-}
 
 const STATE_LABELS: Record<SteadfastParcelStateKey, string> = {
   in_review: "In Review",
@@ -355,8 +346,7 @@ async function attachWebhookStatus(
   );
   if (consignments.length === 0 && invoices.length === 0) return rows;
 
-  const storeId =
-    getContextRole() === "admin" ? null : await getCurrentStoreId();
+  const storeId = await getCurrentStoreId();
   try {
     const claims = await prisma.courierBooking.findMany({
       where: {
@@ -588,10 +578,7 @@ export async function trackParcel(
 ) {
   const query = q.trim();
   const storeId = await getCurrentStoreId();
-  const invoiceCandidates =
-    mode === "invoice"
-      ? Array.from(new Set([query, storeInvoice(storeId, query)]))
-      : [query];
+  const invoiceCandidates = [query];
   const local = query
     ? await prisma.courierBooking.findFirst({
         where:
@@ -711,9 +698,7 @@ async function enrichReturnOrderIds(
         byInvoice.get(item.invoice ?? "") ??
         byConsignment.get(item.consignmentId) ??
         byTracking.get(item.trackingCode ?? "");
-      const plainInvoice = item.invoice
-        ? orderNumberFromInvoice(item.invoice)
-        : "";
+      const plainInvoice = item.invoice ? item.invoice.trim() : "";
       const fallback =
         !claim && /^\d+$/.test(plainInvoice) ? Number(plainInvoice) : null;
       return { ...item, orderId: claim ?? fallback ?? null };
@@ -725,8 +710,7 @@ async function enrichReturnOrderIds(
 
 export async function listReturnRequests(page = 1) {
   const items = await enrichReturnOrderIds(await getSteadfastReturnRequests(page));
-  const storeId =
-    getContextRole() === "admin" ? null : await getCurrentStoreId();
+  const storeId = await getCurrentStoreId();
   if (!storeId || items.length === 0) return items;
 
   const invoices = Array.from(
@@ -861,6 +845,7 @@ export async function createSteadfastOrder(
     });
     await prisma.activityLog.create({
       data: {
+        storeId: bookingStoreId,
         actor: "System",
         action: "SteadFast booking failed",
         entity: "courier",
@@ -963,11 +948,7 @@ async function resendSteadfastOrderLocked(
     const original = input.originalInvoice.trim();
     conditions.push({
       storeId: bookingStoreId,
-      invoice: {
-        in: Array.from(
-          new Set([original, storeInvoice(bookingStoreId, original)]),
-        ),
-      },
+      invoice: original,
     });
   }
 
@@ -1012,7 +993,8 @@ async function resendSteadfastOrderLocked(
     } catch {
       await prisma.activityLog.create({
         data: {
-          actor: "System",
+          storeId: bookingStoreId,
+        actor: "System",
           action: "Parcel resend blocked",
           entity: "courier",
           entityId: String(input.orderId),

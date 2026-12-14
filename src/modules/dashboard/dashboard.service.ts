@@ -14,7 +14,7 @@ import {
   getRecentOrders,
   getSalesReport,
 } from "../../utils/woocommerce";
-import { resolveIntegrationAvailability } from "../stores/stores.service";
+import { getCurrentStoreId, resolveIntegrationAvailability } from "../stores/stores.service";
 import { createAppError } from "../../middlewares/errorHandler";
 import { prisma } from "../../prisma";
 import type {
@@ -1193,8 +1193,15 @@ export async function getDashboardData(
   const steadfastParcelStates = buildParcelStates(parcelStates);
   const steadfastRecentParcels = buildLatestParcels(parcelLists, timeZone);
 
+  const reminderStoreId = await getCurrentStoreId();
   const pendingReminders = await prisma.reminder
-    .findMany({ where: { status: "pending" }, orderBy: { dueAt: "asc" } })
+    .findMany({
+      where: {
+        status: "pending",
+        ...(reminderStoreId ? { storeId: reminderStoreId } : {}),
+      },
+      orderBy: { dueAt: "asc" },
+    })
     .catch(() => []);
   const todayReminders: DashboardReminder[] = pendingReminders
     .filter(

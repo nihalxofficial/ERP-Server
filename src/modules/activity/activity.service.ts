@@ -1,5 +1,6 @@
 ﻿import type { Prisma } from "../../generated/prisma/client";
 import { prisma } from "../../prisma";
+import { getCurrentStoreId } from "../stores/stores.service";
 import { zonedDayRange } from "../../utils/timezone";
 
 const PER_PAGE = 20;
@@ -53,8 +54,10 @@ export async function listActivityLogs(
     });
   }
 
+  const storeId = await getCurrentStoreId();
   const where = {
     ...(domain !== "all" ? { entity: domain } : {}),
+    ...(storeId ? { OR: [{ storeId }, { storeId: null }] } : {}),
     ...(and.length > 0 ? { AND: and } : {}),
   };
   const perPage = Math.min(Math.max(limit, 1), 100);
