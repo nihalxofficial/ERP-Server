@@ -113,8 +113,9 @@ npm start
 - **Scan:** unique per-consignment `dedupeKey`; one successful scan restocks exact product/variation quantities; duplicate scans blocked; restock uses `skipClaim` from scan.
 - **Permissions:** each `PERMISSIONS` entry has a description. Delete/category actions are consolidated into `products.edit`; product cost also uses `products.edit`; return restock uses `courier.scan`. One `courier.book` key gates both `/courier/book` and `/courier/book-orders`; resend, scan and pickup are separate keys. Stores/backup routes stay admin-role gated. Every gated route returns 403; new permission keys are backfilled for existing users from legacy role defaults.
 - **Notifications:** `UserNotification` with `(userId, eventKey)` dedupe from Woo/SteadFast webhooks, order assignment, booking failures and new SteadFast payouts; shared items go to admins. `OrderStatusSnapshot` stores the last Woo status per store+order, so metadata-only `order.updated` webhooks do not create repeated notifications. The panel and unread badge only count the last 7 days. Store cards persist per-store WordPress username/application password (encrypted) for media uploads; the selected store is used and there is no cross-store env fallback.
-- **Backups** include permission, timeline, scan, notification, assignment and expense-category tables; restore clears sessions and restores the rest.
+- **Backups** include every app table (stores, permissions/roles, settings, expenses/categories, costs, reminders, order notes/activity/timeline/assignments, stock, customer notes/assignments, courier bookings, received logs, scans, attendance, tasks, users, accounts, payouts, activity, notifications and `OrderStatusSnapshot`). Auth-only tables (`Session`, `Verification`, `Jwks`) are excluded; restore clears sessions and restores the rest.
 - **Sync:** internal reconcile poller (`RECONCILE_INTERVAL_MINUTES`) plus a Vercel daily cron route.
+
 
 
 

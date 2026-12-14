@@ -38,6 +38,7 @@ const SETTING_KEYS = {
 const SERIAL_TABLES = [
   "Store",
   "WooCommerceStore",
+  "OrderStatusSnapshot",
   "SteadFastStore",
   "ShopifyStore",
   "Role",
@@ -244,6 +245,7 @@ export async function createBackup(
       expenseCategories,
       customerAssignments,
       userNotifications,
+      orderStatusSnapshots,
     ] = await Promise.all([
       prisma.store.findMany(),
       prisma.wooCommerceStore.findMany(),
@@ -280,6 +282,7 @@ export async function createBackup(
       prisma.expenseCategory.findMany(),
       prisma.customerAssignment.findMany(),
       prisma.userNotification.findMany({ orderBy: { id: "desc" } }),
+      prisma.orderStatusSnapshot.findMany(),
     ]);
 
     const tables = {
@@ -318,6 +321,7 @@ export async function createBackup(
       expenseCategories,
       customerAssignments,
       userNotifications,
+      orderStatusSnapshots,
     };
 
     const recordCount = Object.values(tables).reduce(
@@ -429,6 +433,7 @@ export async function restoreFromSnapshot(
     "customerNotes", "receivedLogs", "employees", "attendances",
     "employeeTasks", "userAttendances", "notifications",
     "courierBookings", "users", "accounts", "activityLogs",
+    "userNotifications", "orderStatusSnapshots",
   ]) {
     if (!Array.isArray(t[key])) {
       throw createAppError(`Backup is missing required table: ${key}.`, 422);
@@ -476,6 +481,7 @@ export async function restoreFromSnapshot(
       await tx.scanEventItem.deleteMany();
       await tx.scanEvent.deleteMany();
       await tx.userNotification.deleteMany();
+      await tx.orderStatusSnapshot.deleteMany();
       await tx.customerAssignment.deleteMany();
       await tx.orderTimeline.deleteMany();
       await tx.userPermission.deleteMany();
@@ -596,6 +602,9 @@ export async function restoreFromSnapshot(
       );
       await insert("userNotifications", (data) =>
         tx.userNotification.createMany({ data: data as never }),
+      );
+      await insert("orderStatusSnapshots", (data) =>
+        tx.orderStatusSnapshot.createMany({ data: data as never }),
       );
 
       // Reset PostgreSQL serial sequences so subsequent inserts do not collide on id.
