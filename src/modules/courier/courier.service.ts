@@ -1,6 +1,10 @@
 import { randomUUID } from "node:crypto";
 import { runWithStore } from "../../utils/requestContext";
-import { getCurrencyDisplay, getSteadfastPickupAddressId } from "../../config/env";
+import {
+  getCurrencyDisplay,
+  getSteadfastPickupAddressId,
+  getStoreTimeZone,
+} from "../../config/env";
 import { createAppError } from "../../middlewares/errorHandler";
 import { getCurrentStoreId, resolveIntegrationAvailability } from "../stores/stores.service";
 
@@ -19,11 +23,13 @@ import {
 } from "../../utils/steadfast";
 import { getOrderById, getOrdersPage, wooWrite } from "../../utils/woocommerce";
 import { fromPaisa, orderCodCapPaisa, toPaisa } from "../../utils/money";
+import { dateKeyInTimeZone, zonedDayRange } from "../../utils/timezone";
 import { recordOrderTimeline } from "../orders/orderTimeline.service";
 import type {
   CourierBookingRow,
   CourierBookingsPageData,
   CourierStateFilter,
+  DashboardRangeKey,
   SteadfastCreateOrderInput,
   SteadfastCreateOrderResult,
   SteadfastParcelItem,
@@ -405,12 +411,70 @@ async function attachWebhookStatus(
   }
 }
 
+function shiftDateKey(dateKey: string, days: number): string {
+  const date = new Date(`${dateKey}T00:00:00.000Z`);
+  date.setUTCDate(date.getUTCDate() + days);
+  return date.toISOString().slice(0, 10);
+}
+
+function firstDayMonthsAgo(todayKey: string, monthsAgo: number): string {
+  const [year, month] = todayKey.split("-").map(Number);
+  return new Date(Date.UTC(year, month - 1 - monthsAgo, 1))
+    .toISOString()
+    .slice(0, 10);
+}
+
+interface CourierRangeBounds {
+  start: Date;
+  end: Date | null;
+}
+
+function resolveCourierRangeBounds(
+  range: DashboardRangeKey,
+): CourierRangeBounds | null {
+  if (range === "all") return null;
+  const timeZone = getStoreTimeZone();
+  const todayKey = dateKeyInTimeZone(new Date(), timeZone);
+
+  if (range === "yesterday") {
+    const { start, end } = zonedDayRange(shiftDateKey(todayKey, -1), timeZone);
+    return { start, end };
+  }
+
+  const startKey =
+    range === "today"
+      ? todayKey
+      : range === "7days"
+        ? shiftDateKey(todayKey, -6)
+        : range === "30days"
+          ? shiftDateKey(todayKey, -29)
+          : range === "6months"
+            ? firstDayMonthsAgo(todayKey, 5)
+            : shiftDateKey(todayKey, -364);
+
+  return { start: zonedDayRange(startKey, timeZone).start, end: null };
+}
+
+function inCourierRange(
+  createdAt: string,
+  bounds: CourierRangeBounds | null,
+): boolean {
+  if (!bounds) return true;
+  const time = new Date(createdAt).getTime();
+  if (!Number.isFinite(time)) return true;
+  if (time < bounds.start.getTime()) return false;
+  if (bounds.end && time > bounds.end.getTime()) return false;
+  return true;
+}
+
 export async function getCourierBookingsData(
   filter: CourierStateFilter = "all",
   page = 1,
+  range: DashboardRangeKey = "all",
 ): Promise<CourierBookingsPageData> {
   const { currencySymbol } = getCurrencyDisplay();
   const warnings: string[] = [];
+  const rangeBounds = resolveCourierRangeBounds(range);
 
   const [balanceResult, statesResult] = await Promise.allSettled([
     getSteadfastBalance(),
@@ -433,13 +497,15 @@ export async function getCourierBookingsData(
       .map((item) => ({
         ...mapParcel(item, "delivery_processing"),
         stateLabel: "Pending",
-      }));
+      }))
+      .filter((row) => inCourierRange(row.createdAt, rangeBounds));
 
     return {
       balance,
       states,
       bookings: await attachWebhookStatus(rows),
       filter: "pending",
+      range,
       page: list.meta?.current_page ?? page,
       totalPages: list.meta?.last_page ?? 1,
       totalResults: list.meta?.total ?? rows.length,
@@ -454,9 +520,12 @@ export async function getCourierBookingsData(
       balance,
       states,
       bookings: await attachWebhookStatus(
-        (list.data ?? []).map((item) => mapParcel(item, filter)),
+        (list.data ?? [])
+          .map((item) => mapParcel(item, filter))
+          .filter((row) => inCourierRange(row.createdAt, rangeBounds)),
       ),
       filter,
+      range,
       page: list.meta?.current_page ?? page,
       totalPages: list.meta?.last_page ?? 1,
       totalResults: list.meta?.total ?? list.data?.length ?? 0,
@@ -494,7 +563,9 @@ export async function getCourierBookingsData(
   });
 
   const combined = await attachWebhookStatus(
-    Array.from(combinedByConsignment.values()),
+    Array.from(combinedByConsignment.values()).filter((row) =>
+      inCourierRange(row.createdAt, rangeBounds),
+    ),
   );
 
   combined.sort(
@@ -506,6 +577,7 @@ export async function getCourierBookingsData(
     states,
     bookings: combined,
     filter: "all",
+    range,
     page: 1,
     totalPages: 1,
     totalResults: combined.length,
@@ -519,9 +591,11 @@ export async function getCourierBookingsData(
 // attachWebhookStatus, same as the bookings list.
 export async function getCourierLabelsData(
   filter: CourierStateFilter = "all",
+  range: DashboardRangeKey = "all",
 ): Promise<{ bookings: CourierBookingRow[]; totalResults: number; currencySymbol: string; warnings: string[] }> {
   const { currencySymbol } = getCurrencyDisplay();
   const warnings: string[] = [];
+  const rangeBounds = resolveCourierRangeBounds(range);
   const states: SteadfastParcelStateKey[] =
     filter === "all"
       ? ["in_review", "delivery_processing", "cod_processing", "return_requests"]
@@ -555,7 +629,11 @@ export async function getCourierLabelsData(
       warnings.push("Label list was capped at 50 pages per state.");
     }
   }
-  const bookings = await attachWebhookStatus(Array.from(byConsignment.values()));
+  const bookings = await attachWebhookStatus(
+    Array.from(byConsignment.values()).filter((row) =>
+      inCourierRange(row.createdAt, rangeBounds),
+    ),
+  );
   bookings.sort((a, b) => new Date(b.createdAt).getTime() - new Date(a.createdAt).getTime());
   return { bookings, totalResults: bookings.length, currencySymbol, warnings };
 }

@@ -12,6 +12,10 @@ export const courierBookingsQuerySchema = z.object({
     ])
     .optional()
     .default("all"),
+  range: z
+    .enum(["today", "yesterday", "7days", "30days", "6months", "1year", "all"])
+    .optional()
+    .default("all"),
   page: z.coerce.number().int().min(1).max(999).optional().default(1),
 });
 

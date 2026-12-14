@@ -1,4 +1,4 @@
-import type { MetricSource, MetricTone } from "./index";
+import type { DashboardRangeKey, MetricSource, MetricTone } from "./index";
 
 export interface SteadfastMetric {
   label: string;
@@ -195,6 +195,7 @@ export interface CourierBookingsPageData {
   states: SteadfastParcelStates;
   bookings: CourierBookingRow[];
   filter: CourierStateFilter;
+  range: DashboardRangeKey;
   page: number;
   totalPages: number;
   totalResults: number;

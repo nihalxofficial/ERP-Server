@@ -7,19 +7,22 @@ import * as courierService from "./courier.service";
 import * as ordersService from "../orders/orders.service";
 import type {
   CourierStateFilter,
+  DashboardRangeKey,
   SteadfastCreateOrderInput,
 } from "../../types";
 
 export const getBookings = asyncHandler(async (req, res) => {
   const filter = (req.query.filter as CourierStateFilter) ?? "all";
+  const range = (req.query.range as DashboardRangeKey) ?? "all";
   const page = Number(req.query.page) || 1;
-  const data = await courierService.getCourierBookingsData(filter, page);
+  const data = await courierService.getCourierBookingsData(filter, page, range);
   success(res, data);
 });
 
 export const getLabels = asyncHandler(async (req, res) => {
   const filter = (req.query.filter as CourierStateFilter) ?? "all";
-  const data = await courierService.getCourierLabelsData(filter);
+  const range = (req.query.range as DashboardRangeKey) ?? "all";
+  const data = await courierService.getCourierLabelsData(filter, range);
   success(res, data);
 });
 
