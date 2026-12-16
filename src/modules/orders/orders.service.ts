@@ -1,6 +1,5 @@
 import { getCurrencyDisplay, getStoreTimeZone } from "../../config/env";
-import { fromPaisa, orderCodCapPaisa, toPaisa } from "../../utils/money";
-import { normalizeBdState } from "../../config/bd-districts";
+import { fromPaisa, orderCodCapPaisa } from "../../utils/money";
 import { createAppError } from "../../middlewares/errorHandler";
 import { prisma } from "../../prisma";
 import {
@@ -165,7 +164,11 @@ function metaValue(order: WooOrder, key: string): string {
 
 function customerName(order: WooOrder): string {
   const billing = order.billing;
-  const name = [billing?.first_name, billing?.last_name]
+  const shipping = order.shipping;
+  const name = [
+    billing?.first_name || shipping?.first_name,
+    billing?.last_name || shipping?.last_name,
+  ]
     .filter(Boolean)
     .join(" ")
     .trim();
@@ -174,6 +177,7 @@ function customerName(order: WooOrder): string {
 
 function mapOrderListItem(order: WooOrder, timeZone: string): OrderListItem {
   const billing = order.billing;
+  const shipping = order.shipping;
   const items = (order.line_items ?? []).reduce(
     (sum, item) => sum + (item.quantity ?? 0),
     0,
@@ -184,15 +188,59 @@ function mapOrderListItem(order: WooOrder, timeZone: string): OrderListItem {
     number: order.number ?? String(order.id),
     customer: customerName(order),
     email: billing?.email ?? "",
-    phone: billing?.phone ?? "",
+    phone: billing?.phone || shipping?.phone || "",
     status: order.status,
     total: toNumber(order.total),
     items,
     date: order.date_created,
     dateLabel: formatOrderDate(order.date_created, timeZone),
     paymentMethod: order.payment_method_title ?? order.payment_method ?? "—",
-    city: billing?.city ?? "",
+    city: billing?.city || shipping?.city || "",
   };
+}
+
+function metaText(value: unknown): string {
+  if (value === null || value === undefined) return "";
+  if (Array.isArray(value)) {
+    return value
+      .map((entry) => String(entry ?? "").trim())
+      .filter(Boolean)
+      .join(", ");
+  }
+  if (typeof value === "object") {
+    try {
+      return JSON.stringify(value);
+    } catch {
+      return "";
+    }
+  }
+  return String(value).trim();
+}
+
+function sizeFromMeta(entries?: Array<{ key?: unknown; value: unknown }>): string {
+  if (!entries || entries.length === 0) return "";
+  const keys = entries.map((entry) => String(entry.key ?? "").trim());
+  const preferred = keys.findIndex((key) =>
+    /^(size|billing_size|shipping_size|_billing_size|pa_size|attribute_pa_size|product_size)$/i.test(
+      key,
+    ),
+  );
+  if (preferred >= 0) {
+    const value = metaText(entries[preferred].value);
+    if (value) return value;
+  }
+  for (const entry of entries) {
+    if (!/size/i.test(String(entry.key ?? ""))) continue;
+    const value = metaText(entry.value);
+    if (value) return value;
+  }
+  return "";
+}
+
+function lineItemSize(item: {
+  meta_data?: Array<{ key: string; value: unknown }>;
+}): string {
+  return sizeFromMeta(item.meta_data);
 }
 
 function mapOrderDetail(
@@ -202,14 +250,27 @@ function mapOrderDetail(
   timeZone: string,
 ): OrderDetail {
   const billing = order.billing ?? {};
-  const shipping = order.shipping ?? billing;
+  const shipping = order.shipping ?? {};
+  const pick = (
+    key:
+      | "first_name"
+      | "last_name"
+      | "company"
+      | "phone"
+      | "address_1"
+      | "address_2"
+      | "city"
+      | "state"
+      | "postcode"
+      | "country",
+  ) => billing[key] || shipping[key] || "";
   const address = [
-    shipping.address_1,
-    shipping.address_2,
-    shipping.city,
-    shipping.state,
-    shipping.postcode,
-    shipping.country,
+    pick("address_1"),
+    pick("address_2"),
+    pick("city"),
+    pick("state"),
+    pick("postcode"),
+    pick("country"),
   ]
     .filter(Boolean)
     .join(", ");
@@ -219,12 +280,25 @@ function mapOrderDetail(
       id: index,
       name: item.name ?? `Product #${item.product_id}`,
       sku: item.sku ?? "",
+      size: lineItemSize(item),
       quantity: item.quantity ?? 0,
       price: toNumber(item.price),
       subtotal: toNumber(item.subtotal ?? item.total),
       total: toNumber(item.total),
     }),
   );
+  const orderMetaSize = sizeFromMeta(order.meta_data);
+  const resolvedItems = items.map((item) =>
+    item.size || !orderMetaSize ? item : { ...item, size: orderMetaSize },
+  );
+  const orderSize = Array.from(
+    new Set([
+      ...resolvedItems.map((item) => item.size).filter(Boolean),
+      ...(orderMetaSize ? [orderMetaSize] : []),
+    ]),
+  )
+    .filter(Boolean)
+    .join(", ");
 
   const refundedTotal = (order.refunds ?? []).reduce(
     (sum, refund) => sum + Math.abs(toNumber(refund?.total)),
@@ -265,18 +339,18 @@ function mapOrderDetail(
       ? formatOrderDate(order.date_completed, timeZone)
       : "—",
     customerName: customerName(order),
-    firstName: billing.first_name ?? "",
-    lastName: billing.last_name ?? "",
+    firstName: pick("first_name"),
+    lastName: pick("last_name"),
     email: billing.email ?? "",
-    phone: billing.phone ?? "",
-    company: billing.company ?? "",
+    phone: pick("phone"),
+    company: pick("company"),
     address: address || "—",
-    address1: shipping.address_1 ?? "",
-    address2: shipping.address_2 ?? "",
-    city: shipping.city ?? "",
-    state: shipping.state ?? "",
-    postcode: shipping.postcode ?? "",
-    country: shipping.country ?? "",
+    address1: pick("address_1"),
+    address2: pick("address_2"),
+    city: pick("city"),
+    state: pick("state"),
+    postcode: pick("postcode"),
+    country: pick("country"),
     paymentMethod:
       order.payment_method_title ?? order.payment_method ?? "—",
     paymentMethodId: order.payment_method ?? "",
@@ -284,6 +358,8 @@ function mapOrderDetail(
     customerNote: order.customer_note ?? "",
     productName: metaValue(order, "_erp_product_name") || items[0]?.name || "",
     invoice: metaValue(order, "_erp_invoice") || order.number || String(order.id),
+    size: orderSize,
+    items: resolvedItems,
     courier: {
       consignmentId:
         metaValue(order, "_steadfast_consignment_id") ||
@@ -291,7 +367,6 @@ function mapOrderDetail(
       trackingCode: metaValue(order, "_steadfast_tracking_code"),
       status: metaValue(order, "_steadfast_status"),
     },
-    items,
     notes: noteItems,
   };
 }

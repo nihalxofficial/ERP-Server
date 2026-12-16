@@ -208,6 +208,8 @@ export interface ProductCategoryUpdateInput {
 
 export interface ProductDetail extends ProductListItem {
   description: string;
+  shortDescription: string;
+  images: string[];
   regularPrice: number;
   salePrice: number;
   categories: string[];
@@ -299,11 +301,6 @@ export interface ProductBulkStockInput {
   ids: number[];
   action: "set" | "add" | "remove";
   quantity: number;
-}
-
-interface ProductBulkStatusInput {
-  ids: number[];
-  status: WooProductStatus;
 }
 
 type CustomerFilterKey = "all" | "repeat" | "cancelled" | "single";
@@ -503,6 +500,7 @@ export interface OrderLineItemView {
   id: number;
   name: string;
   sku: string;
+  size: string;
   quantity: number;
   price: number;
   subtotal: number;
@@ -551,6 +549,7 @@ export interface OrderDetail {
   customerNote: string;
   productName: string;
   invoice: string;
+  size: string;
   courier: {
     consignmentId: string;
     trackingCode: string;
