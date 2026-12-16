@@ -6,11 +6,7 @@ import {
   getSteadfastPaymentDetail,
   getSteadfastPayments,
 } from "../../utils/steadfast";
-import {
-  getOrdersPage,
-  getProducts,
-  getSalesReport,
-} from "../../utils/woocommerce";
+import { getOrdersPage, getProducts } from "../../utils/woocommerce";
 import { zonedDayRange } from "../../utils/timezone";
 import { getCurrentStoreId } from "../stores/stores.service";
 import { notifyEvent } from "../notifications/notifications.service";
@@ -314,7 +310,6 @@ export async function getAccountsData(
 
 
   const [
-    reportResult,
     ordersResult,
     productsResult,
     balanceResult,
@@ -323,7 +318,6 @@ export async function getAccountsData(
     dbCostsResult,
     expensesResult,
   ] = await Promise.allSettled([
-    getSalesReport(range.startDate, range.endDate),
     loadOrders(range.startDate, range.endDate),
     getProducts(10),
     getSteadfastBalance(),
@@ -343,9 +337,6 @@ export async function getAccountsData(
     }),
   ]);
 
-  if (reportResult.status === "rejected") {
-    warnings.push("WooCommerce sales report could not be loaded.");
-  }
   if (ordersResult.status === "rejected") {
     warnings.push("WooCommerce orders could not be loaded for profit.");
   }
@@ -365,7 +356,6 @@ export async function getAccountsData(
     warnings.push("Expenses could not be loaded.");
   }
 
-  const report = reportResult.status === "fulfilled" ? reportResult.value : null;
   const orderData =
     ordersResult.status === "fulfilled"
       ? ordersResult.value

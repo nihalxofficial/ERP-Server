@@ -174,18 +174,6 @@ function mapParcel(
   };
 }
 
-const PER_PAGE = 20;
-
-function first(value: unknown): string {
-  if (Array.isArray(value)) return String(value[0] ?? "");
-  return typeof value === "string" ? value : "";
-}
-
-function pageOf(value: unknown): number {
-  const page = Number(first(value));
-  return Number.isFinite(page) && page > 0 ? Math.floor(page) : 1;
-}
-
 export async function createReceivedLog(input: {
   consignmentId?: string;
   trackingCode?: string;

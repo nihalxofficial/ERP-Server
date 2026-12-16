@@ -50,7 +50,6 @@ import type {
 
 const WOO_REVENUE_DAYS = 30;
 const WOO_ORDER_PAGES = 5;
-const ALL_TIME_START = "2000-01-01";
 
 const ORDER_METRICS: Array<
   Pick<OrderMetric, "key" | "label" | "tone" | "source">
@@ -967,7 +966,6 @@ export async function getDashboardData(
   let totals: OrderStatusTotal[] | null = null;
   let report: SalesReport | null = null;
   let monthlyReport: SalesReport | null = null;
-  let allTimeReport: SalesReport | null = null;
   let orders: WooOrder[] | null = null;
   let products: WooProduct[] = [];
 
@@ -976,14 +974,12 @@ export async function getDashboardData(
       totalsResult,
       dailyResult,
       monthlyResult,
-      allTimeResult,
       ordersResult,
       productsResult,
     ] = await Promise.allSettled([
       getOrderStatusTotals(),
       getSalesReport(wooStartKey, todayKey),
       getSalesReport(firstDayMonthsAgo(todayKey, 5), todayKey),
-      getSalesReport(ALL_TIME_START, todayKey),
       getRecentOrders(ordersStartKey, WOO_ORDER_PAGES),
       getProducts(),
     ]);
@@ -992,8 +988,6 @@ export async function getDashboardData(
     report = dailyResult.status === "fulfilled" ? dailyResult.value : null;
     monthlyReport =
       monthlyResult.status === "fulfilled" ? monthlyResult.value : null;
-    allTimeReport =
-      allTimeResult.status === "fulfilled" ? allTimeResult.value : null;
     orders =
       ordersResult.status === "fulfilled" ? ordersResult.value.orders : null;
     products =
@@ -1025,9 +1019,6 @@ export async function getDashboardData(
     }
     if (monthlyResult.status === "rejected") {
       warnings.push(`WOO monthly sales: ${errorMessage(monthlyResult.reason)}`);
-    }
-    if (allTimeResult.status === "rejected") {
-      warnings.push(`WOO all-time revenue: ${errorMessage(allTimeResult.reason)}`);
     }
     if (ordersResult.status === "rejected") {
       warnings.push(`WOO orders: ${errorMessage(ordersResult.reason)}`);

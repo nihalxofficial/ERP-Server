@@ -2,7 +2,7 @@
 import { createAppError } from "../../middlewares/errorHandler";
 import { prisma } from "../../prisma";
 import { getCurrentStoreId } from "../stores/stores.service";
-import { dateKeyInTimeZone, zonedDayRange } from "../../utils/timezone";
+import { zonedDayRange } from "../../utils/timezone";
 
 const ROLES = ["user", "employee", "admin"];
 const STATUSES = ["active", "suspended"];
@@ -424,10 +424,6 @@ export async function checkIn(userId: string, note?: string) {
     where: { userId_dateKey: { userId, dateKey } },
   });
   if (existing?.checkIn) return existing;
-  const actor = await prisma.user.findUnique({
-    where: { id: userId },
-    select: { name: true, role: true },
-  });
   const record = await prisma.userAttendance.upsert({
     where: { userId_dateKey: { userId, dateKey } },
     update: { checkIn: new Date(), status: "present", note: note?.trim() || null },
@@ -448,10 +444,6 @@ export async function checkOut(userId: string) {
     where: { userId_dateKey: { userId, dateKey } },
   });
   if (!existing) throw createAppError("Check in first.", 400);
-  const actor = await prisma.user.findUnique({
-    where: { id: userId },
-    select: { name: true, role: true },
-  });
   const record = await prisma.userAttendance.update({
     where: { id: existing.id },
     data: { checkOut: new Date() },

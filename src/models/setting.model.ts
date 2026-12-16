@@ -3,10 +3,3 @@ export interface SettingRecord {
   value: string;
   updated_at: string;
 }
-
-const SETTING_TABLE_SQL = `
-CREATE TABLE IF NOT EXISTS erp_settings (
-  key VARCHAR(100) PRIMARY KEY,
-  value TEXT NOT NULL,
-  updated_at TIMESTAMPTZ NOT NULL DEFAULT NOW()
-);`;

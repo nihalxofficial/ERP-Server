@@ -4,7 +4,7 @@ import type { AuthenticatedRequest } from "../../middlewares/auth";
 import { listAccessibleWooStores } from "../stores/stores.service";
 import * as notificationsService from "./notifications.service";
 
-async function accessibleStoreIds(req: unknown, userId: string, role: string) {
+async function accessibleStoreIds(_req: unknown, userId: string, role: string) {
   if (role === "admin") return undefined;
   const stores = await listAccessibleWooStores(userId, role);
   return stores.map((store) => store.id);
