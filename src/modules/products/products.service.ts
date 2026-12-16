@@ -317,9 +317,15 @@ export async function getProductDetail(id: number): Promise<ProductDetail> {
     getProductVariations(id).catch(() => []),
   ]);
 
+  const images = (product.images ?? [])
+    .map((image) => image.src)
+    .filter((src): src is string => Boolean(src));
+
   return {
     ...mapProductListItem(product),
     description: product.description ?? "",
+    shortDescription: product.short_description ?? "",
+    images: Array.from(new Set(images)),
     regularPrice: toNumber(product.regular_price),
     salePrice: toNumber(product.sale_price),
     categories: (product.categories ?? [])
