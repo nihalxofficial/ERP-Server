@@ -1,5 +1,6 @@
 import { getCurrencyDisplay, getStoreTimeZone } from "../../config/env";
 import { fromPaisa, orderCodCapPaisa } from "../../utils/money";
+import { lineItemSize, sizeFromMeta } from "../../utils/order-meta";
 import { createAppError } from "../../middlewares/errorHandler";
 import { prisma } from "../../prisma";
 import {
@@ -197,50 +198,6 @@ function mapOrderListItem(order: WooOrder, timeZone: string): OrderListItem {
     paymentMethod: order.payment_method_title ?? order.payment_method ?? "—",
     city: billing?.city || shipping?.city || "",
   };
-}
-
-function metaText(value: unknown): string {
-  if (value === null || value === undefined) return "";
-  if (Array.isArray(value)) {
-    return value
-      .map((entry) => String(entry ?? "").trim())
-      .filter(Boolean)
-      .join(", ");
-  }
-  if (typeof value === "object") {
-    try {
-      return JSON.stringify(value);
-    } catch {
-      return "";
-    }
-  }
-  return String(value).trim();
-}
-
-function sizeFromMeta(entries?: Array<{ key?: unknown; value: unknown }>): string {
-  if (!entries || entries.length === 0) return "";
-  const keys = entries.map((entry) => String(entry.key ?? "").trim());
-  const preferred = keys.findIndex((key) =>
-    /^(size|billing_size|shipping_size|_billing_size|pa_size|attribute_pa_size|product_size)$/i.test(
-      key,
-    ),
-  );
-  if (preferred >= 0) {
-    const value = metaText(entries[preferred].value);
-    if (value) return value;
-  }
-  for (const entry of entries) {
-    if (!/size/i.test(String(entry.key ?? ""))) continue;
-    const value = metaText(entry.value);
-    if (value) return value;
-  }
-  return "";
-}
-
-function lineItemSize(item: {
-  meta_data?: Array<{ key: string; value: unknown }>;
-}): string {
-  return sizeFromMeta(item.meta_data);
 }
 
 function mapOrderDetail(
