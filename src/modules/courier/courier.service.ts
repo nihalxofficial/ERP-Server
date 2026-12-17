@@ -23,6 +23,10 @@ import {
 } from "../../utils/steadfast";
 import { getOrderById, getOrdersPage, wooWrite } from "../../utils/woocommerce";
 import { fromPaisa, orderCodCapPaisa, toPaisa } from "../../utils/money";
+import {
+  orderItemDescription,
+  summarizeOrderForCourier,
+} from "../../utils/order-meta";
 import { dateKeyInTimeZone, zonedDayRange } from "../../utils/timezone";
 import { recordOrderTimeline } from "../orders/orderTimeline.service";
 import type {
@@ -171,6 +175,8 @@ function mapParcel(
     status: item.delivery_status || item.status || stateKey,
     stateLabel: STATE_LABELS[stateKey],
     createdAt: item.created_at ?? "",
+    productName: "",
+    size: "",
   };
 }
 
@@ -334,6 +340,43 @@ export async function reconcileCourierStatuses(limit = 20) {
   return { checked: bookings.length, updated, failed };
 }
 
+async function attachOrderInfo(
+  rows: CourierBookingRow[],
+): Promise<CourierBookingRow[]> {
+  const orderIds = Array.from(
+    new Set(
+      rows
+        .map((row) => row.orderId)
+        .filter((id): id is number => typeof id === "number" && id > 0),
+    ),
+  );
+  if (orderIds.length === 0) return rows;
+
+  const summaries = new Map<number, { productName: string; size: string }>();
+  for (let index = 0; index < orderIds.length; index += 100) {
+    const chunk = orderIds.slice(index, index + 100);
+    try {
+      const { orders } = await getOrdersPage({
+        page: 1,
+        perPage: 100,
+        include: chunk,
+        status: "any",
+      });
+      for (const order of orders) {
+        summaries.set(order.id, summarizeOrderForCourier(order));
+      }
+    } catch {
+      // Product/size stays blank when WooCommerce cannot be read.
+    }
+  }
+
+  if (summaries.size === 0) return rows;
+  return rows.map((row) => {
+    const summary = row.orderId ? summaries.get(row.orderId) : undefined;
+    return summary ? { ...row, ...summary } : row;
+  });
+}
+
 async function attachWebhookStatus(
   rows: CourierBookingRow[],
 ): Promise<CourierBookingRow[]> {
@@ -383,7 +426,7 @@ async function attachWebhookStatus(
         )
       : rows;
 
-    return matchedRows.map((row) => {
+    const enriched = matchedRows.map((row) => {
       const claim =
         byConsignment.get(row.consignmentId) ?? byInvoice.get(row.invoice);
       if (!claim) return row;
@@ -394,6 +437,7 @@ async function attachWebhookStatus(
         note: claim.note ?? row.note ?? "",
       };
     });
+    return attachOrderInfo(enriched);
   } catch {
     return rows;
   }
@@ -889,6 +933,7 @@ export async function createSteadfastOrder(
     ...rawInput,
     invoice: rawInput.invoice.trim(),
   };
+  let itemDescription = (input.itemDescription ?? "").trim();
 
   const phone = normalizeBdPhone(input.recipientPhone);
   const address = input.recipientAddress.trim();
@@ -910,6 +955,9 @@ export async function createSteadfastOrder(
       );
     }
 
+    if (!itemDescription) {
+      itemDescription = orderItemDescription(order);
+    }
     const cap = orderCodCapPaisa(order);
     if (toPaisa(input.codAmount) > cap) {
       throw createAppError(
@@ -955,6 +1003,9 @@ export async function createSteadfastOrder(
       recipient_address: address,
       cod_amount: input.codAmount,
       note: input.note ?? "",
+      ...(itemDescription
+        ? { item_description: itemDescription.slice(0, 200) }
+        : {}),
     });
   } catch (error) {
     const message = error instanceof Error ? error.message : "Booking failed";
@@ -1273,6 +1324,7 @@ export async function createSteadfastBulkOrders(
     recipient_address: string;
     cod_amount: number;
     note?: string;
+    item_description?: string;
   };
 
   const results: Array<{
@@ -1320,10 +1372,14 @@ export async function createSteadfastBulkOrders(
 
   // Same COD cap as single/resend booking, checked server-side per order.
   const codCapByOrderId = new Map<number, number | null>();
+  const itemDescriptionByOrderId = new Map<number, string>();
   await Promise.all(
     orderIds.map(async (orderId) => {
       try {
-        codCapByOrderId.set(orderId, orderCodCapPaisa(await getOrderById(orderId)));
+        const order = await getOrderById(orderId);
+        codCapByOrderId.set(orderId, orderCodCapPaisa(order));
+        const description = orderItemDescription(order);
+        if (description) itemDescriptionByOrderId.set(orderId, description);
       } catch {
         codCapByOrderId.set(orderId, null);
       }
@@ -1413,6 +1469,12 @@ export async function createSteadfastBulkOrders(
       continue;
     }
 
+    const itemDescription = (
+      item.itemDescription?.trim() ||
+      (item.orderId ? itemDescriptionByOrderId.get(item.orderId) : "") ||
+      ""
+    ).slice(0, 200);
+
     pending.push({
       item: { ...item, recipientPhone: phone },
       payload: {
@@ -1424,6 +1486,7 @@ export async function createSteadfastBulkOrders(
         ...(item.note?.trim()
           ? { note: item.note.trim().slice(0, 480) }
           : {}),
+        ...(itemDescription ? { item_description: itemDescription } : {}),
       },
     });
   }
@@ -1865,6 +1928,7 @@ export async function bookSteadfastForOrder(
     recipientAddress: address,
     codAmount,
     note: (order.customer_note ?? "").slice(0, 480),
+    itemDescription: orderItemDescription(order),
   });
 
   try {

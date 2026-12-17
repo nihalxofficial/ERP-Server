@@ -35,6 +35,7 @@ const singleBookSchema = z.object({
   recipientAddress: z.string().trim().min(1, "Recipient address is required."),
   codAmount: z.coerce.number().min(0, "COD amount must be zero or more."),
   note: z.string().optional(),
+  itemDescription: z.string().trim().max(200).optional(),
   orderId: z.coerce.number().int().positive().optional(),
   originalInvoice: z.string().trim().max(100).optional(),
   force: z.boolean().optional(),
