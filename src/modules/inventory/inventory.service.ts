@@ -2,70 +2,10 @@ import { prisma } from "../../prisma";
 import { getCurrentStoreId } from "../stores/stores.service";
 
 const PER_PAGE = 20;
-const TYPES = ["in", "out", "adjust", "return_restock", "price"] as const;
-const SORTS = ["newest", "oldest", "product-asc", "qty-desc"] as const;
 
 function first(value: unknown): string {
   if (Array.isArray(value)) return String(value[0] ?? "");
   return typeof value === "string" ? value : "";
-}
-
-export async function listStockMovements(query: Record<string, unknown>) {
-  const q = first(query.q).trim().slice(0, 100);
-  const type = first(query.type);
-  const sort = first(query.sort);
-  const pageRaw = Number(first(query.page));
-  const page = Number.isFinite(pageRaw) && pageRaw > 0 ? Math.floor(pageRaw) : 1;
-
-  const storeId = await getCurrentStoreId();
-  const where = {
-    ...(storeId ? { storeId } : {}),
-    ...(q
-      ? {
-          OR: [
-            { productName: { contains: q, mode: "insensitive" as const } },
-            { note: { contains: q, mode: "insensitive" as const } },
-          ],
-        }
-      : {}),
-    ...(TYPES.includes(type as (typeof TYPES)[number]) ? { type } : {}),
-  };
-
-  const orderBy =
-    sort === "oldest"
-      ? { createdAt: "asc" as const }
-      : sort === "product-asc"
-        ? { productName: "asc" as const }
-        : sort === "qty-desc"
-          ? { quantity: "desc" as const }
-          : { createdAt: "desc" as const };
-
-  const totalResults = await prisma.stockLog.count({ where });
-  const totalPages = Math.max(1, Math.ceil(totalResults / PER_PAGE));
-  const currentPage = Math.min(page, totalPages);
-  const items = await prisma.stockLog.findMany({
-    where,
-    orderBy,
-    skip: (currentPage - 1) * PER_PAGE,
-    take: PER_PAGE,
-  });
-
-  return {
-    items: items.map((item) => ({
-      ...item,
-      createdAt: item.createdAt.toISOString(),
-    })),
-    filters: {
-      q,
-      type: TYPES.includes(type as (typeof TYPES)[number]) ? type : "all",
-      sort: SORTS.includes(sort as (typeof SORTS)[number]) ? sort : "newest",
-      page: currentPage,
-    },
-    page: currentPage,
-    perPage: PER_PAGE,
-    totalPages,
-    totalResults,
-  };
 }
 
 export async function recordStockMovement(input: {
