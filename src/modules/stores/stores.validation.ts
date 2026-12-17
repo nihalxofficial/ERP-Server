@@ -14,8 +14,10 @@ const steadfastFieldsSchema = z.object({
   name: z.string().trim().optional(),
   apiKey: z.string().trim().optional().default(""),
   secretKey: z.string().trim().optional().default(""),
+  webhookToken: z.string().trim().optional(),
   baseUrl: z.string().trim().optional().default("https://portal.packzy.com/api/v1"),
   autoBook: z.boolean().optional().default(true),
+  pickupAddressId: z.coerce.number().int().positive().optional(),
   enabled: z.boolean().optional(),
 });
 

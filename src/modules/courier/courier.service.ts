@@ -1,12 +1,12 @@
 import { randomUUID } from "node:crypto";
 import { runWithStore } from "../../utils/requestContext";
-import {
-  getCurrencyDisplay,
-  getSteadfastPickupAddressId,
-  getStoreTimeZone,
-} from "../../config/env";
+import { getCurrencyDisplay, getStoreTimeZone } from "../../config/env";
 import { createAppError } from "../../middlewares/errorHandler";
-import { getCurrentStoreId, resolveIntegrationAvailability } from "../stores/stores.service";
+import {
+  getCurrentStoreId,
+  resolveIntegrationAvailability,
+  resolveSteadfastPickupAddressId,
+} from "../stores/stores.service";
 
 import { notifyEvent } from "../notifications/notifications.service";
 import { prisma } from "../../prisma";
@@ -1794,7 +1794,7 @@ export async function createSteadfastPickupRequest(
     "/create_pickup_request",
     {
       police_station_id: input.policeStationId,
-      address_id: input.addressId ?? getSteadfastPickupAddressId(),
+      address_id: input.addressId ?? (await resolveSteadfastPickupAddressId()),
       address: input.address.trim(),
       contact_number: input.contactNumber.trim(),
       ...(input.estimQty !== undefined ? { estim_qty: input.estimQty } : {}),

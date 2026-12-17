@@ -1,10 +1,11 @@
 import { createHash, createHmac, timingSafeEqual } from "node:crypto";
 import {
-  resolveIntegrationAvailability,
   resolveSteadfastWebhookToken,
   getCurrentStoreId,
   listWooStores,
 } from "../stores/stores.service";
+import { getWooCommerceWebhookSecret } from "../../config/env";
+import { decryptSecret } from "../../utils/crypto";
 import { createAppError } from "../../middlewares/errorHandler";
 import { bookSteadfastForOrder } from "../courier/courier.service";
 import { recordOrderTimeline } from "../orders/orderTimeline.service";
@@ -69,21 +70,93 @@ function validSteadfastSignature(
   return left.length === right.length && timingSafeEqual(left, right);
 }
 
+function normalizeDomain(value?: string | null): string {
+  return (value ?? "")
+    .trim()
+    .toLowerCase()
+    .replace(/^https?:\/\//, "")
+    .replace(/\/.*$/, "")
+    .replace(/:\d+$/, "");
+}
+
+async function resolveWooWebhookStore(
+  rawBody: string,
+  signature: string,
+  source: string,
+): Promise<number | null> {
+  const rows = await prisma.wooCommerceStore
+    .findMany({
+      where: { status: { not: "disconnected" } },
+      select: { storeId: true, domain: true, webhookSecret: true },
+    })
+    .catch(() => []);
+
+  const candidates = rows
+    .map((row) => ({
+      storeId: row.storeId,
+      domain: normalizeDomain(row.domain),
+      secret: decryptSecret(row.webhookSecret),
+    }))
+    .filter((row) => Boolean(row.secret));
+
+  const envSecret = getWooCommerceWebhookSecret();
+  if (candidates.length === 0 && !envSecret) {
+    throw createAppError(
+      "WooCommerce webhook secret is not configured. Save it in Settings -> Stores.",
+      503,
+    );
+  }
+
+  const sourceDomain = normalizeDomain(source);
+  if (sourceDomain) {
+    const matched = candidates.find(
+      (candidate) =>
+        candidate.domain &&
+        (sourceDomain === candidate.domain ||
+          sourceDomain.endsWith(`.${candidate.domain}`) ||
+          candidate.domain.endsWith(`.${sourceDomain}`)),
+    );
+    if (matched && validSignature(rawBody, signature, matched.secret)) {
+      return matched.storeId;
+    }
+  }
+
+  for (const candidate of candidates) {
+    if (validSignature(rawBody, signature, candidate.secret)) {
+      return candidate.storeId;
+    }
+  }
+
+  if (envSecret && validSignature(rawBody, signature, envSecret)) {
+    return getCurrentStoreId();
+  }
+
+  return null;
+}
+
 export async function handleWooWebhook(
   rawBody: string,
   signature: string,
   topic: string,
   deliveryId = "",
+  source = "",
 ) {
-  const secret = (await resolveIntegrationAvailability()).webhookSecret;
-  if (!secret) {
-    throw createAppError("WOOCOMMERCE_WEBHOOK_SECRET is not configured.", 503);
-  }
-
-  if (!signature || !validSignature(rawBody, signature, secret)) {
+  const storeId = await resolveWooWebhookStore(rawBody, signature, source);
+  if (!storeId) {
     throw createAppError("Invalid webhook signature.", 401);
   }
 
+  return runWithStore(storeId, () =>
+    processWooWebhook(rawBody, topic, deliveryId, storeId),
+  );
+}
+
+async function processWooWebhook(
+  rawBody: string,
+  topic: string,
+  deliveryId: string,
+  resolvedStoreId: number | null,
+) {
   let order: WooOrder;
   try {
     order = JSON.parse(rawBody) as WooOrder;
@@ -157,7 +230,8 @@ export async function handleWooWebhook(
     },
   });
 
-  const storeId = await resolveOrderStoreId(order.id);
+  const storeId =
+    resolvedStoreId ?? (await resolveOrderStoreId(order.id));
   const status = String(order.status ?? "");
   // Woo sends order.updated for metadata writes too (ERP writes SteadFast
   // status/meta back to Woo). Notify only when the order status itself moved.
@@ -211,7 +285,10 @@ export async function handleSteadfastWebhook(
 ) {
   const token = await resolveSteadfastWebhookToken();
   if (!token) {
-    throw createAppError("STEADFAST_WEBHOOK_TOKEN is not configured.", 503);
+    throw createAppError(
+      "SteadFast webhook token is not configured. Save it in Settings -> Stores.",
+      503,
+    );
   }
 
   if (!signature || !validSteadfastSignature(rawBody, signature, token)) {
@@ -253,16 +330,12 @@ export async function handleSteadfastWebhook(
     payload.delivery_status ?? payload.status ?? payload.tracking_status ?? "",
   ).trim();
 
-  const deliveryEvent = [
-    "delivery_status",
-    "tracking_update",
-    "consignment_update",
-    "cancel_request",
-  ].includes(notificationType);
-
   let matched = false;
 
-  if (deliveryEvent && (consignmentId || trackingCode || invoice)) {
+  if (
+    (status || trackingCode || consignmentId) &&
+    (consignmentId || trackingCode || invoice)
+  ) {
     const booking = await prisma.courierBooking.findFirst({
       where: consignmentId
         ? { consignmentId }
@@ -306,6 +379,7 @@ export async function handleSteadfastWebhook(
       if (booking.orderId) {
         await recordOrderTimeline({
           orderId: booking.orderId,
+          storeId: booking.storeId ?? null,
           type: "tracking",
           actor: "SteadFast",
           message: `SteadFast ${notificationType.replace(/_/g, " ")}${

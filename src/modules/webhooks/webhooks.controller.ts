@@ -14,6 +14,7 @@ const signature = String(req.headers["x-wc-webhook-signature"] ?? "");
   const deliveryId = String(
     req.headers["x-wc-webhook-delivery-id"] ?? "",
   );
+  const source = String(req.headers["x-wc-webhook-source"] ?? "");
 
   try {
     const data = await webhooksService.handleWooWebhook(
@@ -21,6 +22,7 @@ const signature = String(req.headers["x-wc-webhook-signature"] ?? "");
       signature,
       topic,
       deliveryId,
+      source,
     );
     success(res, data);
   } catch (error) {

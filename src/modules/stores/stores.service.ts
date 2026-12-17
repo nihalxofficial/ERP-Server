@@ -3,6 +3,7 @@ import { resetExternalBreaker } from "../../utils/http";
 import {
   getCurrencyDisplay,
   getSteadfastConfig,
+  getSteadfastPickupAddressId,
   getSteadfastStatus,
   getSteadfastWebhookToken,
   getStoreTimeZone,
@@ -50,6 +51,7 @@ export interface StoreIntegrationView {
     webhookTokenMasked: string;
     baseUrl: string;
     autoBook: boolean;
+    pickupAddressId: number;
     status: string;
     lastError: string | null;
     lastCheckedAt: string | null;
@@ -134,6 +136,7 @@ async function ensureInitialStoreSeeded() {
   const envWoo = wooStatus.configured ? getWooCommerceConfig() : null;
   const envSf = sfStatus.configured ? getSteadfastConfig() : null;
   const webhookSecret = getWooCommerceWebhookSecret() ?? "";
+  const sfWebhookToken = getSteadfastWebhookToken() ?? "";
   const autoBook = isSteadfastAutoBookEnabled();
 
   try {
@@ -161,8 +164,10 @@ async function ensureInitialStoreSeeded() {
           name: "Primary SteadFast",
           apiKey: envSf?.apiKey ?? "",
           secretKey: encryptSecret(envSf?.secretKey ?? ""),
+          webhookToken: sfWebhookToken ? encryptSecret(sfWebhookToken) : null,
           baseUrl: envSf?.baseUrl ?? DEFAULT_SF_BASE,
           autoBook,
+          pickupAddressId: getSteadfastPickupAddressId(),
           status: envSf ? "connected" : "disconnected",
         },
       },
@@ -198,13 +203,25 @@ async function ensureWooStoreSlots() {
   });
 }
 
-// SteadFast is shared across Woo stores; resolve it from the primary store.
-async function getPrimaryStoreRow() {
+// SteadFast is shared across Woo stores. Prefer the first usable SteadFast
+// row so configuring any store still works, with the primary store first.
+async function getSteadfastRows() {
   await ensureWooStoreSlots();
-  return prisma.store.findFirst({
-    include: { woocommerce: true, steadfast: true },
-    orderBy: { id: "asc" },
+  return prisma.steadFastStore.findMany({
+    orderBy: [{ storeId: "asc" }, { id: "asc" }],
   });
+}
+
+function isUsableSteadfastRow(row: {
+  status: string;
+  apiKey: string;
+  secretKey: string;
+}): boolean {
+  return Boolean(
+    row.status !== "disconnected" &&
+      row.apiKey &&
+      decryptSecret(row.secretKey),
+  );
 }
 
 function mapStore(
@@ -250,6 +267,7 @@ function mapStore(
       webhookTokenMasked: maskSecret(sfWebhook),
       baseUrl: sf?.baseUrl ?? DEFAULT_SF_BASE,
       autoBook: sf?.autoBook ?? true,
+      pickupAddressId: sf?.pickupAddressId ?? 1,
       status: sf?.status ?? "disconnected",
       lastError: sf?.lastError ?? null,
       lastCheckedAt: sf?.lastCheckedAt ? sf.lastCheckedAt.toISOString() : null,
@@ -318,13 +336,27 @@ export async function backfillStoreIds(): Promise<void> {
 
 export async function resolveSteadfastWebhookToken(): Promise<string> {
   try {
-    const active = await getPrimaryStoreRow();
-    const token = decryptSecret(active?.steadfast[0]?.webhookToken);
-    if (token) return token;
+    const rows = await getSteadfastRows();
+    for (const row of rows) {
+      const token = decryptSecret(row.webhookToken);
+      if (token) return token;
+    }
   } catch {
     // Fall back to the environment token.
   }
   return getSteadfastWebhookToken() || "";
+}
+
+export async function resolveSteadfastPickupAddressId(): Promise<number> {
+  try {
+    const rows = await getSteadfastRows();
+    const sf = rows.find(isUsableSteadfastRow) ?? rows[0];
+    const value = sf?.pickupAddressId;
+    if (value && value > 0) return value;
+  } catch {
+    // Fall back to the environment/default pickup address.
+  }
+  return getSteadfastPickupAddressId();
 }
 
 // Stores that have a usable WooCommerce connection (used by the selector).
@@ -410,6 +442,7 @@ export async function createStore(input: {
     webhookToken?: string;
     baseUrl?: string;
     autoBook?: boolean;
+    pickupAddressId?: number;
     enabled?: boolean;
   };
 }): Promise<StoreIntegrationView> {
@@ -439,7 +472,7 @@ export async function createStore(input: {
         domain: cleanUrl(input.domain) || wooDomain,
         isActive: shouldActivate,
         currency: (input.currency ?? "BDT").toUpperCase(),
-        currencySymbol: input.currencySymbol ?? "à§³",
+        currencySymbol: input.currencySymbol ?? "৳",
         timeZone: input.timeZone ?? "Asia/Dhaka",
         woocommerce: {
           create: {
@@ -467,6 +500,11 @@ export async function createStore(input: {
             webhookToken: sfWebhook ? encryptSecret(sfWebhook) : null,
             baseUrl: cleanUrl(input.steadfast?.baseUrl) || DEFAULT_SF_BASE,
             autoBook: input.steadfast?.autoBook ?? true,
+            pickupAddressId:
+              input.steadfast?.pickupAddressId &&
+              input.steadfast.pickupAddressId > 0
+                ? input.steadfast.pickupAddressId
+                : 1,
             status: sfConnected ? "connected" : "disconnected",
           },
         },
@@ -503,6 +541,7 @@ export async function updateStore(
       webhookToken?: string;
       baseUrl?: string;
       autoBook?: boolean;
+      pickupAddressId?: number;
       enabled?: boolean;
     };
   },
@@ -620,6 +659,11 @@ export async function updateStore(
         input.steadfast.autoBook !== undefined
           ? input.steadfast.autoBook
           : (sfRow?.autoBook ?? true);
+      const nextPickupAddressId =
+        input.steadfast.pickupAddressId &&
+        input.steadfast.pickupAddressId > 0
+          ? input.steadfast.pickupAddressId
+          : (sfRow?.pickupAddressId ?? 1);
       const nextWebhookToken =
         input.steadfast.webhookToken && input.steadfast.webhookToken.trim()
           ? encryptSecret(input.steadfast.webhookToken.trim())
@@ -647,6 +691,7 @@ export async function updateStore(
             webhookToken: nextWebhookToken,
             baseUrl: nextBase,
             autoBook: nextAutoBook,
+            pickupAddressId: nextPickupAddressId,
             status: nextStatus,
             lastError: null,
           },
@@ -661,6 +706,7 @@ export async function updateStore(
             webhookToken: nextWebhookToken,
             baseUrl: nextBase,
             autoBook: nextAutoBook,
+            pickupAddressId: nextPickupAddressId,
             status: nextStatus,
           },
         });
@@ -986,27 +1032,20 @@ export async function resolveWooCommerceConfig(): Promise<WooCommerceConfig> {
 
 export async function resolveSteadfastConfig(): Promise<SteadfastConfig> {
   try {
-    const active = await getPrimaryStoreRow();
-    if (active) {
-      const sf = active.steadfast[0];
-      if (!sf || sf.status === "disconnected") {
-        throw createAppError(
-          `SteadFast is disconnected for "${active.name}". Connect it in Settings -> Stores.`,
-          503,
-        );
-      }
-      const sfSecret = decryptSecret(sf.secretKey);
-      if (!sf.apiKey || !sfSecret) {
-        throw createAppError(
-          `SteadFast credentials are incomplete for "${active.name}".`,
-          503,
-        );
-      }
+    const rows = await getSteadfastRows();
+    const sf = rows.find(isUsableSteadfastRow);
+    if (sf) {
       return {
         apiKey: sf.apiKey,
-        secretKey: sfSecret,
+        secretKey: decryptSecret(sf.secretKey),
         baseUrl: cleanUrl(sf.baseUrl) || DEFAULT_SF_BASE,
       };
+    }
+    if (rows.length > 0) {
+      throw createAppError(
+        `SteadFast is not connected${rows[0]?.name ? ` for "${rows[0].name}"` : ""}. Save the API key and secret in Settings -> Stores.`,
+        503,
+      );
     }
   } catch (error) {
     if (error && typeof error === "object" && "status" in error) {
@@ -1030,8 +1069,8 @@ export async function resolveIntegrationAvailability(): Promise<{
     const active = await getSelectedStoreRow();
     if (active) {
       const woo = active.woocommerce[0];
-      const primary = await getPrimaryStoreRow();
-      const sf = primary?.steadfast[0] ?? active.steadfast[0];
+      const rows = await getSteadfastRows();
+      const sf = rows.find(isUsableSteadfastRow) ?? rows[0];
       return {
         wooConfigured: Boolean(
           woo &&
@@ -1040,9 +1079,7 @@ export async function resolveIntegrationAvailability(): Promise<{
             woo.consumerKey &&
             woo.consumerSecret,
         ),
-        steadfastConfigured: Boolean(
-          sf && sf.status !== "disconnected" && sf.apiKey && sf.secretKey,
-        ),
+        steadfastConfigured: Boolean(sf && isUsableSteadfastRow(sf)),
         currency: active.currency,
         currencySymbol: active.currencySymbol,
         timeZone: active.timeZone,
