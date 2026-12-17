@@ -272,7 +272,7 @@ export async function createBackup(
       prisma.courierBooking.findMany(),
       prisma.user.findMany(),
       prisma.account.findMany(),
-      prisma.payoutSync.findMany().catch(() => []),
+      prisma.payoutSync.findMany(),
       prisma.activityLog.findMany({ orderBy: { id: "desc" } }),
       prisma.userPermission.findMany(),
       prisma.userStore.findMany(),
@@ -432,7 +432,10 @@ export async function restoreFromSnapshot(
     "lowStockAlerts", "orderAssignments", "orderActivities",
     "customerNotes", "receivedLogs", "employees", "attendances",
     "employeeTasks", "userAttendances", "notifications",
-    "courierBookings", "users", "accounts", "activityLogs",
+    "courierBookings", "users", "accounts", "payoutSyncs",
+    "activityLogs", "userPermissions", "userStores",
+    "orderTimelines", "scanEvents", "scanEventItems",
+    "expenseCategories", "customerAssignments",
     "userNotifications", "orderStatusSnapshots",
   ]) {
     if (!Array.isArray(t[key])) {
