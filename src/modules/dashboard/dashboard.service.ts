@@ -15,6 +15,7 @@ import {
   getSalesReport,
 } from "../../utils/woocommerce";
 import { getCurrentStoreId, resolveIntegrationAvailability } from "../stores/stores.service";
+import { getErpProductMetaMap } from "../products/products.stock";
 import { createAppError } from "../../middlewares/errorHandler";
 import { prisma } from "../../prisma";
 import type {
@@ -513,29 +514,18 @@ function buildTopCustomers(
     .slice(0, 5);
 }
 
-function buildStockHealth(products: WooProduct[]): StockHealth {
+async function buildStockHealth(products: WooProduct[]): Promise<StockHealth> {
   let lowStock = 0;
   let outOfStock = 0;
+  const stockMap = await getErpProductMetaMap(
+    products.map((product) => product.id),
+  );
 
   for (const product of products) {
-    if (product.stock_status === "outofstock") {
+    const stock = stockMap.get(product.id)?.stock ?? 10;
+    if (stock <= 0) {
       outOfStock += 1;
-      continue;
-    }
-
-    const quantity = Number(product.stock_quantity);
-    const parsedThreshold = Number(product.low_stock_amount);
-    const threshold =
-      Number.isFinite(parsedThreshold) && parsedThreshold > 0
-        ? parsedThreshold
-        : 2;
-
-    if (
-      product.manage_stock &&
-      Number.isFinite(quantity) &&
-      quantity > 0 &&
-      quantity <= threshold
-    ) {
+    } else if (stock <= 2) {
       lowStock += 1;
     }
   }
@@ -1162,7 +1152,7 @@ export async function getDashboardData(
         : `Top 5 by units sold · ${wooRange.label}.`;
   const recentOrders = buildRecentOrders(orders, wooRange.startDate, timeZone);
   const topCustomers = buildTopCustomers(orders, wooRange.startDate);
-  const stockHealth = buildStockHealth(products);
+  const stockHealth = await buildStockHealth(products);
   const paymentsRows = buildPayments(payments, timeZone);
   const paymentsNote = !steadfast.configured
     ? "SteadFast API is not configured."

@@ -9,12 +9,7 @@ import { getCurrentStoreId } from "../stores/stores.service";
 
 export const DEFAULT_ERP_STOCK = 10;
 
-const RESTOCK_STATUSES = new Set([
-  "cancelled",
-  "failed",
-  "refunded",
-  "trash",
-]);
+const RESTOCK_STATUSES = new Set(["cancelled", "failed", "trash"]);
 
 export function isRestockStatus(status?: string | null): boolean {
   return Boolean(status && RESTOCK_STATUSES.has(status));
@@ -168,6 +163,15 @@ export async function applyOrderStockForStatus(
       select: { id: true },
     });
     if (!deducted) return { applied: false };
+    const alreadyRestocked = await prisma.stockLog.findFirst({
+      where: {
+        storeId,
+        orderId: order.id,
+        type: { in: ["order_restock", "return_restock"] },
+      },
+      select: { id: true },
+    });
+    if (alreadyRestocked) return { applied: false };
     mode = "in";
   } else if (previousRestock) {
     mode = "out";
