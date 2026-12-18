@@ -32,7 +32,7 @@ router.post(
 );
 router.post(
   "/bulk-stock",
-  requirePermission("bulkManage"),
+  requirePermission("adjustStock"),
   validateBody(bulkStockBodySchema),
   productsController.bulkStock,
 );

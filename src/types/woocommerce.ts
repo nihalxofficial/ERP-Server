@@ -299,7 +299,7 @@ export interface ProductUpdateInput {
 
 export interface ProductBulkStockInput {
   ids: number[];
-  action: "set" | "add" | "remove";
+  action: "set" | "add" | "subtract";
   quantity: number;
 }
 
