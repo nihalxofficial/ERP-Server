@@ -576,11 +576,41 @@ export async function getOrdersPageData(
     }
   }
 
+  const bookings = orderIds.length
+    ? await prisma.courierBooking
+        .findMany({
+          where: {
+            orderId: { in: orderIds },
+            ...(chipStoreId ? { storeId: chipStoreId } : {}),
+          },
+          orderBy: { updatedAt: "desc" },
+          select: { orderId: true, consignmentId: true, trackingCode: true },
+        })
+        .catch(() => [])
+    : [];
+  const bookingByOrder = new Map<
+    number,
+    { consignmentId: string | null; trackingCode: string | null }
+  >();
+  for (const booking of bookings) {
+    if (booking.orderId && !bookingByOrder.has(booking.orderId)) {
+      bookingByOrder.set(booking.orderId, {
+        consignmentId: booking.consignmentId,
+        trackingCode: booking.trackingCode,
+      });
+    }
+  }
+
   return {
-    orders: orderItems.map((item) => ({
-      ...item,
-      assigneeName: assigneeByOrder.get(item.id) ?? "",
-    })),
+    orders: orderItems.map((item) => {
+      const booking = bookingByOrder.get(item.id);
+      return {
+        ...item,
+        assigneeName: assigneeByOrder.get(item.id) ?? "",
+        courierConsignmentId: booking?.consignmentId ?? null,
+        courierTrackingCode: booking?.trackingCode ?? null,
+      };
+    }),
     page: filters.page,
     perPage: PER_PAGE,
     hasMore,

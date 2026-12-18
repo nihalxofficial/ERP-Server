@@ -334,15 +334,21 @@ export async function getSteadfastTrackingStatus(
     );
   }
 
+  const invoiceForSteps =
+    mode === "invoice"
+      ? query.trim()
+      : String(data.invoice ?? "").trim();
+
   let steps: SteadfastTrackingStep[] = [];
-  if (mode === "invoice") {
+  if (invoiceForSteps) {
     try {
       const timeline = await serverFetch<{
         data?: Array<{ text?: string; created_at?: string }>;
         trackings?: Array<{ text?: string; created_at?: string }>;
-      }>(`${baseUrl(config)}/trackings_by_invoice/${encoded}`, {
-        headers: headers(config),
-      });
+      }>(
+        `${baseUrl(config)}/trackings_by_invoice/${encodeURIComponent(invoiceForSteps)}`,
+        { headers: headers(config) },
+      );
       const list = timeline.data ?? timeline.trackings ?? [];
       steps = list.map((item) => ({
         text: item.text ?? "",
