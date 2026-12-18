@@ -6,6 +6,7 @@ import {
 } from "../stores/stores.service";
 import { getWooCommerceWebhookSecret } from "../../config/env";
 import { decryptSecret } from "../../utils/crypto";
+import { applyOrderStockForStatus } from "../products/products.stock";
 import { createAppError } from "../../middlewares/errorHandler";
 import { bookSteadfastForOrder } from "../courier/courier.service";
 import { recordOrderTimeline } from "../orders/orderTimeline.service";
@@ -244,6 +245,30 @@ async function processWooWebhook(
     .catch(() => null);
   const statusChanged = previous?.status !== status;
   if (statusChanged && status) {
+    try {
+      await applyOrderStockForStatus(
+        order,
+        previous?.status ?? null,
+        status,
+      );
+    } catch (error) {
+      await prisma.activityLog
+        .create({
+          data: {
+            actor: "System",
+            action: "stock_sync_failed",
+            entity: "order",
+            entityId: String(order.id),
+            meta: {
+              status,
+              error:
+                error instanceof Error ? error.message : "Stock sync failed.",
+            },
+          },
+        })
+        .catch(() => undefined);
+    }
+
     await prisma.orderStatusSnapshot
       .upsert({
         where: {

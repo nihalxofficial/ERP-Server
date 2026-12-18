@@ -318,7 +318,7 @@ export async function backfillStoreIds(): Promise<void> {
   if (!storeId) return;
   await Promise.all([
     prisma.expense.updateMany({ where: { storeId: null }, data: { storeId } }),
-    prisma.productCost.updateMany({ where: { storeId: null }, data: { storeId } }),
+    prisma.erpProductMeta.updateMany({ where: { storeId: null }, data: { storeId } }),
     prisma.expenseCategory.updateMany({ where: { storeId: null }, data: { storeId } }),
     prisma.reminder.updateMany({ where: { storeId: null }, data: { storeId } }),
     prisma.orderNote.updateMany({ where: { storeId: null }, data: { storeId } }),

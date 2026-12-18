@@ -44,7 +44,7 @@ const SERIAL_TABLES = [
   "Role",
   "RolePermission",
   "Expense",
-  "ProductCost",
+  "ErpProductMeta",
   "Reminder",
   "OrderNote",
   "StockLog",
@@ -218,7 +218,7 @@ export async function createBackup(
       rolePermissions,
       settings,
       expenses,
-      productCosts,
+      erpProductMeta,
       reminders,
       orderNotes,
       stockLogs,
@@ -255,7 +255,7 @@ export async function createBackup(
       prisma.rolePermission.findMany(),
       prisma.setting.findMany(),
       prisma.expense.findMany(),
-      prisma.productCost.findMany(),
+      prisma.erpProductMeta.findMany(),
       prisma.reminder.findMany(),
       prisma.orderNote.findMany(),
       prisma.stockLog.findMany(),
@@ -294,7 +294,7 @@ export async function createBackup(
       rolePermissions,
       settings,
       expenses,
-      productCosts,
+      erpProductMeta,
       reminders,
       orderNotes,
       stockLogs,
@@ -428,7 +428,7 @@ export async function restoreFromSnapshot(
   for (const key of [
     "stores", "wooStores", "sfStores", "shopifyStores",
     "roles", "rolePermissions", "settings", "expenses",
-    "productCosts", "reminders", "orderNotes", "stockLogs",
+    "reminders", "orderNotes", "stockLogs",
     "lowStockAlerts", "orderAssignments", "orderActivities",
     "customerNotes", "receivedLogs", "employees", "attendances",
     "employeeTasks", "userAttendances", "notifications",
@@ -441,6 +441,15 @@ export async function restoreFromSnapshot(
     if (!Array.isArray(t[key])) {
       throw createAppError(`Backup is missing required table: ${key}.`, 422);
     }
+  }
+
+  const hasErpProductMeta =
+    Array.isArray(t.erpProductMeta) || Array.isArray(t.productCosts);
+  if (!hasErpProductMeta) {
+    throw createAppError(
+      "Backup is missing required table: erpProductMeta.",
+      422,
+    );
   }
 
   await createBackup("pre-restore");
@@ -466,7 +475,7 @@ export async function restoreFromSnapshot(
       await tx.role.deleteMany();
       await tx.setting.deleteMany();
       await tx.expense.deleteMany();
-      await tx.productCost.deleteMany();
+      await tx.erpProductMeta.deleteMany();
       await tx.reminder.deleteMany();
       await tx.orderNote.deleteMany();
       await tx.stockLog.deleteMany();
@@ -525,9 +534,19 @@ export async function restoreFromSnapshot(
       await insert("expenses", (data) =>
         tx.expense.createMany({ data: data as never }),
       );
-      await insert("productCosts", (data) =>
-        tx.productCost.createMany({ data: data as never }),
-      );
+      const erpProductMetaRows = (
+        Array.isArray(t.erpProductMeta)
+          ? t.erpProductMeta
+          : Array.isArray(t.productCosts)
+            ? t.productCosts
+            : []
+      ) as never[];
+      if (erpProductMetaRows.length > 0) {
+        const created = await tx.erpProductMeta.createMany({
+          data: erpProductMetaRows,
+        });
+        restoredRecords += created.count;
+      }
       await insert("reminders", (data) =>
         tx.reminder.createMany({ data: data as never }),
       );

@@ -116,11 +116,12 @@ model Expense {
   @@index([storeId])
 }
 
-model ProductCost {
+model ErpProductMeta {
   id        Int      @id @default(autoincrement())
   storeId   Int?
   productId Int
-  cost      Float
+  cost      Float    @default(0)
+  stock     Int      @default(10)
   source    String   @default("manual")
   note      String?
   createdAt DateTime @default(now())

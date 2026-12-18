@@ -83,12 +83,7 @@ export const updateProduct = asyncHandler(async (req, res) => {
   const id = parseId(String(req.params.id), "product id");
   const actor = (req as import("../../middlewares/auth").AuthenticatedRequest)
     .user;
-  const data = await productsService.updateProduct(
-    id,
-    req.body,
-    false,
-    actor,
-  );
+  const data = await productsService.updateProduct(id, req.body, actor);
   success(res, data);
 });
 

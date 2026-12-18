@@ -47,7 +47,12 @@ export const PERMISSIONS = [
   {
     key: "products.edit",
     label: "Edit Products",
-    description: "Add/edit/delete products, variations and categories, stock adjustments, return restock and product cost.",
+    description: "Add/edit/delete products, variations and categories, return restock and product cost.",
+  },
+  {
+    key: "products.stock",
+    label: "Manage Stock",
+    description: "Manual stock in/out and ERP stock quantities (does not touch WooCommerce stock).",
   },
   {
     key: "accounts.view",
@@ -94,7 +99,7 @@ const LEGACY_MAP: Record<string, string> = {
   viewProducts: "products.view",
   manageProduct: "products.edit",
   deleteProduct: "products.edit",
-  adjustStock: "products.edit",
+  adjustStock: "products.stock",
   manageVariations: "products.edit",
   deleteVariation: "products.edit",
   manageCategories: "products.edit",
@@ -138,12 +143,12 @@ const NEW_TO_LEGACY: Record<string, string[]> = {
   "products.edit": [
     "manageProduct",
     "deleteProduct",
-    "adjustStock",
     "manageVariations",
     "deleteVariation",
     "manageCategories",
     "deleteCategory",
   ],
+  "products.stock": ["adjustStock"],
   "accounts.view": ["viewAccounts"],
   "accounts.edit": ["manageExpense", "deleteExpense"],
   "stores.manage": ["manageStore"],

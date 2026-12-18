@@ -22,6 +22,7 @@ export async function recordStockMovement(input: {
   actorId?: string | null;
   actorName?: string | null;
   note?: string | null;
+  type?: string;
 }) {
   const storeId = await getCurrentStoreId();
   return prisma.stockLog.create({
@@ -30,7 +31,7 @@ export async function recordStockMovement(input: {
       productId: input.productId,
       variationId: input.variationId ?? null,
       productName: input.productName ?? null,
-      type: input.direction,
+      type: input.type ?? input.direction,
       quantity: input.quantity,
       beforeQty: input.beforeQty ?? null,
       afterQty: input.afterQty ?? null,

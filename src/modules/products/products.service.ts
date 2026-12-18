@@ -1,20 +1,22 @@
 import { getCurrencyDisplay } from "../../config/env";
 import { prisma } from "../../prisma";
 import { createAppError } from "../../middlewares/errorHandler";
-import {
-  recordStockMovement,
-  syncLowStock,
-} from "../inventory/inventory.service";
 import { recordOrderTimeline } from "../orders/orderTimeline.service";
 import { getCurrentStoreId } from "../stores/stores.service";
 import { LOW_STOCK_FALLBACK } from "../../utils/product-options";
+import { recordStockMovement } from "../inventory/inventory.service";
+import {
+  changeErpProductStock,
+  DEFAULT_ERP_STOCK,
+  getErpOutOfStockProductIds,
+  getErpProductMetaMap,
+} from "./products.stock";
 import {
   getOrderById,
   getOrdersPage,
   getProductById,
   getProductCategories,
   getProductsPage,
-  getProductVariationById,
   getProductVariations,
   wooWrite,
 } from "../../utils/woocommerce";
@@ -62,10 +64,8 @@ function toNumber(value: unknown): number {
   return Number.isFinite(parsed) ? parsed : 0;
 }
 
-function isLowStock(product: WooProduct): boolean {
-  if (!product.manage_stock) return false;
-  const quantity = toNumber(product.stock_quantity);
-  if (quantity <= 0) return false;
+function isLowStock(product: WooProduct, stock: number): boolean {
+  if (stock <= 0) return false;
 
   const parsedThreshold = Number(product.low_stock_amount);
   const threshold =
@@ -73,7 +73,7 @@ function isLowStock(product: WooProduct): boolean {
       ? parsedThreshold
       : LOW_STOCK_FALLBACK;
 
-  return quantity <= threshold;
+  return stock <= threshold;
 }
 
 function productAttributes(product: WooProduct): string[] {
@@ -85,9 +85,11 @@ function productAttributes(product: WooProduct): string[] {
 function mapProductListItem(
   product: WooProduct,
   fallbackPrice = 0,
+  erpStock = DEFAULT_ERP_STOCK,
 ): ProductListItem {
   const type: WooProductType = product.type ?? "simple";
   const rawPrice = toNumber(product.price || product.regular_price);
+  const stock = Math.max(0, Math.trunc(erpStock));
 
   return {
     id: product.id,
@@ -96,17 +98,10 @@ function mapProductListItem(
     type,
     status: (product.status ?? "publish") as WooProductStatus,
     price: rawPrice > 0 ? rawPrice : fallbackPrice,
-    stockQuantity:
-      product.stock_quantity === null || product.stock_quantity === undefined
-        ? null
-        : toNumber(product.stock_quantity),
-    stockStatus: product.stock_status ?? "instock",
-    manageStock: Boolean(product.manage_stock),
-    lowStockAmount:
-      product.low_stock_amount === null ||
-      product.low_stock_amount === undefined
-        ? null
-        : toNumber(product.low_stock_amount),
+    stockQuantity: stock,
+    stockStatus: stock > 0 ? "instock" : "outofstock",
+    manageStock: true,
+    lowStockAmount: LOW_STOCK_FALLBACK,
     attributes: productAttributes(product),
     variationCount: product.variations?.length ?? 0,
     image: product.images?.[0]?.src ?? "",
@@ -163,13 +158,22 @@ async function getLowStockProducts(
       page,
       perPage,
       search: search || undefined,
-      stockStatus: "instock",
       productType,
       orderby: "date",
       order: "desc",
     });
+    const stockMap = await getErpProductMetaMap(
+      result.products.map((product) => product.id),
+    );
 
-    products.push(...result.products);
+    products.push(
+      ...result.products.filter((product) =>
+        isLowStock(
+          product,
+          stockMap.get(product.id)?.stock ?? DEFAULT_ERP_STOCK,
+        ),
+      ),
+    );
     if (result.products.length < perPage) break;
 
     if (page === LOW_STOCK_SCAN_PAGES && result.total > LOW_STOCK_SCAN_MAX) {
@@ -218,27 +222,30 @@ export async function getProductsPageData(
   const sort = SORT_MAP[filters.sort];
   const { currencySymbol } = getCurrencyDisplay();
 
-  const [totalResult, inStockResult, outOfStockResult, variableResult] =
+  const [totalResult, variableResult, outOfStockIdsResult] =
     await Promise.allSettled([
       countProducts(),
-      countProducts("instock"),
-      countProducts("outofstock"),
       countProducts(undefined, "variable"),
+      getErpOutOfStockProductIds(),
     ]);
 
   if (
-    [totalResult, inStockResult, outOfStockResult, variableResult].some(
+    [totalResult, variableResult, outOfStockIdsResult].some(
       (result) => result.status === "rejected",
     )
   ) {
     warnings.push("Some product counts could not be loaded.");
   }
 
+  const outOfStockIds =
+    outOfStockIdsResult.status === "fulfilled" ? outOfStockIdsResult.value : [];
+  const totalProducts =
+    totalResult.status === "fulfilled" ? totalResult.value : 0;
+  const outOfStock = Math.min(totalProducts, outOfStockIds.length);
   const stats: ProductStats = {
-    total: totalResult.status === "fulfilled" ? totalResult.value : 0,
-    inStock: inStockResult.status === "fulfilled" ? inStockResult.value : 0,
-    outOfStock:
-      outOfStockResult.status === "fulfilled" ? outOfStockResult.value : 0,
+    total: totalProducts,
+    inStock: Math.max(0, totalProducts - outOfStock),
+    outOfStock,
     variable: variableResult.status === "fulfilled" ? variableResult.value : 0,
   };
 
@@ -255,9 +262,16 @@ export async function getProductsPageData(
     }
 
     const fallbackPrices = await resolveVariableFallbackPrices(result.products);
+    const stockMap = await getErpProductMetaMap(
+      result.products.map((product) => product.id),
+    );
     const items = sortItems(
       result.products.map((product) =>
-        mapProductListItem(product, fallbackPrices.get(product.id) ?? 0),
+        mapProductListItem(
+          product,
+          fallbackPrices.get(product.id) ?? 0,
+          stockMap.get(product.id)?.stock ?? DEFAULT_ERP_STOCK,
+        ),
       ),
       filters.sort,
     );
@@ -283,22 +297,29 @@ export async function getProductsPageData(
     page: filters.page,
     perPage: PER_PAGE,
     search: filters.q || undefined,
-    stockStatus:
-      filters.stock === "instock"
-        ? "instock"
-        : filters.stock === "outofstock"
-          ? "outofstock"
-          : undefined,
+    include:
+      filters.stock === "outofstock" ? outOfStockIds : undefined,
+    exclude:
+      filters.stock === "instock" && outOfStockIds.length > 0
+        ? outOfStockIds
+        : undefined,
     productType: filters.type === "all" ? undefined : filters.type,
     orderby: sort.orderby,
     order: sort.order,
   });
 
   const fallbackPrices = await resolveVariableFallbackPrices(result.products);
+  const stockMap = await getErpProductMetaMap(
+    result.products.map((product) => product.id),
+  );
 
   return {
     products: result.products.map((product) =>
-      mapProductListItem(product, fallbackPrices.get(product.id) ?? 0),
+      mapProductListItem(
+        product,
+        fallbackPrices.get(product.id) ?? 0,
+        stockMap.get(product.id)?.stock ?? DEFAULT_ERP_STOCK,
+      ),
     ),
     filters,
     page: filters.page,
@@ -321,8 +342,14 @@ export async function getProductDetail(id: number): Promise<ProductDetail> {
     .map((image) => image.src)
     .filter((src): src is string => Boolean(src));
 
+  const stockMap = await getErpProductMetaMap([product.id]);
+
   return {
-    ...mapProductListItem(product),
+    ...mapProductListItem(
+      product,
+      0,
+      stockMap.get(product.id)?.stock ?? DEFAULT_ERP_STOCK,
+    ),
     description: product.description ?? "",
     shortDescription: product.short_description ?? "",
     images: Array.from(new Set(images)),
@@ -353,15 +380,6 @@ function productPayload(input: ProductCreateInput | ProductUpdateInput) {
   if (!isVariable) {
     if (input.regularPrice !== undefined) payload.regular_price = input.regularPrice;
     if (input.salePrice !== undefined) payload.sale_price = input.salePrice;
-    if (input.manageStock !== undefined) payload.manage_stock = input.manageStock;
-    if (input.stockQuantity !== undefined) {
-      payload.stock_quantity = input.stockQuantity;
-    }
-    if (input.lowStockAmount !== undefined) {
-      payload.low_stock_amount = input.lowStockAmount;
-    }
-  } else {
-    payload.manage_stock = false;
   }
   if (input.description !== undefined) payload.description = input.description;
   if (input.imageId) {
@@ -389,12 +407,7 @@ export async function createProduct(
     ...productPayload(input),
     type: input.type,
     status: input.status,
-    ...(input.type === "variable"
-      ? { manage_stock: false, attributes: input.attributes ?? [] }
-      : {
-          manage_stock: input.manageStock,
-          ...(input.manageStock ? { stock_quantity: input.stockQuantity ?? 0 } : {}),
-        }),
+    ...(input.type === "variable" ? { attributes: input.attributes ?? [] } : {}),
   };
   const product = await wooWrite<WooProduct>("/products", "POST", payload);
   const warnings: string[] = [];
@@ -402,22 +415,13 @@ export async function createProduct(
 
   if (input.type === "variable" && (input.variants?.length ?? 0) > 0) {
     const items = (input.variants ?? []).map((variant) => {
-      const manageVarStock = variant.manageStock ?? input.manageStock;
       const item: Record<string, unknown> = {
         attributes: variant.attributes,
         regular_price: variant.regularPrice ?? input.regularPrice ?? "",
         sale_price: variant.salePrice ?? input.salePrice ?? "",
-        manage_stock: manageVarStock,
       };
       if (variant.sku?.trim()) {
         item.sku = variant.sku.trim();
-      }
-      if (manageVarStock) {
-        item.stock_quantity = variant.stockQuantity ?? 0;
-        const threshold = variant.lowStockAmount ?? input.lowStockAmount;
-        if (threshold !== undefined) {
-          item.low_stock_amount = threshold;
-        }
       }
       if (variant.imageId) {
         item.image = { id: variant.imageId };
@@ -458,14 +462,9 @@ export async function createProduct(
 export async function updateProduct(
   id: number,
   input: ProductUpdateInput,
-  skipStockLog = false,
   actor?: { id?: string; name?: string },
 ) {
-  const trackStock =
-    !skipStockLog &&
-    input.stockQuantity !== undefined &&
-    input.manageStock !== false;
-  const beforeProduct = skipStockLog ? null : await getProductById(id);
+  const beforeProduct = await getProductById(id);
   const updated = await wooWrite<WooProduct>(
     `/products/${id}`,
     "PUT",
@@ -492,50 +491,7 @@ export async function updateProduct(
     }
   }
 
-  if (trackStock && beforeProduct) {
-    const before = Number(beforeProduct.stock_quantity ?? 0);
-    const after = Number(updated.stock_quantity ?? input.stockQuantity ?? 0);
-
-    if (before !== after) {
-      await recordStockMovement({
-        productId: id,
-        productName: updated.name ?? beforeProduct.name ?? "",
-        direction: after > before ? "in" : "out",
-        quantity: Math.abs(after - before),
-        beforeQty: before,
-        afterQty: after,
-        actorId: actor?.id,
-        actorName: actor?.name,
-        note: "Product edit",
-      });
-      await syncLowStock({
-        productId: id,
-        productName: updated.name ?? beforeProduct.name ?? "",
-        sku: updated.sku ?? beforeProduct.sku ?? null,
-        stock: after,
-        threshold: Number(
-          updated.low_stock_amount ??
-            beforeProduct.low_stock_amount ??
-            LOW_STOCK_FALLBACK,
-        ),
-      });
-    }
-  }
-
   return updated;
-}
-
-async function withProductStockLock<T>(
-  productId: number,
-  fn: () => Promise<T>,
-): Promise<T> {
-  return prisma.$transaction(
-    async (tx) => {
-      await tx.$executeRaw`SELECT pg_advisory_xact_lock(${productId})`;
-      return fn();
-    },
-    { timeout: 30_000 },
-  );
 }
 
 export async function updateProductStock(
@@ -543,62 +499,25 @@ export async function updateProductStock(
   input: ProductStockAdjustmentInput,
   actor?: { id?: string; name?: string },
 ) {
-  return withProductStockLock(id, async () => {
-    const product = await getProductById(id);
-    const current = Number(product.stock_quantity ?? 0);
-    const quantity =
-      input.direction === "in"
-        ? current + input.quantity
-        : current - input.quantity;
-
-    if (quantity < 0) {
-      throw createAppError(
-        "Stock out quantity cannot exceed available stock.",
-        422,
-      );
-    }
-
-    const updated = await updateProduct(
-      id,
-      { manageStock: true, stockQuantity: quantity },
-      true,
-    );
-
-    await recordStockMovement({
-      productId: id,
-      productName: product.name ?? "",
-      direction: input.direction,
-      quantity: input.quantity,
-      beforeQty: current,
-      afterQty: quantity,
-      actorId: actor?.id,
-      actorName: actor?.name,
-      note: input.note,
-    });
-    await syncLowStock({
-      productId: id,
-      productName: product.name ?? "",
-      sku: product.sku ?? null,
-      stock: quantity,
-      threshold: Number(product.low_stock_amount ?? LOW_STOCK_FALLBACK),
-    });
-
-    const verified = await getProductById(id);
-    const actual = Number(verified.stock_quantity ?? 0);
-    if (actual !== quantity) {
-      await prisma.activityLog.create({
-        data: {
-          actor: "System",
-          action: "stock_conflict",
-          entity: "product",
-          entityId: String(id),
-          meta: { expected: quantity, actual },
-        },
-      });
-    }
-
-    return updated;
+  const product = await getProductById(id).catch(() => null);
+  const result = await changeErpProductStock({
+    productId: id,
+    productName: product?.name ?? "",
+    sku: product?.sku ?? null,
+    mode: input.direction === "in" ? "in" : "out",
+    quantity: input.quantity,
+    type: "adjust",
+    actorId: actor?.id,
+    actorName: actor?.name,
+    note: input.note,
   });
+
+  return {
+    productId: id,
+    stock: result.after,
+    before: result.before,
+    after: result.after,
+  };
 }
 
 export async function deleteProduct(id: number) {
@@ -618,13 +537,6 @@ function variationPayload(input: ProductVariationInput, isCreate = false) {
   if (input.status !== undefined) payload.status = input.status;
   if (input.regularPrice !== undefined) payload.regular_price = input.regularPrice;
   if (input.salePrice !== undefined) payload.sale_price = input.salePrice;
-  if (input.manageStock !== undefined) payload.manage_stock = input.manageStock;
-  if (input.stockQuantity !== undefined && input.manageStock !== false) {
-    payload.stock_quantity = input.stockQuantity;
-  }
-  if (input.lowStockAmount !== undefined && input.manageStock !== false) {
-    payload.low_stock_amount = input.lowStockAmount;
-  }
   if (input.imageId) {
     payload.image = { id: input.imageId };
   } else if (input.imageUrl !== undefined) {
@@ -667,48 +579,22 @@ export async function updateProductVariationStock(
   input: ProductStockAdjustmentInput,
   actor?: { id?: string; name?: string },
 ) {
-  return withProductStockLock(productId, async () => {
-    const variation = await getProductVariationById(productId, variationId);
-  const current = Number(variation.stock_quantity ?? 0);
-  const next =
-    input.direction === "in"
-      ? current + input.quantity
-      : current - input.quantity;
-
-  if (next < 0) {
-    throw createAppError("Stock out quantity cannot exceed available stock.", 422);
-  }
-
-  const updated = await wooWrite<WooProductVariation>(
-    `/products/${productId}/variations/${variationId}`,
-    "PUT",
-    { manage_stock: true, stock_quantity: next },
-  );
-  const product = await getProductById(productId);
-
-  await recordStockMovement({
+  const product = await getProductById(productId).catch(() => null);
+  const result = await changeErpProductStock({
     productId,
-    variationId,
-    productName: product.name ?? "",
-    direction: input.direction,
+    productName: product?.name ?? "",
+    sku: product?.sku ?? null,
+    mode: input.direction === "in" ? "in" : "out",
     quantity: input.quantity,
-    beforeQty: current,
-    afterQty: next,
+    type: "variation_adjust",
     actorId: actor?.id,
     actorName: actor?.name,
-    note: input.note,
-  });
-  await syncLowStock({
-    productId,
-    variationId,
-    productName: product.name ?? "",
-    sku: variation.sku ?? null,
-    stock: next,
-    threshold: Number(product.low_stock_amount ?? LOW_STOCK_FALLBACK),
+    note: input.note
+      ? `Variation ${variationId}: ${input.note}`
+      : `Variation ${variationId}`,
   });
 
-  return updated;
-  });
+  return { productId, variationId, stock: result.after };
 }
 
 export async function deleteProductVariation(
@@ -723,44 +609,24 @@ export async function deleteProductVariation(
 
 export async function bulkUpdateProductStock(input: ProductBulkStockInput) {
   return Promise.all(
-    Array.from(new Set(input.ids)).map((id) =>
-      withProductStockLock(id, async () => {
-        try {
-          const product = await getProductById(id);
-        if (product.type === "variable") {
-          throw createAppError("Variable products manage stock per variation.", 422);
-        }
-        const current = Number(product.stock_quantity ?? 0);
-        const next =
-          input.action === "set"
-            ? input.quantity
-            : input.action === "add"
-              ? current + input.quantity
-              : current - input.quantity;
-        if (next < 0) throw createAppError("Stock cannot become negative.", 422);
-        await updateProduct(id, { manageStock: true, stockQuantity: next }, true);
-        await recordStockMovement({
+    Array.from(new Set(input.ids)).map(async (id) => {
+      try {
+        const product = await getProductById(id).catch(() => null);
+        const result = await changeErpProductStock({
           productId: id,
-          productName: product.name ?? "",
-          direction:
-            input.action === "remove"
-              ? "out"
+          productName: product?.name ?? "",
+          sku: product?.sku ?? null,
+          mode:
+            input.action === "set"
+              ? "set"
               : input.action === "add"
                 ? "in"
-                : "adjust",
+                : "out",
           quantity: input.quantity,
-          beforeQty: current,
-          afterQty: next,
+          type: "bulk_stock",
           note: "Bulk stock update",
         });
-        await syncLowStock({
-          productId: id,
-          productName: product.name ?? "",
-          sku: product.sku ?? null,
-          stock: next,
-          threshold: Number(product.low_stock_amount ?? LOW_STOCK_FALLBACK),
-        });
-        return { id };
+        return { id, stock: result.after };
       } catch (error) {
         return {
           id,
@@ -768,8 +634,7 @@ export async function bulkUpdateProductStock(input: ProductBulkStockInput) {
             error instanceof Error ? error.message : "Stock update failed.",
         };
       }
-      }),
-    ),
+    }),
   );
 }
 
@@ -1075,15 +940,16 @@ export async function restoreProductStocks(
     const quantity = Number(item.quantity);
 
     try {
-      if (item.variationId && Number(item.variationId) > 0) {
-        await updateProductVariationStock(
-          productId,
-          Number(item.variationId),
-          { direction: "in", quantity },
-        );
-      } else {
-        await updateProductStock(productId, { direction: "in", quantity });
-      }
+      await changeErpProductStock({
+        productId,
+        mode: "in",
+        quantity,
+        type: "return_restock",
+        orderId: item.orderId ?? null,
+        note: item.orderNumber
+          ? `Return restock for invoice ${item.orderNumber}`
+          : "Return restock",
+      });
       succeeded += 1;
     } catch (error) {
       failed += 1;
@@ -1121,9 +987,9 @@ export async function restoreProductStocks(
 
 export async function getProductCost(productId: number) {
   const storeId = (await getCurrentStoreId()) ?? 0;
-  return prisma.productCost.findFirst({
-    where: { productId, storeId },
-    select: { cost: true, note: true, source: true },
+  return prisma.erpProductMeta.findUnique({
+    where: { storeId_productId: { storeId, productId } },
+    select: { cost: true, stock: true, note: true, source: true },
   });
 }
 
@@ -1133,13 +999,14 @@ export async function saveProductCost(
   note?: string,
 ) {
   const storeId = (await getCurrentStoreId()) ?? 0;
-  return prisma.productCost.upsert({
+  return prisma.erpProductMeta.upsert({
     where: { storeId_productId: { storeId, productId } },
     update: { cost, note: note ?? null, source: "manual" },
     create: {
       storeId,
       productId,
       cost,
+      stock: DEFAULT_ERP_STOCK,
       note: note ?? null,
       source: "manual",
     },

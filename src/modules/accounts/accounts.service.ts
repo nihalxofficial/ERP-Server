@@ -323,7 +323,7 @@ export async function getAccountsData(
     getSteadfastBalance(),
     getSteadfastPayments(paymentsPage),
     getSteadfastParcelStates(),
-    prisma.productCost.findMany({
+    prisma.erpProductMeta.findMany({
       where: { ...(storeId ? { storeId } : {}) },
     }),
     prisma.expense.findMany({

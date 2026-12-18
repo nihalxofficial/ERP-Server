@@ -196,9 +196,15 @@ export async function getProductsPage(options: {
   search?: string;
   stockStatus?: "instock" | "outofstock";
   productType?: "simple" | "variable";
+  include?: number[];
+  exclude?: number[];
   orderby: "date" | "title" | "price";
   order: "asc" | "desc";
 }): Promise<{ products: WooProduct[]; total: number; totalPages: number }> {
+  if (options.include !== undefined && options.include.length === 0) {
+    return { products: [], total: 0, totalPages: 0 };
+  }
+
   const config = await resolveWooCommerceConfig();
   const query = new URLSearchParams({
     page: String(options.page),
@@ -210,6 +216,12 @@ export async function getProductsPage(options: {
   if (options.search) query.set("search", options.search);
   if (options.stockStatus) query.set("stock_status", options.stockStatus);
   if (options.productType) query.set("type", options.productType);
+  if (options.include && options.include.length > 0) {
+    query.set("include", options.include.join(","));
+  }
+  if (options.exclude && options.exclude.length > 0) {
+    query.set("exclude", options.exclude.join(","));
+  }
 
   const response = await fetch(
     `${baseUrl(config)}/products?${query.toString()}`,
