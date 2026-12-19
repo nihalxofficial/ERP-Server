@@ -1,4 +1,5 @@
-﻿import { decryptSecret, encryptSecret } from "../../utils/crypto";
+﻿import { gzipSync, gunzipSync } from "node:zlib";
+import { decryptSecret, encryptSecret } from "../../utils/crypto";
 import { createAppError } from "../../middlewares/errorHandler";
 import { prisma } from "../../prisma";
 import { invalidateStoreCache } from "../stores/stores.service";
@@ -335,8 +336,11 @@ export async function createBackup(
       tables: tables as unknown as Record<string, Array<Record<string, unknown>>>,
     };
 
-    const jsonText = JSON.stringify(snapshot, null, 2);
-    const encrypted = encryptSecret(jsonText);
+    const jsonText = JSON.stringify(snapshot);
+    const gzipBase64 = gzipSync(Buffer.from(jsonText, "utf8"), {
+      level: 6,
+    }).toString("base64");
+    const encrypted = encryptSecret(`gz:${gzipBase64}`);
     const payload = Buffer.from(encrypted, "utf8");
     const compressed = payload;
 
@@ -636,7 +640,7 @@ export async function restoreFromSnapshot(
         );
       }
     },
-    { timeout: 60_000 },
+    { timeout: 180_000 },
   );
 
   invalidateStoreCache();
@@ -652,6 +656,22 @@ export async function restoreFromContent(content: string) {
   let jsonText = trimmed;
   if (trimmed.startsWith("enc:")) {
     jsonText = decryptSecret(trimmed);
+    if (!jsonText) {
+      throw createAppError(
+        "Could not decrypt the backup file. Check ENCRYPTION_KEY.",
+        422,
+      );
+    }
+  }
+
+  if (jsonText.startsWith("gz:")) {
+    try {
+      jsonText = gunzipSync(
+        Buffer.from(jsonText.slice(3), "base64"),
+      ).toString("utf8");
+    } catch {
+      throw createAppError("Invalid compressed backup file content.", 422);
+    }
   }
 
   let snapshot: BackupSnapshot;
