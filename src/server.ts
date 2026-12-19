@@ -41,12 +41,12 @@ function startReconcilePoller() {
 app.listen(port, () => {
   console.log(`ERP server listening on ${port}`);
 
-  // Lightweight hourly check for daily/weekly scheduled backups (Localhost / ExonHost).
+  // Frequent lightweight check for scheduled backups at the configured local time.
   const timer = setInterval(() => {
     runScheduledBackupIfDue().catch((err) => {
       console.error("Scheduled backup check failed:", err);
     });
-  }, 60 * 60 * 1000);
+  }, 60 * 1000);
   timer.unref();
 
   startReconcilePoller();

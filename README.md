@@ -49,7 +49,7 @@ The codebase follows a clean **Layered Modular Architecture**:
 - **Order Detail:** A single-order view returning order/COD totals, refund total, paid state, payment timestamps and transaction ID, SteadFast consignment/tracking from order meta, line-item SKU/price/subtotal, notes, order activity and assignments.
 - **Database Backup & Restore:**
   - AES-256-GCM encrypted full operational snapshots stored in PostgreSQL; download is admin-only and password-verified, returning a `.json.enc` file.
-  - Configurable **Daily / Weekly** automatic backup schedules with retention pruning.
+  - Configurable **Daily / Weekly** automatic backup schedules at a fixed local time (default `00:00` / midnight in the store timezone, `Asia/Dhaka`), with retention pruning.
   - Transactional restore with PostgreSQL sequence resetting; every app table is required (including `ErpProductMeta`, `PayoutSync`, `OrderStatusSnapshot`, scans, timelines, permissions/stores). Old snapshots with the legacy `productCosts` key still restore. Sessions are excluded and cleared on restore; auth-only `Session`, `Verification`, `Jwks` stay excluded. A failed payout read aborts the backup instead of silently producing an incomplete snapshot.
 
 ---

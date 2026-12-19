@@ -32,6 +32,23 @@ export function dateKeyInTimeZone(date = new Date(), timeZone = getStoreTimeZone
   }).format(date);
 }
 
+export function shiftDateKey(dateKey: string, days: number): string {
+  const [year, month, day] = dateKey.split("-").map(Number);
+  const shifted = new Date(Date.UTC(year, month - 1, day + days));
+  return shifted.toISOString().slice(0, 10);
+}
+
+export function zonedDateTimeToDate(
+  dateKey: string,
+  time: string,
+  timeZone = getStoreTimeZone(),
+): Date {
+  const [year, month, day] = dateKey.split("-").map(Number);
+  const [hour, minute] = time.split(":").map(Number);
+  const guess = Date.UTC(year, month - 1, day, hour, minute, 0);
+  return new Date(guess - offsetMs(new Date(guess), timeZone));
+}
+
 export function zonedDayRange(
   dateKey: string,
   timeZone = getStoreTimeZone(),

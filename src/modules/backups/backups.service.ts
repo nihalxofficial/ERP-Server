@@ -1,7 +1,13 @@
 ﻿import { gzipSync, gunzipSync } from "node:zlib";
+import { getStoreTimeZone } from "../../config/env";
 import { decryptSecret, encryptSecret } from "../../utils/crypto";
 import { createAppError } from "../../middlewares/errorHandler";
 import { prisma } from "../../prisma";
+import {
+  dateKeyInTimeZone,
+  shiftDateKey,
+  zonedDateTimeToDate,
+} from "../../utils/timezone";
 import { invalidateStoreCache } from "../stores/stores.service";
 
 export type BackupFrequency = "off" | "daily" | "weekly";
@@ -21,6 +27,8 @@ export interface BackupSummary {
 export interface BackupScheduleConfig {
   frequency: BackupFrequency;
   retention: number;
+  time: string;
+  timeZone: string;
   lastScheduledAt: string | null;
 }
 
@@ -33,8 +41,12 @@ export interface BackupSnapshot {
 const SETTING_KEYS = {
   frequency: "backup.frequency",
   retention: "backup.retention",
+  time: "backup.time",
   lastScheduledAt: "backup.lastScheduledAt",
 } as const;
+
+const TIME_PATTERN = /^([01]\d|2[0-3]):[0-5]\d$/;
+const DEFAULT_BACKUP_TIME = "00:00";
 
 const SERIAL_TABLES = [
   "Store",
@@ -84,6 +96,7 @@ async function getBackupSchedule(): Promise<BackupScheduleConfig> {
         in: [
           SETTING_KEYS.frequency,
           SETTING_KEYS.retention,
+          SETTING_KEYS.time,
           SETTING_KEYS.lastScheduledAt,
         ],
       },
@@ -100,16 +113,26 @@ async function getBackupSchedule(): Promise<BackupScheduleConfig> {
     parsedRetention <= 90
       ? parsedRetention
       : 14;
+  const rawTime = map.get(SETTING_KEYS.time);
+  const time =
+    rawTime && TIME_PATTERN.test(rawTime) ? rawTime : DEFAULT_BACKUP_TIME;
   const lastScheduledAt = map.get(SETTING_KEYS.lastScheduledAt) || null;
 
-  return { frequency, retention, lastScheduledAt };
+  return {
+    frequency,
+    retention,
+    time,
+    timeZone: getStoreTimeZone(),
+    lastScheduledAt,
+  };
 }
 
 export async function updateBackupSchedule(input: {
   frequency: BackupFrequency;
   retention: number;
+  time?: string;
 }): Promise<BackupScheduleConfig> {
-  await prisma.$transaction([
+  const operations = [
     prisma.setting.upsert({
       where: { key: SETTING_KEYS.frequency },
       update: { value: input.frequency },
@@ -120,7 +143,19 @@ export async function updateBackupSchedule(input: {
       update: { value: String(input.retention) },
       create: { key: SETTING_KEYS.retention, value: String(input.retention) },
     }),
-  ]);
+  ];
+
+  if (input.time && TIME_PATTERN.test(input.time)) {
+    operations.push(
+      prisma.setting.upsert({
+        where: { key: SETTING_KEYS.time },
+        update: { value: input.time },
+        create: { key: SETTING_KEYS.time, value: input.time },
+      }),
+    );
+  }
+
+  await prisma.$transaction(operations);
 
   return getBackupSchedule();
 }
@@ -699,26 +734,51 @@ export async function runScheduledBackupIfDue(): Promise<{
     return { ran: false, reason: "Backup schedule is off." };
   }
 
-  const now = Date.now();
-  const minIntervalMs =
-    schedule.frequency === "daily"
-      ? 23 * 60 * 60 * 1000
-      : 6.9 * 24 * 60 * 60 * 1000;
+  const now = new Date();
+  const nowMs = now.getTime();
+  const timeZone = schedule.timeZone;
+  const todayKey = dateKeyInTimeZone(now, timeZone);
+  const todaySlot = zonedDateTimeToDate(todayKey, schedule.time, timeZone);
+  const latestDailySlot =
+    nowMs >= todaySlot.getTime()
+      ? todaySlot
+      : zonedDateTimeToDate(
+          shiftDateKey(todayKey, -1),
+          schedule.time,
+          timeZone,
+        );
 
-  if (schedule.lastScheduledAt) {
-    const elapsed = now - new Date(schedule.lastScheduledAt).getTime();
-    if (Number.isFinite(elapsed) && elapsed < minIntervalMs) {
-      return { ran: false, reason: "Next scheduled backup is not due yet." };
-    }
+  const lastRun = schedule.lastScheduledAt
+    ? new Date(schedule.lastScheduledAt)
+    : null;
+
+  let due = false;
+  if (
+    schedule.frequency === "weekly" &&
+    lastRun &&
+    Number.isFinite(lastRun.getTime())
+  ) {
+    const targetKey = shiftDateKey(dateKeyInTimeZone(lastRun, timeZone), 7);
+    const target = zonedDateTimeToDate(targetKey, schedule.time, timeZone);
+    due = nowMs >= target.getTime();
+  } else {
+    due =
+      !lastRun ||
+      !Number.isFinite(lastRun.getTime()) ||
+      lastRun.getTime() < latestDailySlot.getTime();
+  }
+
+  if (!due) {
+    return { ran: false, reason: "Next scheduled backup is not due yet." };
   }
 
   const backup = await createBackup("scheduled");
   await prisma.setting.upsert({
     where: { key: SETTING_KEYS.lastScheduledAt },
-    update: { value: new Date(now).toISOString() },
+    update: { value: now.toISOString() },
     create: {
       key: SETTING_KEYS.lastScheduledAt,
-      value: new Date(now).toISOString(),
+      value: now.toISOString(),
     },
   });
 
