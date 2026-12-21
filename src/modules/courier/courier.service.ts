@@ -137,24 +137,30 @@ function isValidBdPhone(phone: string): boolean {
 }
 
 function customerName(order: WooOrder): string {
-  const billing = order.billing ?? order.shipping;
-  const name = [billing?.first_name, billing?.last_name]
+  const billing = order.billing ?? {};
+  const shipping = order.shipping ?? {};
+  const name = [
+    billing.first_name || shipping.first_name,
+    billing.last_name || shipping.last_name,
+  ]
     .filter(Boolean)
     .join(" ")
     .trim();
-  return name || billing?.company || "Customer";
+  return name || billing.company || shipping.company || "Customer";
 }
 
 function customerAddress(order: WooOrder): string {
-  const address = order.shipping ?? order.billing;
+  // Woo always returns both billing and shipping objects; an empty shipping
+  // object must not hide the billing address.
   return [
-    address?.address_1,
-    address?.address_2,
-    address?.city,
-    address?.state,
-    address?.postcode,
-    address?.country,
+    order.shipping?.address_1 || order.billing?.address_1,
+    order.shipping?.address_2 || order.billing?.address_2,
+    order.shipping?.city || order.billing?.city,
+    order.shipping?.state || order.billing?.state,
+    order.shipping?.postcode || order.billing?.postcode,
+    order.shipping?.country || order.billing?.country,
   ]
+    .map((part) => String(part ?? "").trim())
     .filter(Boolean)
     .join(", ");
 }
@@ -716,7 +722,7 @@ export async function getUnbookedWooOrders(): Promise<UnbookedWooOrder[]> {
           id: order.id,
           number: invoice,
           customerName: customerName(order),
-          phone: normalizeBdPhone(order.billing?.phone),
+          phone: normalizeBdPhone(order.billing?.phone || order.shipping?.phone),
           address: customerAddress(order),
           codAmount: fromPaisa(orderCodCapPaisa(order)),
           dateCreated: order.date_created,
@@ -1907,8 +1913,9 @@ export async function bookSteadfastForOrder(
     });
   }
 
-  const billing = order.billing ?? order.shipping;
-  const phone = billing?.phone ?? "";
+  const billing = order.billing ?? {};
+  const shipping = order.shipping ?? {};
+  const phone = normalizeBdPhone(billing.phone || shipping.phone);
   const address = customerAddress(order);
 
   if (!phone || !address) {
