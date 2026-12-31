@@ -7,14 +7,16 @@ import { prisma } from "../../prisma";
 import type { SettingRecord } from "../../models";
 
 const GENERAL_DEFAULTS: Record<string, string> = {
-  appName: "Commerce ERP",
+  appName: "ERP",
   slogan: "Operations Suite",
+  slug: "erp",
+  logoUrl: "",
   phone: "",
   email: "",
   address: "",
-  copyright: "© 2026 Commerce ERP",
+  copyright: "",
   description:
-    "Commerce ERP dashboard for orders, delivery, and operations.",
+    "Operations dashboard for orders, delivery, inventory and reports.",
 };
 
 export async function getSettings(): Promise<{
