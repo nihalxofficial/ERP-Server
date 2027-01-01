@@ -5,9 +5,18 @@ import { getCurrencyDisplay, getStoreTimeZone } from "../../config/env";
 import { createAppError } from "../../middlewares/errorHandler";
 import {
   getCurrentStoreId,
+  listAccessibleWooStores,
   resolveIntegrationAvailability,
   resolveSteadfastPickupAddressId,
 } from "../stores/stores.service";
+import {
+  buildAutoBookInvoice,
+  formatInvoiceConflict,
+  formatSteadfastPanelDuplicateMessage,
+  isSteadfastDuplicateInvoiceError,
+  normalizeInvoiceKey,
+  type InvoiceConflictResult,
+} from "./invoice-uniqueness";
 
 import { notifyEvent } from "../notifications/notifications.service";
 import { prisma } from "../../prisma";
@@ -1435,9 +1444,167 @@ export async function getReturnRequestDetail(id: number | string) {
   return { ...detail, orderId: enriched.orderId ?? null };
 }
 
+export interface BookingActor {
+  id?: string;
+  role?: string;
+  name?: string;
+}
+
+function normalizeBookingActor(
+  actor?: string | BookingActor,
+): BookingActor | undefined {
+  if (!actor) return undefined;
+  if (typeof actor === "string") return { name: actor };
+  return actor;
+}
+
+async function loadInvoiceCheckContext(
+  currentStoreId: number,
+  actor?: BookingActor,
+): Promise<{
+  isAdmin: boolean;
+  accessibleStoreIds: Set<number>;
+  storeNameById: Map<number, string>;
+}> {
+  const isAdmin = actor?.role === "admin";
+  const stores = await prisma.store
+    .findMany({ select: { id: true, name: true } })
+    .catch(() => []);
+  const storeNameById = new Map(stores.map((s) => [s.id, s.name]));
+
+  const accessibleStoreIds = new Set<number>();
+  if (currentStoreId > 0) accessibleStoreIds.add(currentStoreId);
+
+  if (isAdmin) {
+    for (const s of stores) accessibleStoreIds.add(s.id);
+  } else if (actor?.id) {
+    const accessible = await listAccessibleWooStores(
+      actor.id,
+      actor.role ?? "staff",
+    ).catch(() => []);
+    for (const s of accessible) accessibleStoreIds.add(s.id);
+  }
+
+  return { isAdmin, accessibleStoreIds, storeNameById };
+}
+
+async function reserveCourierBookingInvoice(params: {
+  bookingStoreId: number;
+  invoice: string;
+  orderId: number | null;
+  recipientName: string | null;
+  recipientPhone: string;
+  recipientAddress: string;
+  codAmount: number;
+  note: string | null;
+  actor?: BookingActor;
+}): Promise<
+  | { ok: true; booking: { id: number; bookingUid: string | null } }
+  | { ok: false; conflict: InvoiceConflictResult }
+> {
+  const invoice = params.invoice.trim();
+  const lockKey = `courier-invoice:${normalizeInvoiceKey(invoice)}`;
+  const ctx = await loadInvoiceCheckContext(
+    params.bookingStoreId,
+    params.actor,
+  );
+
+  return prisma.$transaction(
+    async (tx) => {
+      await tx.$executeRaw`SELECT pg_advisory_xact_lock(hashtext(${lockKey}))`;
+
+      const existing = await tx.courierBooking.findFirst({
+        where: {
+          invoice: { equals: invoice, mode: "insensitive" },
+          NOT: { status: "failed", consignmentId: null },
+        },
+        orderBy: [{ status: "asc" }, { updatedAt: "desc" }],
+        select: {
+          id: true,
+          storeId: true,
+          invoice: true,
+          orderId: true,
+          consignmentId: true,
+          status: true,
+          createdAt: true,
+          updatedAt: true,
+        },
+      });
+
+      if (existing) {
+        return {
+          ok: false as const,
+          conflict: formatInvoiceConflict({
+            invoice,
+            existing,
+            currentStoreId: params.bookingStoreId,
+            storeNameById: ctx.storeNameById,
+            accessibleStoreIds: ctx.accessibleStoreIds,
+            isAdmin: ctx.isAdmin,
+          }),
+        };
+      }
+
+      const booking = await tx.courierBooking.create({
+        data: {
+          storeId: params.bookingStoreId,
+          invoice,
+          orderId: params.orderId,
+          recipientName: params.recipientName,
+          recipientPhone: params.recipientPhone,
+          recipientAddress: params.recipientAddress,
+          codAmount: params.codAmount,
+          note: params.note,
+          status: "pending",
+        },
+        select: { id: true, bookingUid: true },
+      });
+
+      return { ok: true as const, booking };
+    },
+    { timeout: 15_000 },
+  );
+}
+
+async function checkInvoiceAvailable(
+  bookingStoreId: number,
+  invoice: string,
+  actor?: BookingActor,
+): Promise<InvoiceConflictResult | null> {
+  const trimmed = invoice.trim();
+  if (!trimmed) return null;
+  const ctx = await loadInvoiceCheckContext(bookingStoreId, actor);
+  const existing = await prisma.courierBooking.findFirst({
+    where: {
+      invoice: { equals: trimmed, mode: "insensitive" },
+      NOT: { status: "failed", consignmentId: null },
+    },
+    orderBy: [{ status: "asc" }, { updatedAt: "desc" }],
+    select: {
+      id: true,
+      storeId: true,
+      invoice: true,
+      orderId: true,
+      consignmentId: true,
+      status: true,
+      createdAt: true,
+      updatedAt: true,
+    },
+  });
+  if (!existing) return null;
+  return formatInvoiceConflict({
+    invoice: trimmed,
+    existing,
+    currentStoreId: bookingStoreId,
+    storeNameById: ctx.storeNameById,
+    accessibleStoreIds: ctx.accessibleStoreIds,
+    isAdmin: ctx.isAdmin,
+  });
+}
+
 export async function createSteadfastOrder(
   rawInput: SteadfastCreateOrderInput,
-  options: { allowActive?: boolean } = {},
+  options: { allowActive?: boolean; actor?: BookingActor } = {},
 ): Promise<SteadfastCreateOrderResult> {
   const bookingStoreId = (await getCurrentStoreId()) ?? 0;
   const input = {
@@ -1445,26 +1612,10 @@ export async function createSteadfastOrder(
     invoice: rawInput.invoice.trim(),
   };
   if (!input.invoice.trim()) {
-    throw createAppError("Invoice is required.", 422);
-  }
-  // Reject an invoice already used in this store (never mutate the invoice).
-  const duplicateInvoice = await prisma.courierBooking.findFirst({
-    where: {
-      storeId: bookingStoreId,
-      invoice: { equals: input.invoice, mode: "insensitive" },
-      NOT: { status: "failed", consignmentId: null },
-    },
-    select: { id: true, consignmentId: true, status: true },
-  });
-  if (duplicateInvoice) {
-    throw createAppError(
-      `Invoice "${input.invoice}" is already used in this store${
-        duplicateInvoice.consignmentId
-          ? ` (CID ${duplicateInvoice.consignmentId})`
-          : ` (${duplicateInvoice.status})`
-      }. Enter a different invoice.`,
-      409,
-    );
+    throw createAppError("Invoice is required.", 422, {
+      code: "INVOICE_REQUIRED",
+      field: "invoice",
+    });
   }
 
   let itemDescription = (input.itemDescription ?? "").trim();
@@ -1518,19 +1669,26 @@ export async function createSteadfastOrder(
     }
   }
 
-  const createdBooking = await prisma.courierBooking.create({
-    data: {
-      storeId: bookingStoreId,
-      invoice: input.invoice,
-      orderId: input.orderId ?? null,
-      recipientName: input.recipientName.trim() || null,
-      recipientPhone: phone,
-      recipientAddress: address,
-      codAmount: Math.max(0, Number(input.codAmount) || 0),
-      note: input.note?.trim() || null,
-      status: "pending",
-    },
+  // Atomically check invoice uniqueness across ALL stores and reserve pending row.
+  const reservation = await reserveCourierBookingInvoice({
+    bookingStoreId,
+    invoice: input.invoice,
+    orderId: input.orderId ?? null,
+    recipientName: input.recipientName.trim() || null,
+    recipientPhone: phone,
+    recipientAddress: address,
+    codAmount: Math.max(0, Number(input.codAmount) || 0),
+    note: input.note?.trim() || null,
+    actor: options.actor,
   });
+  if (!reservation.ok) {
+    throw createAppError(reservation.conflict.message, 409, {
+      code: reservation.conflict.code,
+      field: reservation.conflict.field,
+      invoice: reservation.conflict.invoice,
+    });
+  }
+  const createdBooking = reservation.booking;
 
   let data: Record<string, unknown>;
   try {
@@ -1546,7 +1704,12 @@ export async function createSteadfastOrder(
         : {}),
     });
   } catch (error) {
-    const message = error instanceof Error ? error.message : "Booking failed";
+    const rawMessage =
+      error instanceof Error ? error.message : "Booking failed";
+    const isSfDup = isSteadfastDuplicateInvoiceError(rawMessage);
+    const message = isSfDup
+      ? formatSteadfastPanelDuplicateMessage(input.invoice)
+      : rawMessage;
     await prisma.courierBooking.update({
       where: { id: createdBooking.id },
       data: { status: "failed", error: message },
@@ -1554,11 +1717,15 @@ export async function createSteadfastOrder(
     await prisma.activityLog.create({
       data: {
         storeId: bookingStoreId,
-        actor: "System",
+        actor: options.actor?.name || "System",
         action: "SteadFast booking failed",
         entity: "courier",
         entityId: String(input.orderId ?? input.invoice),
-        meta: { detail: message, invoice: input.invoice, bookingUid: createdBooking.bookingUid },
+        meta: {
+          detail: message,
+          invoice: input.invoice,
+          bookingUid: createdBooking.bookingUid,
+        },
       },
     });
     await notifyEvent({
@@ -1569,6 +1736,13 @@ export async function createSteadfastOrder(
       link: input.orderId ? `/orders/${input.orderId}` : "/courier",
       eventKey: `bookfail:${input.invoice}:${Date.now()}`,
     });
+    if (isSfDup) {
+      throw createAppError(message, 409, {
+        code: "STEADFAST_DUPLICATE_INVOICE",
+        field: "invoice",
+        invoice: input.invoice,
+      });
+    }
     throw error;
   }
 
@@ -1630,25 +1804,48 @@ function isTerminalParcelStatus(status: string): boolean {
 
 export async function resendSteadfastOrder(
   input: SteadfastCreateOrderInput,
-  actor?: string,
+  actor?: string | BookingActor,
 ): Promise<SteadfastCreateOrderResult> {
   if (!input.orderId) {
     throw createAppError("Order ID is required to resend a parcel.", 422);
   }
+  const normalizedActor = normalizeBookingActor(actor);
   return withOrderBookingLock(input.orderId, () =>
-    resendSteadfastOrderLocked(input, actor),
+    resendSteadfastOrderLocked(input, normalizedActor),
   );
 }
 
 async function resendSteadfastOrderLocked(
   input: SteadfastCreateOrderInput,
-  actor?: string,
+  actor?: BookingActor,
 ): Promise<SteadfastCreateOrderResult> {
   if (!input.orderId) {
     throw createAppError("Order ID is required to resend a parcel.", 422);
   }
 
   const bookingStoreId = (await getCurrentStoreId()) ?? 0;
+  const trimmedInvoice = input.invoice.trim();
+  if (!trimmedInvoice) {
+    throw createAppError("Invoice is required.", 422, {
+      code: "INVOICE_REQUIRED",
+      field: "invoice",
+    });
+  }
+
+  // Pre-check global invoice uniqueness BEFORE superseding any existing booking.
+  const preConflict = await checkInvoiceAvailable(
+    bookingStoreId,
+    trimmedInvoice,
+    actor,
+  );
+  if (preConflict) {
+    throw createAppError(preConflict.message, 409, {
+      code: preConflict.code,
+      field: preConflict.field,
+      invoice: preConflict.invoice,
+    });
+  }
+
   const conditions: Array<Record<string, unknown>> = [
     { orderId: input.orderId, storeId: bookingStoreId },
   ];
@@ -1762,9 +1959,13 @@ async function resendSteadfastOrderLocked(
     }
   }
 
-  const booking = await createSteadfastOrder(input, {
-    allowActive: Boolean(input.force),
-  });
+  const booking = await createSteadfastOrder(
+    { ...input, invoice: trimmedInvoice },
+    {
+      allowActive: Boolean(input.force),
+      actor,
+    },
+  );
 
   // Task 6: Rebooking a returned order with a new invoice resets returnedQty = 0
   // and runs syncOrderStock to deduct the order quantities again.
@@ -1777,10 +1978,10 @@ async function resendSteadfastOrderLocked(
     if (orderForStock) {
       await syncOrderStock(orderForStock, {
         storeId: bookingStoreId,
-        actorName: actor || "System",
+        actorName: actor?.name || "System",
         statusOverride: "processing",
         isDispatchedOverride: false,
-        note: `Resend booking ${input.invoice} for order #${orderForStock.number ?? input.orderId}`,
+        note: `Resend booking ${trimmedInvoice} for order #${orderForStock.number ?? input.orderId}`,
       }).catch(() => undefined);
     }
   }
@@ -1802,7 +2003,7 @@ async function resendSteadfastOrderLocked(
   await recordOrderTimeline({
     orderId: input.orderId,
     type: "resend",
-    actor,
+    actor: actor?.name,
     message: `Parcel resent (${booking.consignmentId}).`,
   });
 
@@ -1821,6 +2022,7 @@ export interface BookOrderResult {
 // are skipped with a reason. Each success writes its own timeline event.
 export async function bookOrdersByIds(
   orderIds: number[],
+  actor?: string | BookingActor,
 ): Promise<BookOrderResult[]> {
   const results: BookOrderResult[] = [];
   const unique = Array.from(
@@ -1843,7 +2045,7 @@ export async function bookOrdersByIds(
         });
         continue;
       }
-      const booking = await bookSteadfastForOrder(order, undefined, {
+      const booking = await bookSteadfastForOrder(order, actor, {
         manual: true,
       });
       if (booking.booked) {
@@ -1869,6 +2071,7 @@ export async function bookOrdersByIds(
 
 export async function createSteadfastBulkOrders(
   items: SteadfastCreateOrderInput[],
+  actor?: BookingActor,
 ) {
   if (items.length > 500) {
     throw createAppError("Provide at most 500 parcels.", 422);
@@ -1958,7 +2161,8 @@ export async function createSteadfastBulkOrders(
 
 
 
-    if (seenInvoices.has(invoice)) {
+    const invoiceKey = normalizeInvoiceKey(invoice);
+    if (seenInvoices.has(invoiceKey)) {
       results.push({
         invoice,
         status: "error",
@@ -1966,7 +2170,7 @@ export async function createSteadfastBulkOrders(
       });
       continue;
     }
-    seenInvoices.add(invoice);
+    seenInvoices.add(invoiceKey);
 
     if (item.orderId) {
       const cap = codCapByOrderId.get(item.orderId);
@@ -2057,28 +2261,44 @@ export async function createSteadfastBulkOrders(
     };
   }
 
-  const createdRows = await Promise.all(
-    pending.map(({ item, payload }) =>
-      prisma.courierBooking.create({
-        data: {
-          storeId: bookingStoreId,
-          invoice: payload.invoice,
-          orderId: item.orderId ?? null,
-          recipientName: payload.recipient_name,
-          recipientPhone: payload.recipient_phone,
-          recipientAddress: payload.recipient_address,
-          codAmount: payload.cod_amount,
-          note: item.note?.trim() || null,
-          status: "pending",
-        },
-        select: { id: true, invoice: true, orderId: true },
-      }),
-    ),
-  );
+  const reserved: Array<{
+    item: SteadfastCreateOrderInput;
+    payload: BulkPayload;
+    bookingId: number;
+  }> = [];
+
+  // Atomically reserve each invoice across ALL stores; conflicting rows report
+  // their exact reason while valid rows continue to book.
+  for (const entry of pending) {
+    const reservation = await reserveCourierBookingInvoice({
+      bookingStoreId,
+      invoice: entry.payload.invoice,
+      orderId: entry.item.orderId ?? null,
+      recipientName: entry.payload.recipient_name,
+      recipientPhone: entry.payload.recipient_phone,
+      recipientAddress: entry.payload.recipient_address,
+      codAmount: entry.payload.cod_amount,
+      note: entry.item.note?.trim() || null,
+      actor,
+    });
+    if (!reservation.ok) {
+      results.push({
+        invoice: entry.payload.invoice,
+        status: "error",
+        error: reservation.conflict.message,
+      });
+      continue;
+    }
+    reserved.push({
+      ...entry,
+      bookingId: reservation.booking.id,
+    });
+  }
+
   const bookingIdByInvoice = new Map(
-    createdRows.map((row) => [row.invoice, row.id]),
+    reserved.map((row) => [normalizeInvoiceKey(row.payload.invoice), row.bookingId]),
   );
-  const toSend = pending;
+  const toSend = reserved;
   let response: { data?: unknown };
 
   if (toSend.length === 0) {
@@ -2098,7 +2318,7 @@ export async function createSteadfastBulkOrders(
   } catch (error) {
     const message =
       error instanceof Error ? error.message : "Bulk booking failed.";
-    const createdIds = createdRows.map((row) => row.id);
+    const createdIds = reserved.map((row) => row.bookingId);
     if (createdIds.length > 0) {
       await prisma.courierBooking.updateMany({
         where: { id: { in: createdIds } },
@@ -2115,13 +2335,14 @@ export async function createSteadfastBulkOrders(
     if (!row || typeof row !== "object") continue;
     const record = row as Record<string, unknown>;
     const invoice = String(record.invoice ?? "").trim();
-    if (invoice) byInvoice.set(invoice, record);
+    if (invoice) byInvoice.set(normalizeInvoiceKey(invoice), record);
   }
 
   for (const { item, payload } of toSend) {
     const invoice = payload.invoice;
-    const bookingId = bookingIdByInvoice.get(invoice);
-    const row = byInvoice.get(invoice);
+    const invoiceKey = normalizeInvoiceKey(invoice);
+    const bookingId = bookingIdByInvoice.get(invoiceKey);
+    const row = byInvoice.get(invoiceKey);
 
     if (!row) {
       const error = "SteadFast did not return a result for this invoice.";
@@ -2170,7 +2391,10 @@ export async function createSteadfastBulkOrders(
         }).catch(() => {});
       }
     } else {
-      const message = error || "SteadFast rejected this parcel.";
+      const rawMessage = error || "SteadFast rejected this parcel.";
+      const message = isSteadfastDuplicateInvoiceError(rawMessage)
+        ? formatSteadfastPanelDuplicateMessage(invoice)
+        : rawMessage;
       results.push({ invoice, status: "error", error: message });
       if (bookingId) {
         await prisma.courierBooking.update({
@@ -2408,9 +2632,10 @@ export interface SteadfastBookingResult {
 
 export async function bookSteadfastForOrder(
   orderOrId: WooOrder | number,
-  actor?: string,
+  actor?: string | BookingActor,
   options: { manual?: boolean } = {},
 ): Promise<SteadfastBookingResult> {
+  const normalizedActor = normalizeBookingActor(actor);
   const availability = await resolveIntegrationAvailability();
   if (!availability.autoBook && !options.manual) {
     return { booked: false, reason: "Auto-book is disabled." };
@@ -2430,8 +2655,9 @@ export async function bookSteadfastForOrder(
   }
 
   const bookingStoreId = (await getCurrentStoreId()) ?? 0;
+  const typedInvoice = metaValue(order, "_erp_invoice").trim();
   const invoice =
-    metaValue(order, "_erp_invoice") || order.number || String(order.id);
+    typedInvoice || buildAutoBookInvoice(bookingStoreId, order.number || order.id);
   const claim = await prisma.courierBooking.findFirst({
     where: {
       orderId: order.id,
@@ -2530,7 +2756,7 @@ export async function bookSteadfastForOrder(
       await recordOrderTimeline({
         orderId: order.id,
         type: "booking",
-        actor,
+        actor: normalizedActor?.name,
         message: `Parcel recovered and linked (${match.consignmentId}).`,
       });
       return {
@@ -2561,16 +2787,19 @@ export async function bookSteadfastForOrder(
     };
   }
 
-  const booking = await createSteadfastOrder({
-    invoice,
-    orderId: order.id,
-    recipientName: customerName(order),
-    recipientPhone: phone,
-    recipientAddress: address,
-    codAmount,
-    note: (order.customer_note ?? "").slice(0, 480),
-    itemDescription: orderItemDescription(order),
-  });
+  const booking = await createSteadfastOrder(
+    {
+      invoice,
+      orderId: order.id,
+      recipientName: customerName(order),
+      recipientPhone: phone,
+      recipientAddress: address,
+      codAmount,
+      note: (order.customer_note ?? "").slice(0, 480),
+      itemDescription: orderItemDescription(order),
+    },
+    { actor: normalizedActor },
+  );
 
   try {
     await wooWrite(`/orders/${order.id}`, "PUT", {
@@ -2592,7 +2821,7 @@ export async function bookSteadfastForOrder(
   await recordOrderTimeline({
     orderId: order.id,
     type: "booking",
-    actor,
+    actor: normalizedActor?.name,
     message: `Parcel booked (${booking.consignmentId}).`,
   });
 
