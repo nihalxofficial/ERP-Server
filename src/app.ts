@@ -1,6 +1,5 @@
 import express from "express";
 import cors from "cors";
-import rateLimit from "express-rate-limit";
 import helmet from "helmet";
 import errorHandler from "./middlewares/errorHandler";
 import routes from "./routes";
@@ -17,30 +16,23 @@ app.use(
   }),
 );
 
-const apiLimiter = rateLimit({
-  windowMs: 15 * 60 * 1000,
-  limit: 600,
-  standardHeaders: "draft-8",
-  legacyHeaders: false,
-  skip: (req) => req.path === "/health",
-  message: {
-    success: false,
-    message: "Too many requests, please try again later.",
+const jsonDefaultParser = express.json({
+  limit: "1mb",
+  verify: (req, _res, buf) => {
+    (req as express.Request & { rawBody?: string }).rawBody =
+      buf.toString("utf8");
   },
 });
 
-app.use("/api", apiLimiter);
-
-app.use(
-  express.json({
-    limit: "500mb",
-    verify: (req, _res, buf) => {
-      (req as express.Request & { rawBody?: string }).rawBody =
-        buf.toString("utf8");
-    },
-  }),
-);
-app.use(express.urlencoded({ limit: "500mb", extended: true }));
+app.use((req, res, next) => {
+  // Large restore-file payloads are parsed ONLY after auth + admin check.
+  if (req.method === "POST" && req.path === "/api/backups/restore-file") {
+    next();
+    return;
+  }
+  jsonDefaultParser(req, res, next);
+});
+app.use(express.urlencoded({ limit: "1mb", extended: true }));
 
 app.get("/", (_req, res) => {
   res.json({ success: true, message: "ERP Server is running" });

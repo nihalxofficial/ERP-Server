@@ -1,4 +1,4 @@
-import { Router } from "express";
+import express, { Router } from "express";
 import { validateBody } from "../../middlewares/validate";
 import * as backupsController from "./backups.controller";
 import {
@@ -17,6 +17,7 @@ router.patch(
 );
 router.post(
   "/restore-file",
+  express.json({ limit: "500mb" }),
   validateBody(restoreSnapshotSchema),
   backupsController.restoreBackupFile,
 );
