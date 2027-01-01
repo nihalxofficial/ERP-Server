@@ -2,10 +2,10 @@ import { getCurrencyDisplay, getStoreTimeZone } from "../../config/env";
 import { prisma } from "../../prisma";
 import {
   getSteadfastBalance,
-  getSteadfastParcelStates,
   getSteadfastPaymentDetail,
   getSteadfastPayments,
 } from "../../utils/steadfast";
+import { getStoreCourierSummary } from "../courier/courier-summary.service";
 import { getOrdersPage, getProducts } from "../../utils/woocommerce";
 import { zonedDayRange } from "../../utils/timezone";
 import { getCurrentStoreId } from "../stores/stores.service";
@@ -170,6 +170,90 @@ function mapPayouts(
   });
 }
 
+export async function syncPayoutDetailAndParcels(paymentId: string) {
+  const detail = await getSteadfastPaymentDetail(paymentId);
+  const cids = Array.from(
+    new Set(detail.parcels.map((p) => p.consignmentId.trim()).filter(Boolean)),
+  );
+  const bookings = cids.length
+    ? await prisma.courierBooking.findMany({
+        where: { consignmentId: { in: cids } },
+        select: { consignmentId: true, storeId: true },
+      })
+    : [];
+  const storeByCid = new Map<string, number | null>();
+  for (const b of bookings) {
+    if (b.consignmentId) storeByCid.set(b.consignmentId.trim(), b.storeId);
+  }
+
+  const paidAtDate = detail.paidAt ? new Date(detail.paidAt) : null;
+  const validPaidAt =
+    paidAtDate && !Number.isNaN(paidAtDate.getTime()) ? paidAtDate : null;
+  const invoices = Array.from(
+    new Set(detail.parcels.map((p) => p.invoice).filter(Boolean)),
+  );
+
+  await prisma.payoutSync.upsert({
+    where: { paymentId: detail.paymentId },
+    update: {
+      amountPaisa: toPaisa(detail.amount),
+      dueBillsPaisa: toPaisa(detail.dueBills ?? 0),
+      paidBillsPaisa: toPaisa(detail.paidBills ?? 0),
+      chargesPaisa: toPaisa(detail.charges ?? 0),
+      netTotalPaisa: toPaisa(detail.netTotal ?? 0),
+      status: detail.status || null,
+      method: detail.method || null,
+      paidAt: validPaidAt,
+      parcelCount: detail.parcels.length,
+      invoices: JSON.stringify(invoices),
+      detailSyncedAt: new Date(),
+      syncedAt: new Date(),
+    },
+    create: {
+      paymentId: detail.paymentId,
+      amountPaisa: toPaisa(detail.amount),
+      dueBillsPaisa: toPaisa(detail.dueBills ?? 0),
+      paidBillsPaisa: toPaisa(detail.paidBills ?? 0),
+      chargesPaisa: toPaisa(detail.charges ?? 0),
+      netTotalPaisa: toPaisa(detail.netTotal ?? 0),
+      status: detail.status || null,
+      method: detail.method || null,
+      paidAt: validPaidAt,
+      parcelCount: detail.parcels.length,
+      invoices: JSON.stringify(invoices),
+      detailSyncedAt: new Date(),
+    },
+  });
+
+  if (detail.parcels.length > 0) {
+    await prisma.payoutParcel.createMany({
+      data: detail.parcels
+        .filter((p) => Boolean(p.consignmentId.trim()))
+        .map((p) => {
+          const cid = p.consignmentId.trim();
+          const cDate = p.createdAt ? new Date(p.createdAt) : null;
+          const uDate = p.updatedAt ? new Date(p.updatedAt) : null;
+          return {
+            paymentId: detail.paymentId,
+            storeId: storeByCid.get(cid) ?? null,
+            consignmentId: cid,
+            invoice: p.invoice ?? "",
+            trackingCode: p.trackingCode || null,
+            recipientName: p.recipientName || null,
+            recipientPhone: p.recipientPhone || null,
+            codAmountPaisa: toPaisa(p.amount),
+            status: (p.status || "").toLowerCase(),
+            parcelCreatedAt: cDate && !Number.isNaN(cDate.getTime()) ? cDate : null,
+            parcelUpdatedAt: uDate && !Number.isNaN(uDate.getTime()) ? uDate : null,
+          };
+        }),
+      skipDuplicates: true,
+    });
+  }
+
+  return detail;
+}
+
 export async function getPaymentDetail(
   paymentId: string,
 ): Promise<AccountsPaymentDetail> {
@@ -218,6 +302,11 @@ export async function syncPayouts(force = false): Promise<number> {
       return {
         paymentId,
         amountPaisa: toPaisa(payment.amount ?? payment.paid_amount),
+        dueBillsPaisa: toPaisa(payment.due_bills),
+        paidBillsPaisa: toPaisa(payment.paid_bills),
+        chargesPaisa: toPaisa(payment.charges),
+        netTotalPaisa: toPaisa(payment.total),
+        status: payment.status_label ?? payment.status ?? null,
         paidAt: paidAtRaw ? new Date(paidAtRaw) : null,
         method: payment.method ?? payment.payment_method ?? null,
         parcelCount: Number(payment.parcel_count ?? payment.parcels_count) || 0,
@@ -227,21 +316,50 @@ export async function syncPayouts(force = false): Promise<number> {
 
   const known = await prisma.payoutSync.findMany({
     where: { paymentId: { in: rows.map((row) => row.paymentId) } },
-    select: { paymentId: true },
+    select: { paymentId: true, detailSyncedAt: true, status: true },
   });
-  const knownIds = new Set(known.map((row) => row.paymentId));
-  const newRows = rows.filter((row) => !knownIds.has(row.paymentId));
+  const knownById = new Map(known.map((row) => [row.paymentId, row]));
+  const newRows = rows.filter((row) => !knownById.has(row.paymentId));
 
   for (let i = 0; i < rows.length; i += 20) {
     await Promise.all(
       rows.slice(i, i + 20).map((row) =>
         prisma.payoutSync.upsert({
           where: { paymentId: row.paymentId },
-          update: { ...row, syncedAt: new Date() },
+          update: {
+            amountPaisa: row.amountPaisa,
+            dueBillsPaisa: row.dueBillsPaisa,
+            paidBillsPaisa: row.paidBillsPaisa,
+            chargesPaisa: row.chargesPaisa,
+            netTotalPaisa: row.netTotalPaisa,
+            status: row.status,
+            paidAt: row.paidAt,
+            method: row.method,
+            ...(row.parcelCount > 0 ? { parcelCount: row.parcelCount } : {}),
+            syncedAt: new Date(),
+          },
           create: { ...row, invoices: "[]" },
         }),
       ),
     );
+  }
+
+  // Map parcel rows for payouts whose detail has not been saved yet.
+  // Paid payouts with detailSyncedAt are NEVER refetched.
+  const unsynced = rows.filter((row) => {
+    const existing = knownById.get(row.paymentId);
+    const alreadySyncedPaid =
+      Boolean(existing?.detailSyncedAt) &&
+      String(existing?.status ?? "").toLowerCase() === "paid";
+    return !alreadySyncedPaid && !existing?.detailSyncedAt;
+  });
+
+  for (const row of unsynced) {
+    try {
+      await syncPayoutDetailAndParcels(row.paymentId);
+    } catch {
+      // Retry on a future sync pass if a payout detail call fails.
+    }
   }
 
   // Notify once per newly-seen payout (shared SteadFast account → admins).
@@ -314,7 +432,7 @@ export async function getAccountsData(
     productsResult,
     balanceResult,
     paymentsResult,
-    statesResult,
+    summaryResult,
     dbCostsResult,
     expensesResult,
   ] = await Promise.allSettled([
@@ -322,7 +440,12 @@ export async function getAccountsData(
     getProducts(10),
     getSteadfastBalance(),
     getSteadfastPayments(paymentsPage),
-    getSteadfastParcelStates(),
+    getStoreCourierSummary({
+      storeId,
+      startDate: range.startDate,
+      endDate: range.endDate,
+      timeZone,
+    }),
     prisma.erpProductMeta.findMany({
       where: { ...(storeId ? { storeId } : {}) },
     }),
@@ -349,8 +472,8 @@ export async function getAccountsData(
   if (paymentsResult.status === "rejected") {
     warnings.push("SteadFast payouts could not be loaded.");
   }
-  if (statesResult.status === "rejected") {
-    warnings.push("SteadFast parcel states could not be loaded.");
+  if (summaryResult.status === "rejected") {
+    warnings.push("Store courier summary could not be loaded.");
   }
   if (expensesResult.status === "rejected") {
     warnings.push("Expenses could not be loaded.");
@@ -384,8 +507,8 @@ export async function getAccountsData(
     balanceResult.status === "fulfilled" ? balanceResult.value : null;
   const payments =
     paymentsResult.status === "fulfilled" ? paymentsResult.value : [];
-  const states =
-    statesResult.status === "fulfilled" ? statesResult.value : null;
+  const summary =
+    summaryResult.status === "fulfilled" ? summaryResult.value : null;
   const dbCosts = new Map<number, number>();
   if (dbCostsResult.status === "fulfilled") {
     for (const row of dbCostsResult.value) {
@@ -591,11 +714,7 @@ export async function getAccountsData(
   const orders = deliveredOrderCount;
   const grossProfit = costedRevenue - cogs;
   const coverage = productRevenue > 0 ? costedRevenue / productRevenue : 0;
-  const codInTransit = states
-    ? toNumber(states.in_review.cod_amount) +
-      toNumber(states.delivery_processing.cod_amount) +
-      toNumber(states.cod_processing.cod_amount)
-    : 0;
+  const codInTransit = summary ? summary.codInTransit : 0;
   const payouts = mapPayouts(
     payments.filter((payment) =>
       inRange(

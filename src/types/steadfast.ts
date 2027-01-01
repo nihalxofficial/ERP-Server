@@ -38,13 +38,21 @@ export interface SteadfastPaymentParcel {
   consignmentId: string;
   invoice: string;
   trackingCode: string;
+  recipientName?: string;
+  recipientPhone?: string;
   amount: number;
   status: string;
+  createdAt?: string;
+  updatedAt?: string;
 }
 
 export interface SteadfastPaymentDetail {
   paymentId: string;
   amount: number;
+  dueBills?: number;
+  paidBills?: number;
+  charges?: number;
+  netTotal?: number;
   method: string;
   status: string;
   paidAt: string;
@@ -164,6 +172,12 @@ export interface SteadfastPaymentItem {
   payment_id?: string | number;
   amount?: string | number;
   paid_amount?: string | number;
+  due_bills?: string | number;
+  paid_bills?: string | number;
+  charges?: string | number;
+  total?: string | number;
+  status?: string;
+  status_label?: string;
   method?: string;
   payment_method?: string;
   paid_at?: string;

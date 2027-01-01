@@ -287,15 +287,43 @@ model CourierBooking {
 }
 
 model PayoutSync {
-  id          Int      @id @default(autoincrement())
-  paymentId   String   @unique
-  amountPaisa Int
-  paidAt      DateTime?
-  method      String?
-  parcelCount Int      @default(0)
-  invoices    String   @default("[]")
-  syncedAt    DateTime @default(now())
+  id             Int            @id @default(autoincrement())
+  paymentId      String         @unique
+  amountPaisa    Int
+  dueBillsPaisa  Int            @default(0)
+  paidBillsPaisa Int            @default(0)
+  chargesPaisa   Int            @default(0)
+  netTotalPaisa  Int            @default(0)
+  status         String?
+  paidAt         DateTime?
+  method         String?
+  parcelCount    Int            @default(0)
+  invoices       String         @default("[]")
+  detailSyncedAt DateTime?
+  syncedAt       DateTime       @default(now())
+  parcels        PayoutParcel[]
   @@index([paidAt])
+}
+
+model PayoutParcel {
+  id              Int        @id @default(autoincrement())
+  paymentId       String
+  payout          PayoutSync @relation(fields: [paymentId], references: [paymentId], onDelete: Cascade)
+  storeId         Int?
+  consignmentId   String
+  invoice         String     @default("")
+  trackingCode    String?
+  recipientName   String?
+  recipientPhone  String?
+  codAmountPaisa  Int        @default(0)
+  status          String     @default("")
+  parcelCreatedAt DateTime?
+  parcelUpdatedAt DateTime?
+  createdAt       DateTime   @default(now())
+  @@unique([paymentId, consignmentId])
+  @@index([storeId])
+  @@index([consignmentId])
+  @@index([paymentId])
 }
 
 model ReceivedLog {

@@ -17,6 +17,15 @@ import {
   normalizeInvoiceKey,
   type InvoiceConflictResult,
 } from "./invoice-uniqueness";
+import {
+  ACTIVE_BOOKING_STATUSES,
+  buildCourierStateWhere,
+  classifyBookingState,
+  COURIER_BUCKET_LABELS as BUCKET_LABELS,
+  isResolvedReturnStatus,
+  RECONCILE_FINISHED_STATUSES,
+  type CourierBucketKey,
+} from "./courier-status";
 
 import { notifyEvent } from "../notifications/notifications.service";
 import { prisma } from "../../prisma";
@@ -309,83 +318,100 @@ export async function createReceivedLog(input: {
   return item;
 }
 
-const RECONCILE_FINISHED_STATUSES = [
-  "delivered",
-  "cancelled_return_received",
-  "partial_delivered_return_received",
-];
-
-export async function reconcileCourierStatuses(limit = 20) {
-  const bookings = await prisma.courierBooking.findMany({
-    where: {
-      consignmentId: { not: null },
-      orderId: { not: null },
-      status: { in: ["booked", "linked"] },
-      OR: [
-        { lastStatus: null },
-        {
-          lastStatus: {
-            notIn: RECONCILE_FINISHED_STATUSES,
-            mode: "insensitive",
-          },
+export async function reconcileCourierStatuses(
+  batchSize = 30,
+  maxTotal = 500,
+) {
+  const safeBatch = Math.min(Math.max(batchSize, 1), 50);
+  const safeMax = Math.min(Math.max(maxTotal, safeBatch), 2000);
+  const whereBase: Prisma.CourierBookingWhereInput = {
+    consignmentId: { not: null },
+    status: { in: ["booked", "linked"] },
+    OR: [
+      { lastStatus: null },
+      {
+        lastStatus: {
+          notIn: RECONCILE_FINISHED_STATUSES,
+          mode: "insensitive",
         },
-      ],
-    },
-    orderBy: { lastSyncedAt: "asc" },
-    take: Math.min(Math.max(limit, 1), 50),
-  });
+      },
+    ],
+  };
 
+  let checked = 0;
   let updated = 0;
   let failed = 0;
+  let cursorId = 0;
+  let batches = 0;
 
-  for (const booking of bookings) {
-    try {
-      await runWithStore(booking.storeId ?? undefined, async () => {
-        const tracking = await getSteadfastTrackingStatus(
-          "cid",
-          booking.consignmentId!,
-          booking.invoice,
-        );
-        const fullStatus = (tracking.returnStatus || tracking.deliveryStatus)
-          .trim()
-          .toLowerCase();
-        await prisma.courierBooking.updateMany({
-          where: { id: booking.id },
-          data: {
-            ...(booking.bookingUid ? {} : { bookingUid: randomUUID() }),
-            lastStatus: fullStatus,
-            lastSyncedAt: new Date(),
-            trackingCode: tracking.trackingCode ?? booking.trackingCode,
-          },
-        });
+  while (checked < safeMax) {
+    const remaining = safeMax - checked;
+    const take = Math.min(safeBatch, remaining);
+    const bookings = await prisma.courierBooking.findMany({
+      where: {
+        ...whereBase,
+        ...(cursorId > 0 ? { id: { gt: cursorId } } : {}),
+      },
+      orderBy: { id: "asc" },
+      take,
+    });
+    if (bookings.length === 0) break;
+    batches += 1;
+    cursorId = bookings[bookings.length - 1].id;
 
-        if (booking.orderId) {
-          await wooWrite(`/orders/${booking.orderId}`, "PUT", {
-            meta_data: [
-              { key: STATUS_META, value: fullStatus },
-              {
-                key: TRACKING_META,
-                value: tracking.trackingCode ?? booking.trackingCode ?? "",
-              },
-            ],
+    for (const booking of bookings) {
+      checked += 1;
+      try {
+        await runWithStore(booking.storeId ?? undefined, async () => {
+          const tracking = await getSteadfastTrackingStatus(
+            "cid",
+            booking.consignmentId!,
+            booking.invoice,
+          );
+          const fullStatus = (tracking.returnStatus || tracking.deliveryStatus)
+            .trim()
+            .toLowerCase();
+          await prisma.courierBooking.updateMany({
+            where: { id: booking.id },
+            data: {
+              ...(booking.bookingUid ? {} : { bookingUid: randomUUID() }),
+              lastStatus: fullStatus,
+              lastSyncedAt: new Date(),
+              trackingCode: tracking.trackingCode ?? booking.trackingCode,
+            },
           });
-          if ((booking.lastStatus ?? "") !== (fullStatus ?? "")) {
-            await recordOrderTimeline({
-              orderId: booking.orderId,
-              type: "tracking",
-              actor: "SteadFast",
-              message: `SteadFast status: ${fullStatus || "updated"}.`,
+
+          if (booking.orderId && booking.storeId) {
+            await wooWrite(`/orders/${booking.orderId}`, "PUT", {
+              meta_data: [
+                { key: STATUS_META, value: fullStatus },
+                {
+                  key: TRACKING_META,
+                  value: tracking.trackingCode ?? booking.trackingCode ?? "",
+                },
+              ],
             });
+            if ((booking.lastStatus ?? "") !== (fullStatus ?? "")) {
+              await recordOrderTimeline({
+                orderId: booking.orderId,
+                storeId: booking.storeId,
+                type: "tracking",
+                actor: "SteadFast",
+                message: `SteadFast status: ${fullStatus || "updated"}.`,
+              });
+            }
           }
-        }
-      });
-      updated += 1;
-    } catch {
-      failed += 1;
+        });
+        updated += 1;
+      } catch {
+        failed += 1;
+      }
     }
+
+    if (bookings.length < take) break;
   }
 
-  return { checked: bookings.length, updated, failed };
+  return { checked, updated, failed, batches };
 }
 
 async function attachOrderInfo(
@@ -595,204 +621,6 @@ function inCourierRange(
 }
 
 const COURIER_PAGE_SIZE = 20;
-const ACTIVE_BOOKING_STATUSES = ["booked", "linked", "pending", "manual_link"];
-
-type CourierBucketKey =
-  | "in_review"
-  | "delivery_processing"
-  | "cod_processing"
-  | "return_requests"
-  | "delivered"
-  | "cancelled"
-  | "hold"
-  | "exceptional"
-  | "manual_link";
-
-const BUCKET_LABELS: Record<CourierBucketKey, string> = {
-  in_review: "In Review",
-  delivery_processing: "Delivery Processing",
-  cod_processing: "COD Processing",
-  return_requests: "Return Requests",
-  delivered: "Delivered",
-  cancelled: "Cancelled",
-  hold: "On Hold",
-  exceptional: "Exceptional",
-  manual_link: "Manual Link",
-};
-
-const DELIVERED_STATUSES = ["delivered"];
-const CANCELLED_STATUSES = ["cancelled"];
-const HOLD_STATUSES = ["hold"];
-const EXCEPTIONAL_STATUSES = ["exceptional"];
-const COD_PROCESSING_STATUSES = ["partial_delivered", "cod_processing"];
-const IN_REVIEW_STATUSES = ["", "in_review"];
-const RETURN_MARKER_STATUSES = ["return_requests", "return_requested"];
-
-function isApprovalPending(status: string): boolean {
-  return status.endsWith("_approval_pending");
-}
-
-const RESOLVED_RETURN_STATUSES = ["completed", "cancelled"];
-
-function isResolvedReturnStatus(status: string): boolean {
-  const normalized = status.trim().toLowerCase();
-  return (
-    RESOLVED_RETURN_STATUSES.includes(normalized) ||
-    normalized.endsWith("_return_received")
-  );
-}
-
-function classifyBookingState(booking: {
-  status?: string;
-  lastStatus: string | null;
-  returnReason: string | null;
-  requestedAt: Date | null;
-}): { bucket: CourierBucketKey; isPending: boolean } {
-  if (booking.status === "manual_link") {
-    return { bucket: "manual_link", isPending: false };
-  }
-  const status = (booking.lastStatus ?? "").trim().toLowerCase();
-  if (
-    !isResolvedReturnStatus(status) &&
-    (booking.requestedAt ||
-      booking.returnReason ||
-      RETURN_MARKER_STATUSES.includes(status) ||
-      /_return_/i.test(status))
-  ) {
-    return { bucket: "return_requests", isPending: false };
-  }
-  if (DELIVERED_STATUSES.includes(status)) {
-    return { bucket: "delivered", isPending: false };
-  }
-  if (CANCELLED_STATUSES.includes(status)) {
-    return { bucket: "cancelled", isPending: false };
-  }
-  if (HOLD_STATUSES.includes(status)) {
-    return { bucket: "hold", isPending: false };
-  }
-  if (EXCEPTIONAL_STATUSES.includes(status)) {
-    return { bucket: "exceptional", isPending: false };
-  }
-  if (COD_PROCESSING_STATUSES.includes(status) || isApprovalPending(status)) {
-    return { bucket: "cod_processing", isPending: false };
-  }
-  if (!status || IN_REVIEW_STATUSES.includes(status)) {
-    return { bucket: "in_review", isPending: false };
-  }
-  return { bucket: "delivery_processing", isPending: status === "pending" };
-}
-
-function buildCourierStateWhere(
-  filter: CourierStateFilter,
-): Prisma.CourierBookingWhereInput {
-  if (filter === "all") return {};
-  if (filter === "manual_link") return { status: "manual_link" };
-
-  const notManualLink: Prisma.CourierBookingWhereInput = {
-    NOT: { status: "manual_link" },
-  };
-  const returnCondition: Prisma.CourierBookingWhereInput = {
-    AND: [
-      notManualLink,
-      {
-        OR: [
-          { requestedAt: { not: null } },
-          { returnReason: { not: null } },
-          { lastStatus: { contains: "_return_", mode: "insensitive" } },
-          { lastStatus: { in: RETURN_MARKER_STATUSES, mode: "insensitive" } },
-        ],
-      },
-      {
-        NOT: {
-          OR: [
-            { lastStatus: { endsWith: "_return_received", mode: "insensitive" } },
-            { lastStatus: { in: RESOLVED_RETURN_STATUSES, mode: "insensitive" } },
-          ],
-        },
-      },
-    ],
-  };
-
-  if (filter === "return_requests") return returnCondition;
-
-  const notReturn: Prisma.CourierBookingWhereInput = {
-    AND: [notManualLink, { NOT: returnCondition }],
-  };
-
-  if (filter === "delivered") {
-    return {
-      AND: [notReturn, { lastStatus: { in: DELIVERED_STATUSES, mode: "insensitive" } }],
-    };
-  }
-  if (filter === "cancelled") {
-    return {
-      AND: [notReturn, { lastStatus: { in: CANCELLED_STATUSES, mode: "insensitive" } }],
-    };
-  }
-  if (filter === "hold") {
-    return {
-      AND: [notReturn, { lastStatus: { in: HOLD_STATUSES, mode: "insensitive" } }],
-    };
-  }
-  if (filter === "exceptional") {
-    return {
-      AND: [notReturn, { lastStatus: { in: EXCEPTIONAL_STATUSES, mode: "insensitive" } }],
-    };
-  }
-  if (filter === "cod_processing") {
-    return {
-      AND: [
-        notReturn,
-        {
-          OR: [
-            { lastStatus: { in: COD_PROCESSING_STATUSES, mode: "insensitive" } },
-            { lastStatus: { endsWith: "_approval_pending", mode: "insensitive" } },
-          ],
-        },
-      ],
-    };
-  }
-  if (filter === "in_review") {
-    return {
-      AND: [
-        notReturn,
-        {
-          OR: [
-            { lastStatus: null },
-            { lastStatus: { in: IN_REVIEW_STATUSES, mode: "insensitive" } },
-          ],
-        },
-      ],
-    };
-  }
-  if (filter === "pending") {
-    return {
-      AND: [notReturn, { lastStatus: { equals: "pending", mode: "insensitive" } }],
-    };
-  }
-
-  return {
-    AND: [
-      notReturn,
-      { lastStatus: { not: null } },
-      {
-        lastStatus: {
-          notIn: [
-            ...IN_REVIEW_STATUSES,
-            ...DELIVERED_STATUSES,
-            ...CANCELLED_STATUSES,
-            ...HOLD_STATUSES,
-            ...EXCEPTIONAL_STATUSES,
-            ...COD_PROCESSING_STATUSES,
-            ...RETURN_MARKER_STATUSES,
-          ],
-          mode: "insensitive",
-        },
-      },
-      { NOT: { lastStatus: { endsWith: "_approval_pending", mode: "insensitive" } } },
-    ],
-  };
-}
 
 function mapBookingRow(booking: {
   id: number;

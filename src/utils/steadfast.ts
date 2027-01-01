@@ -207,14 +207,15 @@ function asNumber(value: unknown): number {
 export async function getSteadfastPaymentDetail(
   paymentId: string,
 ): Promise<SteadfastPaymentDetail> {
-  const numericId = paymentId.replace(/\D/g, "");
-  if (!numericId) {
+  const cleanId = paymentId.trim();
+  const numericId = cleanId.replace(/\D/g, "");
+  if (!cleanId || !numericId) {
     throw createAppError("Payment ID is invalid.", 422);
   }
 
   const config = await resolveSteadfastConfig();
   const data = await serverFetch<Record<string, unknown>>(
-    `${baseUrl(config)}/payments/${numericId}`,
+    `${baseUrl(config)}/payments/${encodeURIComponent(cleanId)}`,
     { headers: headers(config) },
   );
 
@@ -246,26 +247,37 @@ export async function getSteadfastPaymentDetail(
         item.invoice ?? item.merchant_invoice ?? item.order_invoice,
       ),
       trackingCode: asString(item.tracking_code ?? item.trackingCode),
+      recipientName: asString(item.recipient_name ?? item.name) || undefined,
+      recipientPhone: asString(item.recipient_phone ?? item.phone) || undefined,
       amount: asNumber(
-        item.amount ??
+        item.cod_amount ??
+          item.amount ??
           item.paid_amount ??
-          item.cod_amount ??
           item.collected_amount,
       ),
       status: asString(
         item.status ?? item.delivery_status ?? item.payment_status,
       ),
+      createdAt: asString(item.created_at) || undefined,
+      updatedAt: asString(item.updated_at) || undefined,
     }));
 
+  // Real SteadFast /payments/{id} exposes payment-level charges/due_bills/paid_bills/total only.
   return {
-    paymentId: asString(payment.payment_id ?? payment.id) || numericId,
+    paymentId: asString(payment.payment_id ?? payment.id) || cleanId,
     amount: asNumber(
       payment.amount ?? payment.paid_amount ?? payment.total_amount,
     ),
+    dueBills: asNumber(payment.due_bills),
+    paidBills: asNumber(payment.paid_bills),
+    charges: asNumber(payment.charges),
+    netTotal: asNumber(payment.total ?? payment.net_total),
     method: asString(
       payment.method ?? payment.payment_method ?? payment.payout_method,
     ),
-    status: asString(payment.status ?? payment.payment_status),
+    status: asString(
+      payment.status_label ?? payment.status ?? payment.payment_status,
+    ),
     paidAt: asString(
       payment.paid_at ?? payment.created_at ?? payment.date ?? payment.payment_date,
     ),

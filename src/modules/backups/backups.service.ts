@@ -76,6 +76,7 @@ const SERIAL_TABLES = [
   "CourierBooking",
   "ActivityLog",
   "PayoutSync",
+  "PayoutParcel",
   "UserPermission",
   "UserStore",
   "OrderTimeline",
@@ -275,6 +276,7 @@ export async function createBackup(
       users,
       accounts,
       payoutSyncs,
+      payoutParcels,
       activityLogs,
       userPermissions,
       userStores,
@@ -313,6 +315,7 @@ export async function createBackup(
       prisma.user.findMany(),
       prisma.account.findMany(),
       prisma.payoutSync.findMany(),
+      prisma.payoutParcel.findMany(),
       prisma.activityLog.findMany({ orderBy: { id: "desc" } }),
       prisma.userPermission.findMany(),
       prisma.userStore.findMany(),
@@ -353,6 +356,7 @@ export async function createBackup(
       users,
       accounts,
       payoutSyncs,
+      payoutParcels,
       activityLogs,
       userPermissions,
       userStores,
@@ -535,6 +539,7 @@ export async function restoreFromSnapshot(
       await tx.userAttendance.deleteMany();
       await tx.notification.deleteMany();
       await tx.courierBooking.deleteMany();
+      await tx.payoutParcel.deleteMany();
       await tx.payoutSync.deleteMany();
       await tx.activityLog.deleteMany();
       await tx.scanEventItem.deleteMany();
@@ -643,6 +648,9 @@ export async function restoreFromSnapshot(
       );
       await insert("payoutSyncs", (data) =>
         tx.payoutSync.createMany({ data: data as never }),
+      );
+      await insert("payoutParcels", (data) =>
+        tx.payoutParcel.createMany({ data: data as never, skipDuplicates: true }),
       );
       await insert("users", (data) =>
         tx.user.createMany({ data: data as never }),

@@ -1,8 +1,6 @@
 import { getCurrentStoreId, resolveIntegrationAvailability } from "../stores/stores.service";
-import {
-  getSteadfastReturnRequests,
-  getSteadfastStats,
-} from "../../utils/steadfast";
+import { getSteadfastReturnRequests } from "../../utils/steadfast";
+import { getStoreCourierSummary } from "../courier/courier-summary.service";
 import { getSalesReport } from "../../utils/woocommerce";
 import { prisma } from "../../prisma";
 import { getDashboardData } from "../dashboard/dashboard.service";
@@ -217,7 +215,7 @@ export async function getReportsData(
   const storeId = await getCurrentStoreId();
   const [
     salesRes,
-    sfStatsRes,
+    sfSummaryRes,
     sfReturnsRes,
     exchangeRes,
     rescheduleRes,
@@ -226,7 +224,12 @@ export async function getReportsData(
     taskRes,
   ] = await Promise.allSettled([
     wooOk ? getSalesReport(from, to) : Promise.resolve(null),
-    sfOk ? getSteadfastStats(from, to) : Promise.resolve(null),
+    getStoreCourierSummary({
+      storeId,
+      startDate: from,
+      endDate: to,
+      timeZone,
+    }),
     sfOk ? getSteadfastReturnRequests(1) : Promise.resolve([]),
     prisma.reminder.count({
       where: { type: "Exchange", dueAt: { gte: start, lte: end } },
@@ -254,8 +257,8 @@ export async function getReportsData(
   if (salesRes.status === "rejected") {
     warnings.push("WooCommerce sales report could not be loaded.");
   }
-  if (sfStatsRes.status === "rejected") {
-    warnings.push("SteadFast stats could not be loaded.");
+  if (sfSummaryRes.status === "rejected") {
+    warnings.push("Store courier stats could not be loaded.");
   }
 
   const salesReport = salesRes.status === "fulfilled" ? salesRes.value : null;
@@ -272,16 +275,17 @@ export async function getReportsData(
     salesReport?.totalOrders ??
     salesSeries.reduce((sum, item) => sum + item.orders, 0);
 
-  const sfStats = sfStatsRes.status === "fulfilled" ? sfStatsRes.value : null;
+  const sfSummary =
+    sfSummaryRes.status === "fulfilled" ? sfSummaryRes.value : null;
   const sfReturns =
     sfReturnsRes.status === "fulfilled" ? sfReturnsRes.value : [];
 
-  const delivered = sfStats?.delivered.count ?? 0;
-  const partial = sfStats?.partial.count ?? 0;
-  const cancelled = sfStats?.cancelled.count ?? 0;
-  const pending = sfStats?.pending.count ?? 0;
-  const totalSf = sfStats?.total.count ?? 0;
-  const resolved = delivered + partial + cancelled;
+  const delivered = sfSummary?.delivered ?? 0;
+  const partial = sfSummary?.partial ?? 0;
+  const cancelled = sfSummary?.cancelled ?? 0;
+  const pending = sfSummary?.pending ?? 0;
+  const totalSf = sfSummary?.total ?? 0;
+  const resolved = sfSummary?.resolved ?? 0;
   const exchangeCount = exchangeRes.status === "fulfilled" ? exchangeRes.value : 0;
   const rescheduleCount =
     rescheduleRes.status === "fulfilled" ? rescheduleRes.value : 0;
@@ -374,11 +378,9 @@ export async function getReportsData(
       partial,
       cancelled,
       pending,
-      successRate:
-        resolved > 0 ? Math.round((delivered / resolved) * 1000) / 10 : 0,
-      cancelRate:
-        resolved > 0 ? Math.round((cancelled / resolved) * 1000) / 10 : 0,
-      returnRequestsCount: sfReturns.length,
+      successRate: sfSummary?.successRate ?? 0,
+      cancelRate: sfSummary?.cancelRate ?? 0,
+      returnRequestsCount: sfSummary?.returnRequests ?? sfReturns.length,
     },
     operationStats: {
       exchangeCount,

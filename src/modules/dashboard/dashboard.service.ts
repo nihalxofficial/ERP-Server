@@ -1,11 +1,8 @@
 import {
   getSteadfastBalance,
-  getSteadfastParcelStates,
-  getSteadfastParcelsByState,
   getSteadfastPayments,
-  getSteadfastReturnRequests,
-  getSteadfastStats,
 } from "../../utils/steadfast";
+import { getStoreCourierSummary } from "../courier/courier-summary.service";
 import { getAccountsData } from "../accounts/accounts.service";
 import type { AccountsRangeKey } from "../../types";
 import {
@@ -795,9 +792,8 @@ function buildNotes(
   const notes = [
     "WOO order counts and Revenue are all-time.",
     `WooCommerce store activity covers ${wooRange.label}; stock health is current.`,
-    `SF statistics cover ${range.label}. Live parcel states and latest parcels are current, not date-filtered.`,
-    "SF data is fetched directly from the SteadFast API using /stats and /parcel_states.",
-    "Courier trend uses monthly /stats calls for the last 6 months.",
+    `SF statistics cover ${range.label} by booking date (when the parcel was booked in ERP).`,
+    "SF counts, COD, outcome rates, parcel states, courier trend, and latest parcels are computed from this store's CourierBooking rows.",
     "Latest payouts are read from /payments; the documented API does not expose a date filter for payouts.",
     "Top Products, Recent Orders, and Top Customers come from WooCommerce orders.",
     "Partial deliveries are counted as Partial Delivery, not Delivered.",
@@ -851,11 +847,9 @@ export async function getSteadfastRangeSnapshot(
   rangeKey: DashboardRangeKey = "6months",
 ): Promise<SteadfastRangeSnapshot> {
   const availability = await resolveIntegrationAvailability();
-  if (!availability.steadfastConfigured) {
-    throw createAppError("SteadFast is not configured.", 503);
-  }
-
-  const cached = sfRangeCache.get(rangeKey);
+  const storeId = await getCurrentStoreId();
+  const cacheKey = `${storeId ?? 0}:${rangeKey}`;
+  const cached = sfRangeCache.get(cacheKey);
   if (cached && cached.expires > Date.now()) {
     return cached.value;
   }
@@ -863,17 +857,23 @@ export async function getSteadfastRangeSnapshot(
   const timeZone = availability.timeZone;
   const todayKey = dateKeyInTimeZone(timeZone);
   const range = resolveRange(rangeKey, todayKey);
-  const stats = await getSteadfastStats(range.startDate, range.endDate);
-  const delivered = stats.delivered.count;
-  const partial = stats.partial.count;
-  const cancelled = stats.cancelled.count;
-  const resolved = delivered + partial + cancelled;
+  const summary = await getStoreCourierSummary({
+    storeId,
+    startDate: range.startDate,
+    endDate: range.endDate,
+    timeZone,
+  });
+  const stats = summary.stats;
+  const delivered = summary.delivered;
+  const partial = summary.partial;
+  const cancelled = summary.cancelled;
+  const resolved = summary.resolved;
   const currencySymbol = availability.currencySymbol;
   const delivery = buildDelivery(stats, range.label);
   const deliveryNote =
     resolved > 0
-      ? `${resolved} resolved of ${stats.total.count} booked in ${range.label}. Pending and approval parcels are excluded. Total COD ${money(stats.total.cod_amount, currencySymbol)}.`
-      : `No delivered, partial, or cancelled parcels in ${range.label}.`;
+      ? `${resolved} resolved of ${stats.total.count} booked in ${range.label} (booking date). Pending and approval parcels are excluded. Total COD ${money(stats.total.cod_amount, currencySymbol)}.`
+      : `No delivered, partial, or cancelled parcels in ${range.label} (booking date).`;
   const hasData = stats.total.count > 0 || resolved > 0;
 
   const snapshot: SteadfastRangeSnapshot = {
@@ -884,10 +884,10 @@ export async function getSteadfastRangeSnapshot(
     hasData,
     emptyReason: hasData
       ? null
-      : `No SteadFast parcels found for ${range.label}. Try a wider range.`,
+      : `No parcels found for ${range.label} (booking date). Try a wider range.`,
   };
 
-  sfRangeCache.set(rangeKey, {
+  sfRangeCache.set(cacheKey, {
     expires: Date.now() + RANGE_FILTER_CACHE_MS,
     value: snapshot,
   });
@@ -905,7 +905,9 @@ export async function getWooRangeSnapshot(
     throw createAppError("WooCommerce is not configured.", 503);
   }
 
-  const cached = wooRangeCache.get(rangeKey);
+  const storeId = await getCurrentStoreId();
+  const cacheKey = `${storeId ?? 0}:${rangeKey}`;
+  const cached = wooRangeCache.get(cacheKey);
   if (cached && cached.expires > Date.now()) {
     return cached.value;
   }
@@ -929,7 +931,7 @@ export async function getWooRangeSnapshot(
     topCustomers,
   };
 
-  wooRangeCache.set(rangeKey, {
+  wooRangeCache.set(cacheKey, {
     expires: Date.now() + RANGE_FILTER_CACHE_MS,
     value: snapshot,
   });
@@ -1031,133 +1033,103 @@ export async function getDashboardData(
     }
   }
 
+  const storeId = await getCurrentStoreId();
   let balance: number | null = null;
   let parcelStates: SteadfastParcelStates | null = null;
   let stats: SteadfastStats | null = null;
   let statsToday: SteadfastStats | null = null;
   let payments: SteadfastPaymentItem[] = [];
   let activeReturnRequests: number | null = null;
-  const parcelLists: Array<{
-    state: SteadfastParcelStateKey;
-    items: SteadfastParcelItem[];
-  }> = [];
+  let courierTrend: CourierTrendPoint[] = [];
+  let steadfastRecentParcels: SteadfastRecentParcel[] = [];
 
-  if (steadfast.configured) {
-    const stateKeys: SteadfastParcelStateKey[] = [
-      "in_review",
-      "delivery_processing",
-      "cod_processing",
-      "return_requests",
-    ];
-
-async function countActiveReturnRequests(): Promise<number> {
-  let count = 0;
-  for (let page = 1; page <= 50; page += 1) {
-    const items = await getSteadfastReturnRequests(page);
-    if (items.length === 0) break;
-    count += items.filter(
-      (item) => !["completed", "cancelled"].includes(item.status.toLowerCase()),
-    ).length;
-    if (items.length < 10) break;
-  }
-  return count;
-}
-
-    const results = await Promise.allSettled([
-      getSteadfastBalance(),
-      getSteadfastParcelStates(),
-      getSteadfastStats(range.startDate, range.endDate),
-      getSteadfastStats(todayKey, todayKey),
-      getSteadfastPayments(),
-      countActiveReturnRequests(),
-      ...stateKeys.map((state) => getSteadfastParcelsByState(state, 1)),
+  const buckets = lastSixMonthBuckets(todayKey);
+  const [rangeSummaryRes, todaySummaryRes, allTimeSummaryRes, balanceRes, paymentsRes] =
+    await Promise.allSettled([
+      getStoreCourierSummary({
+        storeId,
+        startDate: range.startDate,
+        endDate: range.endDate,
+        timeZone,
+        latestLimit: 12,
+      }),
+      getStoreCourierSummary({
+        storeId,
+        startDate: todayKey,
+        endDate: todayKey,
+        timeZone,
+        latestLimit: 0,
+      }),
+      getStoreCourierSummary({
+        storeId,
+        startDate: buckets[0]?.startDate ?? range.startDate,
+        endDate: todayKey,
+        timeZone,
+        latestLimit: 0,
+      }),
+      steadfast.configured ? getSteadfastBalance() : Promise.resolve(null),
+      steadfast.configured ? getSteadfastPayments() : Promise.resolve([]),
     ]);
 
-    const [
-      balanceResult,
-      statesResult,
-      statsResult,
-      todayResult,
-      paymentsResult,
-      returnsResult,
-      ...listResults
-    ] = results;
-
-    balance = balanceResult.status === "fulfilled" ? balanceResult.value : null;
-    parcelStates =
-      statesResult.status === "fulfilled" ? statesResult.value : null;
-    stats = statsResult.status === "fulfilled" ? statsResult.value : null;
-    statsToday = todayResult.status === "fulfilled" ? todayResult.value : null;
-    payments =
-      paymentsResult.status === "fulfilled" ? paymentsResult.value : [];
-    activeReturnRequests =
-      returnsResult.status === "fulfilled" ? returnsResult.value : null;
-
-    if (balanceResult.status === "rejected") {
-      warnings.push(`SF balance: ${errorMessage(balanceResult.reason)}`);
-    }
-    if (statesResult.status === "rejected") {
-      warnings.push(`SF parcel states: ${errorMessage(statesResult.reason)}`);
-    }
-    if (statsResult.status === "rejected") {
-      warnings.push(`SF statistics: ${errorMessage(statsResult.reason)}`);
-    }
-    if (todayResult.status === "rejected") {
-      warnings.push(`SF today statistics: ${errorMessage(todayResult.reason)}`);
-    }
-    if (paymentsResult.status === "rejected") {
-      warnings.push(`SF payouts: ${errorMessage(paymentsResult.reason)}`);
-    }
-    if (returnsResult.status === "rejected") {
-      warnings.push(`SF return requests: ${errorMessage(returnsResult.reason)}`);
-    }
-
-    stateKeys.forEach((state, index) => {
-      const result = listResults[index];
-
-      if (result && result.status === "fulfilled") {
-        parcelLists.push({ state, items: result.value.data ?? [] });
-      } else if (result && result.status === "rejected") {
-        warnings.push(`SF ${state} parcels: ${errorMessage(result.reason)}`);
-      }
-    });
+  if (rangeSummaryRes.status === "fulfilled") {
+    const summary = rangeSummaryRes.value;
+    stats = summary.stats;
+    parcelStates = summary.parcelStates;
+    activeReturnRequests = summary.returnRequests;
+    steadfastRecentParcels = summary.latestParcels.map((row) => ({
+      state: (
+        ["in_review", "delivery_processing", "cod_processing", "return_requests"].includes(
+          row.state,
+        )
+          ? row.state
+          : "delivery_processing"
+      ) as SteadfastParcelStateKey,
+      stateLabel: row.stateLabel,
+      invoice: row.invoice,
+      consignmentId: row.consignmentId,
+      trackingCode: row.trackingCode,
+      recipientName: row.recipientName,
+      recipientPhone: row.recipientPhone,
+      codAmount: row.codAmount,
+      status: row.status,
+      createdAt: row.createdAt,
+      createdAtLabel: formatUpdatedAt(row.createdAt, timeZone),
+    }));
+  } else {
+    warnings.push(`Store courier summary: ${errorMessage(rangeSummaryRes.reason)}`);
   }
 
-  let courierTrend: CourierTrendPoint[] = [];
+  if (todaySummaryRes.status === "fulfilled") {
+    statsToday = todaySummaryRes.value.stats;
+  } else {
+    warnings.push(`Store courier today stats: ${errorMessage(todaySummaryRes.reason)}`);
+  }
 
-  if (steadfast.configured) {
-    const buckets = lastSixMonthBuckets(todayKey);
-    const trendResults = await Promise.allSettled(
-      buckets.map((bucket) =>
-        getSteadfastStats(bucket.startDate, bucket.endDate),
-      ),
+  if (allTimeSummaryRes.status === "fulfilled") {
+    const monthlyByKey = new Map(
+      allTimeSummaryRes.value.monthlySeries.map((pt) => [pt.key, pt]),
     );
-    let trendFailed = false;
-
-    courierTrend = buckets.map((bucket, index) => {
-      const result = trendResults[index];
-
-      if (result && result.status === "fulfilled") {
-        return {
-          label: bucket.label,
-          delivered: result.value.delivered.count,
-          cancelled: result.value.cancelled.count,
-          partial: result.value.partial.count,
-        };
-      }
-
-      trendFailed = true;
+    courierTrend = buckets.map((bucket) => {
+      const monthKey = bucket.startDate.slice(0, 7);
+      const pt = monthlyByKey.get(monthKey);
       return {
         label: bucket.label,
-        delivered: 0,
-        cancelled: 0,
-        partial: 0,
+        delivered: pt?.delivered ?? 0,
+        cancelled: pt?.cancelled ?? 0,
+        partial: pt?.partial ?? 0,
       };
     });
+  } else {
+    warnings.push("Store courier trend is partially unavailable.");
+  }
 
-    if (trendFailed) {
-      warnings.push("SF courier trend is partially unavailable.");
-    }
+  balance = balanceRes.status === "fulfilled" ? balanceRes.value : null;
+  payments = paymentsRes.status === "fulfilled" ? paymentsRes.value : [];
+  if (steadfast.configured && balanceRes.status === "rejected") {
+    warnings.push(`SF balance: ${errorMessage(balanceRes.reason)}`);
+  }
+  if (steadfast.configured && paymentsRes.status === "rejected") {
+    warnings.push(`SF payouts: ${errorMessage(paymentsRes.reason)}`);
   }
 
   const sales = buildSales(report, monthlyReport, todayKey);
@@ -1191,7 +1163,6 @@ async function countActiveReturnRequests(): Promise<number> {
       )
     : [];
   const steadfastParcelStates = buildParcelStates(parcelStates);
-  const steadfastRecentParcels = buildLatestParcels(parcelLists, timeZone);
 
   const reminderStoreId = await getCurrentStoreId();
   const pendingReminders = await prisma.reminder
@@ -1276,7 +1247,7 @@ async function countActiveReturnRequests(): Promise<number> {
     const rangeResolved = rangeDelivered + rangePartial + rangeCancelled;
     const rangeHasData = stats.total.count > 0 || rangeResolved > 0;
 
-    sfRangeCache.set(range.key, {
+    sfRangeCache.set(`${storeId ?? 0}:${range.key}`, {
       expires: Date.now() + RANGE_FILTER_CACHE_MS,
       value: {
         range,
@@ -1292,7 +1263,7 @@ async function countActiveReturnRequests(): Promise<number> {
   }
 
   if (woocommerce.configured && orders) {
-    wooRangeCache.set(wooRange.key, {
+    wooRangeCache.set(`${storeId ?? 0}:${wooRange.key}`, {
       expires: Date.now() + RANGE_FILTER_CACHE_MS,
       value: {
         range: wooRange,
