@@ -23,7 +23,8 @@ import type {
 } from "../../types";
 
 const PER_PAGE = 100;
-const MAX_ORDER_PAGES = 10;
+const ORDER_FETCH_CONCURRENCY = 5;
+const ORDER_PAGE_ATTEMPTS = 2;
 const RANGE_LABELS: Record<AccountsRangeKey, string> = {
   today: "Today",
   "7days": "Last 7 days",
@@ -114,6 +115,20 @@ function monthLabel(key: string): string {
   }).format(new Date(`${key}-01T00:00:00.000Z`));
 }
 
+async function fetchOrdersPageWithRetry(
+  options: Parameters<typeof getOrdersPage>[0],
+): Promise<Awaited<ReturnType<typeof getOrdersPage>>> {
+  let lastError: unknown;
+  for (let attempt = 0; attempt < ORDER_PAGE_ATTEMPTS; attempt += 1) {
+    try {
+      return await getOrdersPage(options);
+    } catch (error) {
+      lastError = error;
+    }
+  }
+  throw lastError;
+}
+
 async function loadOrders(
   startDate: string,
   endDate: string,
@@ -124,33 +139,61 @@ async function loadOrders(
   // limited to a short range (range stats are still filtered by inRange).
   const twelveMonthsAgo = addDays(endDate, -365);
   const fetchStart = startDate < twelveMonthsAgo ? startDate : twelveMonthsAgo;
+  const modifiedAfter = `${fetchStart}T00:00:00`;
   const first = await getOrdersPage({
     page: 1,
     perPage: PER_PAGE,
     status: "any",
-    modifiedAfter: `${fetchStart}T00:00:00`,
+    modifiedAfter,
   });
 
-  const totalPages = Math.min(first.totalPages, MAX_ORDER_PAGES);
-  const rest = await Promise.all(
-    Array.from({ length: Math.max(0, totalPages - 1) }, (_, index) =>
-      getOrdersPage({
-        page: index + 2,
-        perPage: PER_PAGE,
-        status: "any",
-        modifiedAfter: `${fetchStart}T00:00:00`,
-      }).catch(() => null),
-    ),
-  );
+  const totalPages = Math.max(1, first.totalPages);
+  const pageResults: Array<{
+    page: number;
+    result: Awaited<ReturnType<typeof getOrdersPage>> | null;
+  }> = [];
+  for (
+    let startPage = 2;
+    startPage <= totalPages;
+    startPage += ORDER_FETCH_CONCURRENCY
+  ) {
+    const pageNumbers = Array.from(
+      {
+        length: Math.min(
+          ORDER_FETCH_CONCURRENCY,
+          totalPages - startPage + 1,
+        ),
+      },
+      (_, index) => startPage + index,
+    );
+    const batch = await Promise.all(
+      pageNumbers.map(async (page) => {
+        try {
+          const result = await fetchOrdersPageWithRetry({
+            page,
+            perPage: PER_PAGE,
+            status: "any",
+            modifiedAfter,
+          });
+          return { page, result };
+        } catch {
+          return { page, result: null };
+        }
+      }),
+    );
+    pageResults.push(...batch);
+  }
 
   const orders = [
     ...first.orders,
-    ...rest.flatMap((result) => result?.orders ?? []),
+    ...pageResults.flatMap((item) => item.result?.orders ?? []),
   ];
-  const truncated = first.total > MAX_ORDER_PAGES * PER_PAGE;
-  const failedPages = rest.filter((result) => result === null).length;
+  const uniqueOrders = Array.from(
+    new Map(orders.map((order) => [order.id, order])).values(),
+  );
+  const failedPages = pageResults.filter((item) => item.result === null).length;
 
-  return { orders, truncated, failedPages };
+  return { orders: uniqueOrders, truncated: false, failedPages };
 }
 
 export async function syncPayoutDetailAndParcels(paymentId: string) {
@@ -563,11 +606,6 @@ export async function getAccountsData(
   if (orderData.failedPages > 0) {
     warnings.push(
       `Some WooCommerce order pages could not be loaded (${orderData.failedPages}); profit may be understated.`,
-    );
-  }
-  if (orderData.truncated) {
-    warnings.push(
-      `Only the newest ${MAX_ORDER_PAGES * PER_PAGE} orders were loaded; older orders are excluded, so profit may be understated. Use a shorter range.`,
     );
   }
   const products =
