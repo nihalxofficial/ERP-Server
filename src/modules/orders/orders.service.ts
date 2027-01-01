@@ -5,9 +5,9 @@ import { createAppError } from "../../middlewares/errorHandler";
 import { prisma } from "../../prisma";
 import {
   bookSteadfastForOrder,
+  findRecentDuplicateCounts,
   listPendingParcelInvoices,
   listReturnRequests,
-
 } from "../courier/courier.service";
 import { getCurrentStoreId } from "../stores/stores.service";
 import {
@@ -601,14 +601,20 @@ export async function getOrdersPageData(
     }
   }
 
+  const duplicateCounts = await findRecentDuplicateCounts(orders).catch(
+    () => new Map<number, number>(),
+  );
+
   return {
     orders: orderItems.map((item) => {
       const booking = bookingByOrder.get(item.id);
+      const dupCount = duplicateCounts.get(item.id);
       return {
         ...item,
         assigneeName: assigneeByOrder.get(item.id) ?? "",
         courierConsignmentId: booking?.consignmentId ?? null,
         courierTrackingCode: booking?.trackingCode ?? null,
+        ...(dupCount ? { isDuplicate: true, duplicateCount: dupCount } : {}),
       };
     }),
     page: filters.page,

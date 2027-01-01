@@ -1048,6 +1048,85 @@ function duplicateProductKeys(order: WooOrder): string[] {
   return Array.from(keys);
 }
 
+export async function findRecentDuplicateCounts(
+  targetOrders: WooOrder[],
+): Promise<Map<number, number>> {
+  const counts = new Map<number, number>();
+  if (targetOrders.length === 0) return counts;
+
+  const windowStartMs = Date.now() - 3 * 24 * 60 * 60 * 1000;
+  const recentTargets = targetOrders.filter((order) => {
+    const ts = new Date(order.date_created).getTime();
+    return (
+      Number.isFinite(ts) &&
+      ts >= windowStartMs &&
+      !NON_ACTIVE_DUPLICATE_STATUSES.has(
+        String(order.status ?? "").toLowerCase(),
+      )
+    );
+  });
+  if (recentTargets.length === 0) return counts;
+
+  const windowOrders = new Map<number, WooOrder>();
+  for (const order of recentTargets) {
+    windowOrders.set(order.id, order);
+  }
+  try {
+    const afterIso = new Date(windowStartMs).toISOString();
+    for (let page = 1; page <= 3; page++) {
+      const { orders: recent } = await getOrdersPage({
+        page,
+        perPage: 100,
+        status: "any",
+        after: afterIso,
+      });
+      for (const order of recent) {
+        if (
+          !NON_ACTIVE_DUPLICATE_STATUSES.has(
+            String(order.status ?? "").toLowerCase(),
+          )
+        ) {
+          windowOrders.set(order.id, order);
+        }
+      }
+      if (recent.length < 100) break;
+    }
+  } catch {
+    // Fall back to comparing among the loaded target orders.
+  }
+
+  const byCustomerProduct = new Map<string, Set<number>>();
+  for (const order of windowOrders.values()) {
+    const cKey = duplicateCustomerKey(order);
+    if (!cKey) continue;
+    for (const pKey of duplicateProductKeys(order)) {
+      const mapKey = `${cKey}||${pKey}`;
+      const ids = byCustomerProduct.get(mapKey) ?? new Set<number>();
+      ids.add(order.id);
+      byCustomerProduct.set(mapKey, ids);
+    }
+  }
+
+  for (const order of recentTargets) {
+    const cKey = duplicateCustomerKey(order);
+    if (!cKey) continue;
+    const matchedIds = new Set<number>();
+    for (const pKey of duplicateProductKeys(order)) {
+      const ids = byCustomerProduct.get(`${cKey}||${pKey}`);
+      if (ids && ids.size > 1) {
+        for (const matchedId of ids) {
+          if (matchedId !== order.id) matchedIds.add(matchedId);
+        }
+      }
+    }
+    if (matchedIds.size > 0) {
+      counts.set(order.id, matchedIds.size);
+    }
+  }
+
+  return counts;
+}
+
 export async function getUnbookedWooOrders(): Promise<UnbookedWooOrder[]> {
   const availability = await resolveIntegrationAvailability();
   if (!availability.wooConfigured) return [];
@@ -1108,68 +1187,14 @@ export async function getUnbookedWooOrders(): Promise<UnbookedWooOrder[]> {
     }
 
     if (results.length > 0) {
-      const windowStartMs = Date.now() - 3 * 24 * 60 * 60 * 1000;
-      const windowOrders = new Map<number, WooOrder>();
-      for (const order of rawOrdersById.values()) {
-        const ts = new Date(order.date_created).getTime();
-        if (Number.isFinite(ts) && ts >= windowStartMs) {
-          windowOrders.set(order.id, order);
-        }
-      }
-      try {
-        const afterIso = new Date(windowStartMs).toISOString();
-        for (let page = 1; page <= 3; page++) {
-          const { orders: recent } = await getOrdersPage({
-            page,
-            perPage: 100,
-            status: "any",
-            after: afterIso,
-          });
-          for (const order of recent) {
-            if (!NON_ACTIVE_DUPLICATE_STATUSES.has(String(order.status ?? "").toLowerCase())) {
-              windowOrders.set(order.id, order);
-            }
-          }
-          if (recent.length < 100) break;
-        }
-      } catch {
-        // Fall back to comparing among the loaded processing orders.
-      }
-
-      const byCustomerProduct = new Map<string, Set<number>>();
-      for (const order of windowOrders.values()) {
-        if (NON_ACTIVE_DUPLICATE_STATUSES.has(String(order.status ?? "").toLowerCase())) {
-          continue;
-        }
-        const cKey = duplicateCustomerKey(order);
-        if (!cKey) continue;
-        for (const pKey of duplicateProductKeys(order)) {
-          const mapKey = `${cKey}||${pKey}`;
-          const ids = byCustomerProduct.get(mapKey) ?? new Set<number>();
-          ids.add(order.id);
-          byCustomerProduct.set(mapKey, ids);
-        }
-      }
-
+      const dupCounts = await findRecentDuplicateCounts(
+        Array.from(rawOrdersById.values()),
+      );
       for (const row of results) {
-        const raw = rawOrdersById.get(row.id);
-        if (!raw) continue;
-        const ts = new Date(raw.date_created).getTime();
-        if (!Number.isFinite(ts) || ts < windowStartMs) continue;
-        const cKey = duplicateCustomerKey(raw);
-        if (!cKey) continue;
-        const matchedIds = new Set<number>();
-        for (const pKey of duplicateProductKeys(raw)) {
-          const ids = byCustomerProduct.get(`${cKey}||${pKey}`);
-          if (ids && ids.size > 1) {
-            for (const matchedId of ids) {
-              if (matchedId !== row.id) matchedIds.add(matchedId);
-            }
-          }
-        }
-        if (matchedIds.size > 0) {
+        const count = dupCounts.get(row.id);
+        if (count) {
           row.isDuplicate = true;
-          row.duplicateCount = matchedIds.size;
+          row.duplicateCount = count;
         }
       }
     }
