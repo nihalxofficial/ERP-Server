@@ -71,6 +71,19 @@ function validSteadfastSignature(
   return left.length === right.length && timingSafeEqual(left, right);
 }
 
+function validSteadfastBearerToken(
+  authorization: string,
+  token: string,
+): boolean {
+  const match = /^Bearer\s+(.+)$/i.exec(authorization.trim());
+  if (!match) return false;
+  const provided = Buffer.from(match[1].trim());
+  const expected = Buffer.from(token);
+  return (
+    provided.length === expected.length && timingSafeEqual(provided, expected)
+  );
+}
+
 function normalizeDomain(value?: string | null): string {
   return (value ?? "")
     .trim()
@@ -307,6 +320,7 @@ export async function handleSteadfastWebhook(
   rawBody: string,
   signature: string,
   idempotencyKey: string,
+  authorization = "",
 ) {
   const token = await resolveSteadfastWebhookToken();
   if (!token) {
@@ -316,8 +330,12 @@ export async function handleSteadfastWebhook(
     );
   }
 
-  if (!signature || !validSteadfastSignature(rawBody, signature, token)) {
-    throw createAppError("Invalid SteadFast webhook signature.", 401);
+  const bearerValid = validSteadfastBearerToken(authorization, token);
+  const signatureValid =
+    Boolean(signature) && validSteadfastSignature(rawBody, signature, token);
+
+  if (!bearerValid && !signatureValid) {
+    throw createAppError("Invalid SteadFast webhook authentication.", 401);
   }
 
   let payload: Record<string, unknown>;

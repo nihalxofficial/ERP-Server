@@ -47,6 +47,7 @@ export const steadfastWebhook = asyncHandler(async (req, res) => {
     rawReq.rawBody ??
     (typeof req.body === "string" ? req.body : JSON.stringify(req.body ?? {}));
   const signature = String(req.headers["x-signature"] ?? "");
+  const authorization = String(req.headers.authorization ?? "");
   const idempotencyKey = String(req.headers["idempotency-key"] ?? "");
 
   try {
@@ -54,6 +55,7 @@ export const steadfastWebhook = asyncHandler(async (req, res) => {
       rawBody,
       signature,
       idempotencyKey,
+      authorization,
     );
     success(res, data);
   } catch (error) {
