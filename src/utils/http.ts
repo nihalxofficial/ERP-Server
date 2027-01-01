@@ -1,3 +1,4 @@
+import { createHash } from "node:crypto";
 import { createAppError } from "../middlewares/errorHandler";
 
 const HTML_PATTERN = /<!doctype|<html[\s>]|<\/?body[\s>]|<\/?div[\s>]/i;
@@ -112,21 +113,108 @@ function fallbackMessage(status: number): string {
   return "The external service is unavailable right now. Please try again.";
 }
 
-let externalBreakerUntil = 0;
-let externalBreakerMessage = "";
+interface BreakerEntry {
+  until: number;
+  message: string;
+}
 
-export function resetExternalBreaker(): void {
-  externalBreakerUntil = 0;
-  externalBreakerMessage = "";
+const BREAKER_MS = 10 * 60 * 1000;
+const externalBreakers = new Map<string, BreakerEntry>();
+
+function headerValue(headers: HeadersInit | undefined, name: string): string {
+  if (!headers) return "";
+  const lower = name.toLowerCase();
+  if (headers instanceof Headers) {
+    return headers.get(name) ?? headers.get(lower) ?? "";
+  }
+  if (Array.isArray(headers)) {
+    const found = headers.find(([key]) => key.toLowerCase() === lower);
+    return found ? found[1] : "";
+  }
+  for (const [key, value] of Object.entries(headers)) {
+    if (key.toLowerCase() === lower) return String(value ?? "");
+  }
+  return "";
+}
+
+function endpointGroupForPath(pathname: string): string {
+  const path = pathname.toLowerCase();
+  if (path.includes("/fraud_check")) return "fraud_check";
+  if (path.includes("/create_order")) return "booking";
+  if (path.includes("/status_") || path.includes("/trackings_")) return "tracking";
+  if (path.includes("return_request")) return "returns";
+  if (path.includes("/payments")) return "payments";
+  if (
+    path.includes("/parcel_states") ||
+    path.includes("/stats") ||
+    path.includes("/get_balance")
+  ) {
+    return "stats";
+  }
+  if (path.includes("/wp-json/wc/")) return "woocommerce";
+  const seg = path.split("/").filter(Boolean)[0] ?? "other";
+  return seg;
+}
+
+function breakerScopes(url: string, init: RequestInit): {
+  authScope: string;
+  rateScope: string;
+} {
+  let host = "external";
+  let pathname = "/";
+  try {
+    const parsed = new URL(url);
+    host = parsed.host.toLowerCase();
+    pathname = parsed.pathname;
+  } catch {
+    // Keep fallback host/path for malformed URLs.
+  }
+
+  const rawKey =
+    headerValue(init.headers, "Api-Key") ||
+    headerValue(init.headers, "Authorization") ||
+    "anon";
+  const keyHash = createHash("sha256")
+    .update(rawKey)
+    .digest("hex")
+    .slice(0, 12);
+  const service = pathname.toLowerCase().includes("/wp-json/wc/")
+    ? "woo"
+    : headerValue(init.headers, "Api-Key")
+      ? "steadfast"
+      : host;
+  const authScope = `${service}:${host}:${keyHash}`;
+  const rateScope = `${authScope}:${endpointGroupForPath(pathname)}`;
+  return { authScope, rateScope };
+}
+
+function activeBreaker(scope: string): BreakerEntry | null {
+  const entry = externalBreakers.get(scope);
+  if (!entry) return null;
+  if (Date.now() >= entry.until) {
+    externalBreakers.delete(scope);
+    return null;
+  }
+  return entry;
+}
+
+export function resetExternalBreaker(scope?: string): void {
+  if (scope) {
+    externalBreakers.delete(scope);
+    return;
+  }
+  externalBreakers.clear();
 }
 
 export async function serverFetch<T>(
   url: string,
   init: RequestInit = {},
 ): Promise<T> {
-  if (Date.now() < externalBreakerUntil) {
+  const { authScope, rateScope } = breakerScopes(url, init);
+  const blocked = activeBreaker(authScope) ?? activeBreaker(rateScope);
+  if (blocked) {
     throw createAppError(
-      externalBreakerMessage ||
+      blocked.message ||
         "External service key check required. Calls are paused after an authentication or lockout failure.",
       503,
     );
@@ -138,10 +226,18 @@ export async function serverFetch<T>(
     signal: AbortSignal.timeout(30_000),
   });
 
-  if (response.status === 401 || response.status === 429) {
-    externalBreakerUntil = Date.now() + 10 * 60 * 1000;
-    externalBreakerMessage =
-      "External service key check required. Calls are paused for 10 minutes after an authentication or lockout failure. Fix the key and test the connection.";
+  if (response.status === 401) {
+    externalBreakers.set(authScope, {
+      until: Date.now() + BREAKER_MS,
+      message:
+        "External service key check required. Calls with this API key are paused for 10 minutes after an authentication failure. Fix the key and test the connection.",
+    });
+  } else if (response.status === 429) {
+    externalBreakers.set(rateScope, {
+      until: Date.now() + BREAKER_MS,
+      message:
+        "External service rate limit reached for this endpoint group. Calls to this group are paused for 10 minutes; other endpoints remain active.",
+    });
   }
 
   const rawBody = await response.text().catch(() => "");
@@ -179,6 +275,7 @@ export async function serverFetch<T>(
     throw createAppError(rejected.message, rejected.status);
   }
 
-  resetExternalBreaker();
+  resetExternalBreaker(authScope);
+  resetExternalBreaker(rateScope);
   return data as T;
 }
