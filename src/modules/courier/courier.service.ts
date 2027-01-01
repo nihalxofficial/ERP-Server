@@ -1001,16 +1001,18 @@ async function enrichReturnOrderIds(
   }
 
   try {
+    const storeId = await getCurrentStoreId();
     const claims = await prisma.courierBooking.findMany({
       where: {
+        ...(storeId ? { storeId } : {}),
         OR: [
-          ...(invoices.length ? [{ invoice: { in: invoices } }] : []),
           ...(consignments.length
             ? [{ consignmentId: { in: consignments } }]
             : []),
           ...(trackings.length
             ? [{ trackingCode: { in: trackings } }]
             : []),
+          ...(invoices.length ? [{ invoice: { in: invoices } }] : []),
         ],
       },
       select: {
@@ -1038,13 +1040,10 @@ async function enrichReturnOrderIds(
 
     return items.map((item) => {
       const claim =
-        byInvoice.get(item.invoice ?? "") ??
         byConsignment.get(item.consignmentId) ??
-        byTracking.get(item.trackingCode ?? "");
-      const plainInvoice = item.invoice ? item.invoice.trim() : "";
-      const fallback =
-        !claim && /^\d+$/.test(plainInvoice) ? Number(plainInvoice) : null;
-      return { ...item, orderId: claim ?? fallback ?? null };
+        byTracking.get(item.trackingCode ?? "") ??
+        byInvoice.get(item.invoice ?? "");
+      return { ...item, orderId: claim ?? null };
     });
   } catch {
     return items;
@@ -2079,41 +2078,107 @@ export async function bookSteadfastForOrder(
       return { booked: false, reason: "Booking already in progress." };
     }
   }
-  if (claim?.status === "failed" || claim?.status === "pending") {
-    try {
-      const existing = await getSteadfastTrackingStatus("invoice", invoice);
-      if (existing?.consignmentId) {
-        await prisma.courierBooking.update({
-          where: { id: claim.id },
-          data: {
-            status: "booked",
-            consignmentId: existing.consignmentId,
-            trackingCode: existing.trackingCode || null,
-          },
-        });
-        await recordOrderTimeline({
-          orderId: order.id,
-          type: "booking",
-          actor,
-          message: `Parcel booked (${existing.consignmentId}).`,
-        });
-        return {
-          booked: true,
-          consignmentId: existing.consignmentId,
-        };
-      }
-    } catch {
-      // No existing parcel; safe to retry.
-    }
-    await prisma.courierBooking.delete({
-      where: { id: claim.id },
-    });
-  }
-
   const billing = order.billing ?? {};
   const shipping = order.shipping ?? {};
   const phone = normalizeBdPhone(billing.phone || shipping.phone);
   const address = customerAddress(order);
+  const codAmount = fromPaisa(orderCodCapPaisa(order));
+
+  if (claim?.status === "failed" || claim?.status === "pending") {
+    const targetInvoice = invoice.trim();
+    const expectedCodPaisa = toPaisa(codAmount);
+    const candidates: Array<{
+      consignmentId: string;
+      trackingCode: string;
+      phone: string;
+      codPaisa: number;
+    }> = [];
+
+    for (const state of ["in_review", "delivery_processing"] as const) {
+      for (let page = 1; page <= 5; page += 1) {
+        try {
+          const list = await getSteadfastParcelsByState(state, page);
+          for (const item of list.data ?? []) {
+            if (String(item.invoice ?? "").trim() !== targetInvoice) continue;
+            const cid = String(item.consignment_id ?? "").trim();
+            if (!cid) continue;
+            candidates.push({
+              consignmentId: cid,
+              trackingCode: String(item.tracking_code ?? "").trim(),
+              phone: normalizeBdPhone(item.recipient_phone),
+              codPaisa: toPaisa(item.cod_amount),
+            });
+          }
+          if (
+            (list.data ?? []).length === 0 ||
+            page >= (list.meta?.last_page ?? 1)
+          ) {
+            break;
+          }
+        } catch {
+          break;
+        }
+      }
+    }
+
+    const exactMatches = candidates.filter(
+      (item) => item.phone === phone && item.codPaisa === expectedCodPaisa,
+    );
+
+    if (exactMatches.length === 1) {
+      const match = exactMatches[0];
+      const otherStoreClaim = await prisma.courierBooking.findFirst({
+        where: {
+          consignmentId: match.consignmentId,
+          storeId: { not: bookingStoreId },
+        },
+        select: { id: true },
+      });
+      if (otherStoreClaim) {
+        const reason =
+          "A parcel with this invoice already belongs to another store on the shared SteadFast account. Use a different invoice or link manually.";
+        await prisma.courierBooking.update({
+          where: { id: claim.id },
+          data: { status: "manual_link", error: reason },
+        });
+        return { booked: false, reason };
+      }
+
+      await prisma.courierBooking.update({
+        where: { id: claim.id },
+        data: {
+          status: "booked",
+          consignmentId: match.consignmentId,
+          trackingCode: match.trackingCode || null,
+          error: null,
+        },
+      });
+      await recordOrderTimeline({
+        orderId: order.id,
+        type: "booking",
+        actor,
+        message: `Parcel recovered and linked (${match.consignmentId}).`,
+      });
+      return {
+        booked: true,
+        consignmentId: match.consignmentId,
+      };
+    }
+
+    if (candidates.length > 0) {
+      const reason =
+        "SteadFast already has a parcel with this invoice, but phone/COD did not match uniquely. Marked for manual linking.";
+      await prisma.courierBooking.update({
+        where: { id: claim.id },
+        data: { status: "manual_link", error: reason },
+      });
+      return { booked: false, reason };
+    }
+
+    await prisma.courierBooking.delete({
+      where: { id: claim.id },
+    });
+  }
 
   if (!phone || !address) {
     return {
@@ -2121,8 +2186,6 @@ export async function bookSteadfastForOrder(
       reason: "Order is missing a phone number or address.",
     };
   }
-
-  const codAmount = fromPaisa(orderCodCapPaisa(order));
 
   const booking = await createSteadfastOrder({
     invoice,
