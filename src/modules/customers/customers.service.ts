@@ -4,7 +4,10 @@ import { createAppError } from "../../middlewares/errorHandler";
 import { prisma } from "../../prisma";
 import { serverFetch } from "../../utils/http";
 import { getOrdersPage } from "../../utils/woocommerce";
-import { getCurrentStoreId } from "../stores/stores.service";
+import {
+  assertAssigneeStoreAccess,
+  getCurrentStoreId,
+} from "../stores/stores.service";
 import type {
   CustomerDetail,
   CustomerListFilters,
@@ -462,8 +465,11 @@ export async function createCustomerNote(
 export async function deleteCustomerNote(rawId: string, noteId: number) {
   const customerKey = decodeURIComponent(rawId);
   const storeId = await getCurrentStoreId();
+  if (!storeId) {
+    throw createAppError("Select a store before deleting a note.", 403);
+  }
   const note = await prisma.customerNote.findFirst({
-    where: { id: noteId, customerKey, ...(storeId ? { storeId } : {}) },
+    where: { id: noteId, customerKey, storeId },
   });
   if (!note) {
     throw createAppError("Note not found.", 404);
@@ -481,11 +487,15 @@ export async function assignCustomer(input: {
   actorName?: string;
 }) {
   const storeId = await getCurrentStoreId();
+  if (!storeId) {
+    throw createAppError("Select a store before assigning a customer.", 403);
+  }
   const customerKey = input.customerKey.trim();
   if (!customerKey) throw createAppError("Customer is required.", 422);
   if (!input.assigneeId?.trim()) {
     throw createAppError("Select an employee to assign.", 422);
   }
+  await assertAssigneeStoreAccess(input.assigneeId.trim(), storeId);
 
   return prisma.$transaction(async (tx) => {
     await tx.customerAssignment.deleteMany({ where: { storeId, customerKey } });
@@ -549,8 +559,11 @@ export async function updateCustomerAssignmentStatus(input: {
   status: string;
 }) {
   const storeId = await getCurrentStoreId();
+  if (!storeId) {
+    throw createAppError("Select a store before updating an assignment.", 403);
+  }
   const row = await prisma.customerAssignment.findFirst({
-    where: { id: input.id, ...(storeId ? { storeId } : {}) },
+    where: { id: input.id, storeId },
   });
   if (!row) throw createAppError("Assignment not found.", 404);
   if (["done", "cancelled", "completed"].includes(row.status)) {

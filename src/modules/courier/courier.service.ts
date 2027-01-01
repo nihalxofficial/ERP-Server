@@ -1066,6 +1066,7 @@ export async function getUnbookedWooOrders(): Promise<UnbookedWooOrder[]> {
 export async function trackParcel(
   mode: "cid" | "invoice" | "tracking",
   q: string,
+  options: { isAdmin?: boolean } = {},
 ) {
   const query = q.trim();
   const storeId = await getCurrentStoreId();
@@ -1140,6 +1141,15 @@ export async function trackParcel(
         502,
       );
     }
+  }
+
+  // Non-admins must never fall back to the shared SteadFast account for parcels
+  // that do not belong to their selected store.
+  if (!options.isAdmin) {
+    throw createAppError(
+      `Parcel "${query}" was not found in this store.`,
+      404,
+    );
   }
 
   return getSteadfastTrackingStatus(mode, query);

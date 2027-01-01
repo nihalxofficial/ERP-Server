@@ -80,8 +80,11 @@ export async function updateReminderStatus(
   status: ReminderRecord["status"],
 ): Promise<{ id: number; status: ReminderRecord["status"]; dbConnected: boolean }> {
   const storeId = await getCurrentStoreId();
+  if (!storeId) {
+    throw createAppError("Select a store before updating a reminder.", 403);
+  }
   const existing = await prisma.reminder.findFirst({
-    where: { id, ...(storeId ? { storeId } : {}) },
+    where: { id, storeId },
     select: { status: true },
   });
   if (!existing) {
@@ -106,8 +109,11 @@ export async function deleteReminder(
   id: number,
 ): Promise<{ deleted: boolean; id: number; dbConnected: boolean }> {
   const storeId = await getCurrentStoreId();
+  if (!storeId) {
+    throw createAppError("Select a store before deleting a reminder.", 403);
+  }
   const exists = await prisma.reminder.findFirst({
-    where: { id, ...(storeId ? { storeId } : {}) },
+    where: { id, storeId },
     select: { id: true },
   });
 

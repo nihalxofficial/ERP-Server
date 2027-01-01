@@ -9,7 +9,10 @@ import {
   listPendingParcelInvoices,
   listReturnRequests,
 } from "../courier/courier.service";
-import { getCurrentStoreId } from "../stores/stores.service";
+import {
+  assertAssigneeStoreAccess,
+  getCurrentStoreId,
+} from "../stores/stores.service";
 import {
   listOrderTimeline,
   recordOrderTimeline,
@@ -1086,13 +1089,19 @@ export async function createOrderAssignment(
     throw createAppError("Assignee is required.", 422);
   }
 
+  const storeId = await getCurrentStoreId();
+  if (!storeId) {
+    throw createAppError("Select a store before assigning an order.", 403);
+  }
+  await assertAssigneeStoreAccess(assigneeId, storeId);
+
   const assignment = await prisma.$transaction(async (tx) => {
-    // One assignee per order: assigning again replaces the previous one.
-    await tx.orderAssignment.deleteMany({ where: { orderId } });
+    // One assignee per order within this store: assigning again replaces the previous one.
+    await tx.orderAssignment.deleteMany({ where: { orderId, storeId } });
     return tx.orderAssignment.create({
       data: {
         orderId,
-        storeId: await getCurrentStoreId(),
+        storeId,
         assigneeId,
         assigneeName: input.assigneeName?.trim() || null,
         note: input.note?.trim() || null,
@@ -1180,12 +1189,13 @@ export async function updateOrderAssignment(
     throw createAppError("Invalid assignment status.", 422);
   }
 
-  const existing = await prisma.orderAssignment.findUnique({
-    where: { id: assignmentId },
+  const storeId = await getCurrentStoreId();
+  const existing = await prisma.orderAssignment.findFirst({
+    where: { id: assignmentId, orderId, ...(storeId ? { storeId } : {}) },
     select: { status: true, doneAt: true },
   });
   if (!existing) {
-    throw createAppError("Assignment not found.", 404);
+    throw createAppError("Assignment not found in this store.", 404);
   }
 
   const assignment = await prisma.orderAssignment.update({
@@ -1219,8 +1229,16 @@ export async function deleteOrderAssignment(
   assignmentId: number,
   actor?: { actorId?: string; actorName?: string; actorRole?: string },
 ) {
+  const storeId = await getCurrentStoreId();
+  const existing = await prisma.orderAssignment.findFirst({
+    where: { id: assignmentId, orderId, ...(storeId ? { storeId } : {}) },
+    select: { id: true, assigneeName: true, assigneeId: true },
+  });
+  if (!existing) {
+    throw createAppError("Assignment not found in this store.", 404);
+  }
   const assignment = await prisma.orderAssignment.delete({
-    where: { id: assignmentId },
+    where: { id: existing.id },
   });
   await recordOrderActivity(orderId, {
     action: "assignment_removed",

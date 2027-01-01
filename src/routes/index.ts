@@ -51,22 +51,57 @@ router.all("/courier/reconcile", cronLimiter, courierController.reconcileCron);
 
 router.use(authFailureLimiter, requireAuth, userApiLimiter, requireRole("admin", "employee"));
 
+// Always let the store selector fetch options even when a header is stale.
+router.get("/stores/woo-options", storesController.listWooOptions);
+
 // Resolve the selected WooCommerce store for this request (cookie -> header).
-// Always lands on a store the user may access so the API never serves another.
+// Fail closed on unauthorized explicit headers or non-admins with no store so
+// reads AND mutations can never silently hit the wrong store.
+const STORE_FREE_PREFIXES = [
+  "/notifications",
+  "/scans",
+  "/stores",
+  "/backups",
+  "/permissions",
+  "/users",
+  "/activity",
+  "/settings",
+];
+
 router.use(async (req, res, next) => {
   const raw = req.header("x-woo-store");
   const parsed = raw ? Number(raw) : NaN;
   const requested = Number.isInteger(parsed) && parsed > 0 ? parsed : undefined;
   const user = (req as AuthenticatedRequest).user;
+  const path = req.path || "/";
+  const isStoreFree = STORE_FREE_PREFIXES.some(
+    (prefix) => path === prefix || path.startsWith(`${prefix}/`),
+  );
 
   let effective = requested;
   if (user) {
     try {
       const options = await listAccessibleWooStores(user.id, user.role);
-      effective =
-        requested && options.some((store) => store.id === requested)
-          ? requested
-          : options[0]?.id;
+      if (requested) {
+        const allowed = options.some((store) => store.id === requested);
+        if (!allowed && !isStoreFree) {
+          res.status(403).json({
+            success: false,
+            error: "You do not have access to the selected store.",
+          });
+          return;
+        }
+        effective = allowed ? requested : undefined;
+      } else {
+        effective = options[0]?.id;
+      }
+      if (!effective && user.role !== "admin" && !isStoreFree) {
+        res.status(403).json({
+          success: false,
+          error: "No store is assigned to your account. Contact an administrator.",
+        });
+        return;
+      }
     } catch {
       // Fail closed for non-admins: never fall back to an unverified store.
       if (user.role !== "admin") {
@@ -103,7 +138,6 @@ router.use("/expenses", expensesRoutes);
 router.use("/inventory", inventoryRoutes);
 router.use("/reminders", requirePermission("manageReminders"), remindersRoutes);
 router.use("/settings", settingsRoutes);
-router.get("/stores/woo-options", storesController.listWooOptions);
 router.use("/stores", requireRole("admin"), storesRoutes);
 router.use("/backups", requireRole("admin"), backupsRoutes);
 router.use("/permissions", requireRole("admin"), permissionsRoutes);

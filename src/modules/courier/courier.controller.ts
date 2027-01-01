@@ -32,9 +32,13 @@ export const getUnbooked = asyncHandler(async (_req, res) => {
 });
 
 export const track = asyncHandler(async (req, res) => {
+  const user = (req as import("../../middlewares/auth").AuthenticatedRequest)
+    .user;
   const mode = (req.query.mode as "cid" | "invoice" | "tracking") ?? "cid";
   const q = String(req.query.q ?? "");
-  const data = await courierService.trackParcel(mode, q);
+  const data = await courierService.trackParcel(mode, q, {
+    isAdmin: user?.role === "admin",
+  });
   success(res, data);
 });
 

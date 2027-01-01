@@ -303,13 +303,26 @@ export interface WooStoreOption {
   domain: string;
 }
 
-// SteadFast webhook token: store-configured first, else the env fallback.
-// The selected store for this request (context) or the active store default.
+// Request-scoped store ID:
+// - If a request context set a storeId, return it.
+// - If running as a non-admin user (role present and !== "admin") with NO store,
+//   do NOT fall back to the active store (fail closed).
+// - Webhooks and cron jobs run without a user role, so they still fall back.
 export async function getCurrentStoreId(): Promise<number | null> {
   const contextId = getContextStoreId();
   if (contextId) return contextId;
+  const role = getContextRole();
+  if (role && role !== "admin") return null;
   const active = await getActiveStoreRow();
   return active?.id ?? null;
+}
+
+export async function requireCurrentStoreId(): Promise<number> {
+  const storeId = await getCurrentStoreId();
+  if (!storeId) {
+    throw createAppError("No store selected or you do not have access to a store.", 403);
+  }
+  return storeId;
 }
 
 // One-time migration: assign existing rows without a store to the current store.
@@ -397,14 +410,32 @@ export async function canAccessStore(
   storeId: number,
 ): Promise<boolean> {
   if (role === "admin") return true;
-
-  const stores = await listWooStores();
-  if (stores.length === 0) return true;
-  if (stores.length === 1) return stores[0].id === storeId;
+  if (!storeId || storeId <= 0) return false;
 
   const rows = await getUserStoreRows(userId);
-  if (rows.length === 0) return true;
   return rows.some((row) => row.storeId === storeId);
+}
+
+export async function assertAssigneeStoreAccess(
+  assigneeId: string,
+  storeId: number | null,
+): Promise<void> {
+  if (!storeId || storeId <= 0) return;
+  const user = await prisma.user.findUnique({
+    where: { id: assigneeId },
+    select: { id: true, role: true },
+  });
+  if (!user) {
+    throw createAppError("Assignee not found.", 404);
+  }
+  if (user.role === "admin") return;
+  const allowed = await canAccessStore(user.id, user.role, storeId);
+  if (!allowed) {
+    throw createAppError(
+      "This employee does not have access to the selected store.",
+      403,
+    );
+  }
 }
 
 export async function listAccessibleWooStores(
