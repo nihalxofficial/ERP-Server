@@ -606,6 +606,16 @@ function isApprovalPending(status: string): boolean {
   return status.endsWith("_approval_pending");
 }
 
+const RESOLVED_RETURN_STATUSES = ["completed", "cancelled"];
+
+function isResolvedReturnStatus(status: string): boolean {
+  const normalized = status.trim().toLowerCase();
+  return (
+    RESOLVED_RETURN_STATUSES.includes(normalized) ||
+    normalized.endsWith("_return_received")
+  );
+}
+
 function classifyBookingState(booking: {
   lastStatus: string | null;
   returnReason: string | null;
@@ -613,10 +623,11 @@ function classifyBookingState(booking: {
 }): { bucket: CourierBucketKey; isPending: boolean } {
   const status = (booking.lastStatus ?? "").trim().toLowerCase();
   if (
-    booking.requestedAt ||
-    booking.returnReason ||
-    RETURN_MARKER_STATUSES.includes(status) ||
-    /_return_/i.test(status)
+    !isResolvedReturnStatus(status) &&
+    (booking.requestedAt ||
+      booking.returnReason ||
+      RETURN_MARKER_STATUSES.includes(status) ||
+      /_return_/i.test(status))
   ) {
     return { bucket: "return_requests", isPending: false };
   }
@@ -647,11 +658,23 @@ function buildCourierStateWhere(
   if (filter === "all") return {};
 
   const returnCondition: Prisma.CourierBookingWhereInput = {
-    OR: [
-      { requestedAt: { not: null } },
-      { returnReason: { not: null } },
-      { lastStatus: { contains: "_return_", mode: "insensitive" } },
-      { lastStatus: { in: RETURN_MARKER_STATUSES, mode: "insensitive" } },
+    AND: [
+      {
+        OR: [
+          { requestedAt: { not: null } },
+          { returnReason: { not: null } },
+          { lastStatus: { contains: "_return_", mode: "insensitive" } },
+          { lastStatus: { in: RETURN_MARKER_STATUSES, mode: "insensitive" } },
+        ],
+      },
+      {
+        NOT: {
+          OR: [
+            { lastStatus: { endsWith: "_return_received", mode: "insensitive" } },
+            { lastStatus: { in: RESOLVED_RETURN_STATUSES, mode: "insensitive" } },
+          ],
+        },
+      },
     ],
   };
 
@@ -1121,7 +1144,12 @@ async function enrichReturnOrderIds(
 }
 
 export async function listReturnRequests(page = 1) {
-  const items = await enrichReturnOrderIds(await getSteadfastReturnRequests(page));
+  const rawItems = await enrichReturnOrderIds(
+    await getSteadfastReturnRequests(page),
+  );
+  const items = rawItems.filter(
+    (item) => !isResolvedReturnStatus(item.status ?? ""),
+  );
   const storeId = await getCurrentStoreId();
   if (!storeId || items.length === 0) return items;
 
