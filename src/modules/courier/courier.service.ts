@@ -204,13 +204,16 @@ function mapParcel(
   item: SteadfastParcelItem,
   stateKey: SteadfastParcelStateKey,
 ): CourierBookingRow {
-  const parcel =
-    stateKey === "return_requests" && item.consignment
-      ? item.consignment
-      : item;
+  const isReturnState = stateKey === "return_requests";
+  const parcel = isReturnState && item.consignment ? item.consignment : item;
   const itemInfo = parseItemDescription(
     parcel.item_description ?? item.item_description,
   );
+  const parcelNote = String(parcel.note ?? "").trim();
+  const returnNote = isReturnState ? String(item.note ?? "").trim() : "";
+  const requestedAt = String(
+    item.requested_at ?? (isReturnState ? item.created_at : "") ?? "",
+  ).trim();
   return {
     consignmentId: String(parcel.consignment_id ?? ""),
     trackingCode: parcel.tracking_code ?? "",
@@ -223,11 +226,12 @@ function mapParcel(
     status: parcel.delivery_status || parcel.status || stateKey,
     stateLabel: STATE_LABELS[stateKey],
     createdAt: parcel.created_at ?? item.requested_at ?? "",
-    ...(item.reason ? { returnReason: String(item.reason).trim() } : {}),
-    ...(item.note ? { returnNote: String(item.note).trim() } : {}),
-    ...(item.requested_at
-      ? { requestedAt: String(item.requested_at).trim() }
+    note: isReturnState && !item.consignment ? "" : parcelNote,
+    ...(isReturnState && item.reason
+      ? { returnReason: String(item.reason).trim() }
       : {}),
+    ...(returnNote ? { returnNote } : {}),
+    ...(requestedAt ? { requestedAt } : {}),
     productName: itemInfo.productName,
     size: itemInfo.size,
   };
@@ -514,38 +518,57 @@ function invoiceSearchTerms(invoice: string): string[] {
   return Array.from(terms).filter((term) => term.length >= 2);
 }
 
-async function findExternalOrderMatch(options: {
-  row: CourierBookingRow;
-  currentStoreId: number | null;
-  searchOrders: (term: string) => Promise<WooOrder[]>;
-}): Promise<WooOrder | null> {
-  const { row, currentStoreId, searchOrders } = options;
-  const invoice = (row.invoice ?? "").trim();
-  for (const term of invoiceSearchTerms(invoice)) {
-    const orders = await searchOrders(term);
-    const exact = orders.find((order) =>
-      orderMatchesInvoice(order, invoice, currentStoreId),
-    );
-    if (exact) return exact;
+function invoiceOrderReferences(
+  invoice: string,
+  currentStoreId: number | null,
+): Array<{ id: number; exact: boolean }> {
+  const raw = invoice.trim().replace(/^#/, "");
+  if (!raw) return [];
+  const references: Array<{ id: number; exact: boolean }> = [];
+  const add = (value: string, exact: boolean) => {
+    if (!/^\d+$/.test(value)) return;
+    const id = Number(value);
+    if (Number.isInteger(id) && id > 0 && !references.some((item) => item.id === id)) {
+      references.push({ id, exact });
+    }
+  };
+  if (/^\d+$/.test(raw)) {
+    add(raw, true);
+    return references;
   }
+  const prefixed = /^s(\d+)-(.+)$/i.exec(raw);
+  if (prefixed) {
+    const prefixStoreId = Number(prefixed[1]);
+    if (currentStoreId === null || prefixStoreId === currentStoreId) {
+      add(prefixed[2], true);
+    }
+    return references;
+  }
+  const leading = /^(\d{2,8})[-_\s]/.exec(raw);
+  if (leading) add(leading[1], false);
+  return references;
+}
 
-  const phone = normalizeBdPhone(row.recipientPhone);
-  const name = comparableName(row.recipientName ?? "");
-  if (!isValidBdPhone(phone) || !name) return null;
-  const orders = await searchOrders(phone);
-  const candidates = orders.filter((order) => {
-    const orderPhone = normalizeBdPhone(
-      order.billing?.phone || order.shipping?.phone,
-    );
-    return (
-      orderPhone === phone &&
-      comparableName(customerName(order)) === name
-    );
-  });
-  if (candidates.length === 0) return null;
+function orderMatchesRecipient(
+  order: WooOrder,
+  row: CourierBookingRow,
+): boolean {
+  const orderPhone = normalizeBdPhone(
+    order.billing?.phone || order.shipping?.phone,
+  );
+  const rowPhone = normalizeBdPhone(row.recipientPhone);
+  if (isValidBdPhone(rowPhone) && orderPhone === rowPhone) return true;
+  const orderName = comparableName(customerName(order));
+  const rowName = comparableName(row.recipientName ?? "");
+  return Boolean(orderName && rowName && orderName === rowName);
+}
 
+function closestOrderByDate(
+  candidates: WooOrder[],
+  row: CourierBookingRow,
+  matchWindowMs = 45 * 24 * 60 * 60 * 1000,
+): WooOrder | null {
   const rowTime = new Date(row.createdAt).getTime();
-  const matchWindowMs = 45 * 24 * 60 * 60 * 1000;
   let best: WooOrder | null = null;
   let bestDiff = Number.POSITIVE_INFINITY;
   for (const order of candidates) {
@@ -562,6 +585,53 @@ async function findExternalOrderMatch(options: {
     }
   }
   return best;
+}
+
+async function findExternalOrderMatch(options: {
+  row: CourierBookingRow;
+  currentStoreId: number | null;
+  searchOrders: (term: string) => Promise<WooOrder[]>;
+  lookupOrderIds: (ids: number[]) => Promise<WooOrder[]>;
+}): Promise<WooOrder | null> {
+  const { row, currentStoreId, searchOrders, lookupOrderIds } = options;
+  const invoice = (row.invoice ?? "").trim();
+  for (const term of invoiceSearchTerms(invoice)) {
+    const orders = await searchOrders(term);
+    const exact = orders.find((order) =>
+      orderMatchesInvoice(order, invoice, currentStoreId),
+    );
+    if (exact) return exact;
+  }
+
+  const references = invoiceOrderReferences(invoice, currentStoreId);
+  if (references.length > 0) {
+    const orders = await lookupOrderIds(references.map((item) => item.id));
+    const byId = new Map(orders.map((order) => [order.id, order]));
+    for (const reference of references) {
+      const order = byId.get(reference.id);
+      if (!order) continue;
+      if (reference.exact || orderMatchesRecipient(order, row)) return order;
+    }
+  }
+
+  const phone = normalizeBdPhone(row.recipientPhone);
+  if (!isValidBdPhone(phone)) return null;
+  const orders = await searchOrders(phone);
+  const phoneMatches = orders.filter((order) => {
+    const orderPhone = normalizeBdPhone(
+      order.billing?.phone || order.shipping?.phone,
+    );
+    return orderPhone === phone;
+  });
+  if (phoneMatches.length === 0) return null;
+
+  const name = comparableName(row.recipientName ?? "");
+  const named = name
+    ? phoneMatches.filter(
+        (order) => comparableName(customerName(order)) === name,
+      )
+    : [];
+  return closestOrderByDate(named.length > 0 ? named : phoneMatches, row);
 }
 
 async function attachOrderInfo(
@@ -620,6 +690,28 @@ async function attachOrderInfo(
       searchCache.set(key, pending);
       return pending;
     };
+    const orderById = new Map<number, WooOrder>();
+    const lookupOrderIds = async (ids: number[]): Promise<WooOrder[]> => {
+      const missing = Array.from(new Set(ids)).filter(
+        (id) => !orderById.has(id),
+      );
+      if (missing.length > 0) {
+        try {
+          const { orders } = await getOrdersPage({
+            page: 1,
+            perPage: Math.min(missing.length, 100),
+            include: missing,
+            status: "any",
+          });
+          for (const order of orders) orderById.set(order.id, order);
+        } catch {
+          // WooCommerce unavailable: leave this row unmatched.
+        }
+      }
+      return ids
+        .map((id) => orderById.get(id))
+        .filter((order): order is WooOrder => Boolean(order));
+    };
 
     const enrichExternal = async () => {
       for (let start = 0; start < externalRows.length; start += 3) {
@@ -630,6 +722,7 @@ async function attachOrderInfo(
               row,
               currentStoreId,
               searchOrders,
+              lookupOrderIds,
             });
             if (!order) return;
             if (!summaries.has(order.id)) {
