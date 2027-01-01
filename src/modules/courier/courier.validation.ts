@@ -21,6 +21,11 @@ export const courierBookingsQuerySchema = z.object({
     .enum(["today", "yesterday", "7days", "30days", "6months", "1year", "all"])
     .optional()
     .default("all"),
+  q: z.string().trim().max(100).optional().default(""),
+  sort: z
+    .enum(["newest", "oldest", "invoice", "recipient", "cod-high", "cod-low"])
+    .optional()
+    .default("newest"),
   page: z.coerce.number().int().min(1).max(999).optional().default(1),
 });
 

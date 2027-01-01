@@ -14,15 +14,30 @@ import type {
 export const getBookings = asyncHandler(async (req, res) => {
   const filter = (req.query.filter as CourierStateFilter) ?? "all";
   const range = (req.query.range as DashboardRangeKey) ?? "all";
+  const search = String(req.query.q ?? "");
+  const sort = String(req.query.sort ?? "newest");
   const page = Number(req.query.page) || 1;
-  const data = await courierService.getCourierBookingsData(filter, page, range);
+  const data = await courierService.getCourierBookingsData(
+    filter,
+    page,
+    range,
+    search,
+    sort,
+  );
   success(res, data);
 });
 
 export const getLabels = asyncHandler(async (req, res) => {
   const filter = (req.query.filter as CourierStateFilter) ?? "all";
   const range = (req.query.range as DashboardRangeKey) ?? "all";
-  const data = await courierService.getCourierLabelsData(filter, range);
+  const search = String(req.query.q ?? "");
+  const sort = String(req.query.sort ?? "newest");
+  const data = await courierService.getCourierLabelsData(
+    filter,
+    range,
+    search,
+    sort,
+  );
   success(res, data);
 });
 

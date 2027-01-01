@@ -206,6 +206,7 @@ export interface CourierBookingRow {
   trackingCode: string;
   invoice: string;
   orderId: number | null;
+  isExternal?: boolean;
   recipientName: string;
   recipientPhone: string;
   recipientAddress: string;
@@ -230,6 +231,8 @@ export interface CourierBookingsPageData {
   bookings: CourierBookingRow[];
   filter: CourierStateFilter;
   range: DashboardRangeKey;
+  search?: string;
+  sort?: string;
   page: number;
   totalPages: number;
   totalResults: number;

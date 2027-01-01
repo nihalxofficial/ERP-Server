@@ -1,6 +1,6 @@
 import type { Prisma } from "../../generated/prisma/client";
 import { randomUUID } from "node:crypto";
-import { runWithStore } from "../../utils/requestContext";
+import { getContextRole, runWithStore } from "../../utils/requestContext";
 import { getCurrencyDisplay, getStoreTimeZone } from "../../config/env";
 import { createAppError } from "../../middlewares/errorHandler";
 import {
@@ -689,10 +689,281 @@ function buildCourierBaseWhere(
   };
 }
 
+interface LiveParcelEntry {
+  item: SteadfastParcelItem;
+  state: SteadfastParcelStateKey;
+}
+
+const LIVE_PARCEL_STATES: SteadfastParcelStateKey[] = [
+  "in_review",
+  "delivery_processing",
+  "cod_processing",
+  "return_requests",
+];
+const LIVE_PARCEL_CACHE_MS = 45_000;
+const LIVE_PARCEL_MAX_PAGES = 50;
+let liveParcelCache: { at: number; entries: LiveParcelEntry[] } | null = null;
+let liveParcelInFlight: Promise<LiveParcelEntry[]> | null = null;
+
+export function clearLiveParcelCache(): void {
+  liveParcelCache = null;
+}
+
+async function loadLiveSteadfastParcels(): Promise<LiveParcelEntry[]> {
+  if (liveParcelCache && Date.now() - liveParcelCache.at < LIVE_PARCEL_CACHE_MS) {
+    return liveParcelCache.entries;
+  }
+  if (liveParcelInFlight) return liveParcelInFlight;
+
+  const request = (async () => {
+    const entries: LiveParcelEntry[] = [];
+    for (const state of LIVE_PARCEL_STATES) {
+      const first = await getSteadfastParcelsByState(state, 1);
+      const firstRows = first.data ?? [];
+      for (const item of firstRows) entries.push({ item, state });
+
+      const lastPage = Math.min(
+        first.meta?.last_page ?? 1,
+        LIVE_PARCEL_MAX_PAGES,
+      );
+      if (firstRows.length === 0 || lastPage <= 1) continue;
+
+      // Fetch pages 2..last in small parallel batches to keep the first load
+      // fast without hammering the SteadFast API.
+      for (let start = 2; start <= lastPage; start += 4) {
+        const pages: Promise<Awaited<ReturnType<typeof getSteadfastParcelsByState>>>[] = [];
+        for (let page = start; page < Math.min(start + 4, lastPage + 1); page += 1) {
+          pages.push(getSteadfastParcelsByState(state, page));
+        }
+        const lists = await Promise.all(pages);
+        for (const list of lists) {
+          for (const item of list.data ?? []) entries.push({ item, state });
+        }
+      }
+    }
+    liveParcelCache = { at: Date.now(), entries };
+    return entries;
+  })();
+
+  liveParcelInFlight = request;
+  try {
+    return await request;
+  } finally {
+    if (liveParcelInFlight === request) liveParcelInFlight = null;
+  }
+}
+
+function isPlaceholder(value?: string | null): boolean {
+  const text = String(value ?? "").trim();
+  return !text || text === "—" || text === "â€”";
+}
+
+interface CombinedCourierRow {
+  row: CourierBookingRow;
+  bucket: CourierBucketKey;
+  isPending: boolean;
+  createdAtMs: number;
+}
+
+function liveStateBucket(
+  state: SteadfastParcelStateKey,
+  status: string,
+): { bucket: CourierBucketKey; isPending: boolean } {
+  if (state === "return_requests") return { bucket: "return_requests", isPending: false };
+  if (state === "cod_processing") return { bucket: "cod_processing", isPending: false };
+  if (state === "in_review") return { bucket: "in_review", isPending: false };
+  const normalized = status.trim().toLowerCase();
+  return {
+    bucket: "delivery_processing",
+    isPending: !normalized || normalized === "pending",
+  };
+}
+
+function matchesCourierFilter(
+  entry: CombinedCourierRow,
+  filter: CourierStateFilter,
+): boolean {
+  if (filter === "all") return true;
+  if (filter === "pending") {
+    return entry.bucket === "delivery_processing" && entry.isPending;
+  }
+  return entry.bucket === filter;
+}
+
+function combinedFromLive(
+  entries: LiveParcelEntry[],
+  dbRows: Awaited<ReturnType<typeof prisma.courierBooking.findMany>>,
+  includeExternal: boolean,
+): CombinedCourierRow[] {
+  const dbByConsignment = new Map<string, (typeof dbRows)[number]>();
+  const dbByInvoice = new Map<string, (typeof dbRows)[number]>();
+  for (const dbRow of dbRows) {
+    const cid = (dbRow.consignmentId ?? "").trim();
+    if (cid) dbByConsignment.set(cid, dbRow);
+    const invoiceKey = normalizeInvoiceKey(dbRow.invoice ?? "");
+    if (invoiceKey) dbByInvoice.set(invoiceKey, dbRow);
+  }
+
+  const matchedIds = new Set<number>();
+  const combined: CombinedCourierRow[] = [];
+
+  for (const { item, state } of entries) {
+    const liveRow = mapParcel(item, state);
+    const cid = (liveRow.consignmentId || "").trim();
+    const invoiceKey = normalizeInvoiceKey(liveRow.invoice || "");
+    const dbRow =
+      (cid ? dbByConsignment.get(cid) : undefined) ??
+      (invoiceKey ? dbByInvoice.get(invoiceKey) : undefined);
+    if (!dbRow && !includeExternal) continue;
+    if (dbRow) matchedIds.add(dbRow.id);
+    const dbMapped = dbRow ? mapBookingRow(dbRow) : null;
+
+    const row: CourierBookingRow = {
+      ...liveRow,
+      ...(dbRow ? { id: dbRow.id, orderId: dbRow.orderId } : { orderId: null }),
+      isExternal: !dbRow,
+      recipientName: !isPlaceholder(liveRow.recipientName)
+        ? liveRow.recipientName
+        : dbMapped && !isPlaceholder(dbMapped.recipientName)
+          ? dbMapped.recipientName
+          : liveRow.recipientName,
+      recipientPhone: !isPlaceholder(liveRow.recipientPhone)
+        ? liveRow.recipientPhone
+        : dbMapped && !isPlaceholder(dbMapped.recipientPhone)
+          ? dbMapped.recipientPhone
+          : liveRow.recipientPhone,
+      recipientAddress: !isPlaceholder(liveRow.recipientAddress)
+        ? liveRow.recipientAddress
+        : dbMapped && !isPlaceholder(dbMapped.recipientAddress)
+          ? dbMapped.recipientAddress
+          : liveRow.recipientAddress,
+      codAmount: liveRow.codAmount > 0 ? liveRow.codAmount : dbMapped?.codAmount ?? 0,
+      createdAt: liveRow.createdAt || dbMapped?.createdAt || "",
+      note: dbRow?.note ?? liveRow.note ?? "",
+      ...(dbRow?.lastStatus ? { webhookStatus: dbRow.lastStatus } : {}),
+      ...(dbRow?.returnReason ? { returnReason: dbRow.returnReason } : {}),
+      ...(dbRow?.returnNote ? { returnNote: dbRow.returnNote } : {}),
+      ...(dbRow?.requestedAt ? { requestedAt: dbRow.requestedAt.toISOString() } : {}),
+    };
+    const stateInfo = liveStateBucket(state, row.status);
+    combined.push({
+      row,
+      bucket: stateInfo.bucket,
+      isPending: stateInfo.isPending,
+      createdAtMs: new Date(row.createdAt).getTime() || 0,
+    });
+  }
+
+  // Keep unlinked ERP bookings that do not have a consignment yet (e.g. a
+  // pending booking or a manual-link row) alongside the live parcel list.
+  for (const dbRow of dbRows) {
+    if (matchedIds.has(dbRow.id)) continue;
+    const hasConsignment = Boolean((dbRow.consignmentId ?? "").trim());
+    if (hasConsignment && dbRow.status !== "manual_link") continue;
+    const mapped = mapBookingRow(dbRow);
+    const stateInfo = classifyBookingState(dbRow);
+    combined.push({
+      row: { ...mapped, isExternal: false },
+      bucket: stateInfo.bucket,
+      isPending: stateInfo.isPending,
+      createdAtMs: dbRow.createdAt.getTime(),
+    });
+  }
+
+  return combined;
+}
+
+function combinedFromDb(
+  dbRows: Awaited<ReturnType<typeof prisma.courierBooking.findMany>>,
+): CombinedCourierRow[] {
+  return dbRows.map((dbRow) => {
+    const stateInfo = classifyBookingState(dbRow);
+    return {
+      row: { ...mapBookingRow(dbRow), isExternal: false },
+      bucket: stateInfo.bucket,
+      isPending: stateInfo.isPending,
+      createdAtMs: dbRow.createdAt.getTime(),
+    };
+  });
+}
+
+function matchesCourierSearch(row: CourierBookingRow, search: string): boolean {
+  const needle = search.trim().toLowerCase();
+  if (!needle) return true;
+  return [
+    row.consignmentId,
+    row.trackingCode,
+    row.invoice,
+    row.recipientName,
+    row.recipientPhone,
+    row.recipientAddress,
+    row.orderId ? String(row.orderId) : "",
+    row.note ?? "",
+    row.productName ?? "",
+    row.stateLabel,
+  ].some((value) => String(value ?? "").toLowerCase().includes(needle));
+}
+
+function sortCombinedRows(
+  rows: CombinedCourierRow[],
+  sort: string,
+): CombinedCourierRow[] {
+  const sorted = [...rows];
+  switch (sort) {
+    case "oldest":
+      sorted.sort((left, right) => left.createdAtMs - right.createdAtMs);
+      break;
+    case "invoice":
+      sorted.sort((left, right) =>
+        String(left.row.invoice || "").localeCompare(String(right.row.invoice || "")),
+      );
+      break;
+    case "recipient":
+      sorted.sort((left, right) =>
+        String(left.row.recipientName || "").localeCompare(
+          String(right.row.recipientName || ""),
+        ),
+      );
+      break;
+    case "cod-high":
+      sorted.sort((left, right) => right.row.codAmount - left.row.codAmount);
+      break;
+    case "cod-low":
+      sorted.sort((left, right) => left.row.codAmount - right.row.codAmount);
+      break;
+    default:
+      sorted.sort((left, right) => right.createdAtMs - left.createdAtMs);
+  }
+  return sorted;
+}
+
+async function loadMergedCourierEntries(
+  storeId: number | null,
+  rangeBounds: CourierRangeBounds | null,
+): Promise<{ entries: CombinedCourierRow[]; liveOk: boolean }> {
+  const dbRows = await prisma.courierBooking.findMany({
+    where: buildCourierBaseWhere(storeId, rangeBounds),
+    orderBy: { createdAt: "desc" },
+  });
+  const liveResult = await loadLiveSteadfastParcels()
+    .then((entries) => ({ ok: true as const, entries }))
+    .catch(() => ({ ok: false as const, entries: [] as LiveParcelEntry[] }));
+  const includeExternal = getContextRole() === "admin";
+  const combined = liveResult.ok
+    ? combinedFromLive(liveResult.entries, dbRows, includeExternal)
+    : combinedFromDb(dbRows);
+  const entries = combined
+    .filter((entry) => inCourierRange(entry.row.createdAt, rangeBounds))
+    .sort((left, right) => right.createdAtMs - left.createdAtMs);
+  return { entries, liveOk: liveResult.ok };
+}
+
 export async function getCourierBookingsData(
   filter: CourierStateFilter = "all",
   page = 1,
   range: DashboardRangeKey = "all",
+  search = "",
+  sort = "newest",
 ): Promise<CourierBookingsPageData> {
   const { currencySymbol } = getCurrencyDisplay();
   const warnings: string[] = [];
@@ -700,58 +971,54 @@ export async function getCourierBookingsData(
   const rangeBounds = resolveCourierRangeBounds(range);
   const safePage = Number.isFinite(page) && page > 0 ? Math.floor(page) : 1;
 
-  const baseWhere = buildCourierBaseWhere(storeId, rangeBounds);
-  const filteredWhere: Prisma.CourierBookingWhereInput =
-    filter === "all" ? baseWhere : { AND: [baseWhere, buildCourierStateWhere(filter)] };
+  const [balanceResult, merged] = await Promise.all([
+    getSteadfastBalance().catch(() => {
+      warnings.push("SteadFast balance could not be loaded.");
+      return null;
+    }),
+    loadMergedCourierEntries(storeId, rangeBounds),
+  ]);
+  if (!merged.liveOk) {
+    warnings.push(
+      "Live SteadFast parcel list could not be loaded; showing ERP bookings.",
+    );
+  }
 
-  const [balanceResult, summaryRows, totalResults, pageRows] =
-    await Promise.all([
-      getSteadfastBalance().catch(() => {
-        warnings.push("SteadFast balance could not be loaded.");
-        return null;
-      }),
-      prisma.courierBooking.findMany({
-        where: baseWhere,
-        select: {
-          status: true,
-          lastStatus: true,
-          codAmount: true,
-          returnReason: true,
-          requestedAt: true,
-        },
-      }),
-      prisma.courierBooking.count({ where: filteredWhere }),
-      prisma.courierBooking.findMany({
-        where: filteredWhere,
-        orderBy: { createdAt: "desc" },
-        skip: (safePage - 1) * COURIER_PAGE_SIZE,
-        take: COURIER_PAGE_SIZE,
-      }),
-    ]);
-
+  const ranged = merged.entries;
   const states: SteadfastParcelStates = {
     in_review: { count: 0, cod_amount: 0 },
     delivery_processing: { count: 0, cod_amount: 0 },
     cod_processing: { count: 0, cod_amount: 0 },
     return_requests: { count: 0 },
   };
-  for (const row of summaryRows) {
-    const { bucket } = classifyBookingState(row);
-    const cod = Number(row.codAmount) || 0;
-    if (bucket === "return_requests") {
+  for (const entry of ranged) {
+    const cod = Math.max(0, Number(entry.row.codAmount) || 0);
+    if (entry.bucket === "return_requests") {
       states.return_requests.count += 1;
     } else if (
-      bucket === "in_review" ||
-      bucket === "delivery_processing" ||
-      bucket === "cod_processing"
+      entry.bucket === "in_review" ||
+      entry.bucket === "delivery_processing" ||
+      entry.bucket === "cod_processing"
     ) {
-      states[bucket].count += 1;
-      states[bucket].cod_amount += cod;
+      states[entry.bucket].count += 1;
+      states[entry.bucket].cod_amount += cod;
     }
   }
 
+  const searched = search.trim()
+    ? ranged.filter((entry) => matchesCourierSearch(entry.row, search))
+    : ranged;
+  const filtered = searched.filter((entry) =>
+    matchesCourierFilter(entry, filter),
+  );
+  const sorted = sortCombinedRows(filtered, sort);
+  const totalResults = sorted.length;
   const totalPages = Math.max(1, Math.ceil(totalResults / COURIER_PAGE_SIZE));
-  const bookings = await attachOrderInfo(pageRows.map(mapBookingRow));
+  const displayPage = Math.min(safePage, totalPages);
+  const pageRows = sorted
+    .slice((displayPage - 1) * COURIER_PAGE_SIZE, displayPage * COURIER_PAGE_SIZE)
+    .map((entry) => entry.row);
+  const bookings = await attachOrderInfo(pageRows);
 
   return {
     balance: balanceResult,
@@ -759,7 +1026,9 @@ export async function getCourierBookingsData(
     bookings,
     filter,
     range,
-    page: Math.min(safePage, totalPages),
+    search,
+    sort,
+    page: displayPage,
     totalPages,
     totalResults,
     currencySymbol,
@@ -851,6 +1120,8 @@ export async function linkCourierBookingByConsignment(
 export async function getCourierLabelsData(
   filter: CourierStateFilter = "all",
   range: DashboardRangeKey = "all",
+  search = "",
+  sort = "newest",
 ): Promise<{
   bookings: CourierBookingRow[];
   totalResults: number;
@@ -861,23 +1132,37 @@ export async function getCourierLabelsData(
   const warnings: string[] = [];
   const storeId = await getCurrentStoreId();
   const rangeBounds = resolveCourierRangeBounds(range);
-  const baseWhere = buildCourierBaseWhere(storeId, rangeBounds);
-  const filteredWhere: Prisma.CourierBookingWhereInput =
-    filter === "all" ? baseWhere : { AND: [baseWhere, buildCourierStateWhere(filter)] };
-
-  const dbRows = await prisma.courierBooking.findMany({
-    where: filteredWhere,
-    orderBy: { createdAt: "desc" },
-  });
-  const unbookedCount = dbRows.filter((row) => !row.consignmentId?.trim()).length;
-  const bookedRows = dbRows.filter((row) => Boolean(row.consignmentId?.trim()));
+  const merged = await loadMergedCourierEntries(storeId, rangeBounds);
+  if (!merged.liveOk) {
+    warnings.push(
+      "Live SteadFast parcel list could not be loaded; showing ERP bookings.",
+    );
+  }
+  const searched = search.trim()
+    ? merged.entries.filter((entry) => matchesCourierSearch(entry.row, search))
+    : merged.entries;
+  const filtered = searched.filter((entry) =>
+    matchesCourierFilter(entry, filter),
+  );
+  const sorted = sortCombinedRows(filtered, sort);
+  const unbookedCount = sorted.filter(
+    (entry) => !entry.row.consignmentId?.trim(),
+  ).length;
   if (unbookedCount > 0) {
     warnings.push(
       `Skipped ${unbookedCount} unbooked parcel${unbookedCount === 1 ? "" : "s"} without a consignment ID.`,
     );
   }
-  const bookings = await attachOrderInfo(bookedRows.map(mapBookingRow));
-  return { bookings, totalResults: bookings.length, currencySymbol, warnings };
+  const bookedRows = sorted.filter((entry) =>
+    Boolean(entry.row.consignmentId?.trim()),
+  );
+  const bookings = await attachOrderInfo(bookedRows.map((entry) => entry.row));
+  return {
+    bookings,
+    totalResults: bookings.length,
+    currencySymbol,
+    warnings,
+  };
 }
 
 const NON_ACTIVE_DUPLICATE_STATUSES = new Set([
