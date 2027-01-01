@@ -122,15 +122,43 @@ export async function scanParcel(input: {
   let tracking: Awaited<
     ReturnType<typeof getSteadfastTrackingStatus>
   > | null = null;
-  const lookupModes = booking
-    ? (["cid"] as const)
-    : (["cid", "tracking", "invoice"] as const);
-  for (const mode of lookupModes) {
+  if (booking?.consignmentId) {
     try {
-      tracking = await getSteadfastTrackingStatus(mode, code);
-      if (tracking) break;
+      tracking = await getSteadfastTrackingStatus("cid", booking.consignmentId);
     } catch {
-      // Fall back to the local booking / next lookup mode.
+      // Fall back to the local booking status.
+    }
+  } else if (booking) {
+    const bookingLookups: Array<{ mode: "tracking" | "invoice"; value: string }> = [
+      ...(booking.trackingCode
+        ? [{ mode: "tracking" as const, value: booking.trackingCode }]
+        : []),
+      ...(booking.invoice
+        ? [{ mode: "invoice" as const, value: booking.invoice }]
+        : []),
+    ];
+    for (const lookup of bookingLookups) {
+      try {
+        tracking = await getSteadfastTrackingStatus(lookup.mode, lookup.value);
+        if (tracking?.consignmentId) {
+          tracking = await getSteadfastTrackingStatus(
+            "cid",
+            tracking.consignmentId,
+          ).catch(() => tracking);
+        }
+        if (tracking) break;
+      } catch {
+        // Fall back to next lookup mode / local booking.
+      }
+    }
+  } else {
+    for (const mode of ["cid", "tracking", "invoice"] as const) {
+      try {
+        tracking = await getSteadfastTrackingStatus(mode, code);
+        if (tracking) break;
+      } catch {
+        // Fall back to the next lookup mode.
+      }
     }
   }
 
