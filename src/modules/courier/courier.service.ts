@@ -573,32 +573,72 @@ function inCourierRange(
 const COURIER_PAGE_SIZE = 20;
 const ACTIVE_BOOKING_STATUSES = ["booked", "linked", "pending"];
 
+type CourierBucketKey =
+  | "in_review"
+  | "delivery_processing"
+  | "cod_processing"
+  | "return_requests"
+  | "delivered"
+  | "cancelled"
+  | "hold"
+  | "exceptional";
+
+const BUCKET_LABELS: Record<CourierBucketKey, string> = {
+  in_review: "In Review",
+  delivery_processing: "Delivery Processing",
+  cod_processing: "COD Processing",
+  return_requests: "Return Requests",
+  delivered: "Delivered",
+  cancelled: "Cancelled",
+  hold: "On Hold",
+  exceptional: "Exceptional",
+};
+
+const DELIVERED_STATUSES = ["delivered"];
+const CANCELLED_STATUSES = ["cancelled"];
+const HOLD_STATUSES = ["hold"];
+const EXCEPTIONAL_STATUSES = ["exceptional"];
+const COD_PROCESSING_STATUSES = ["partial_delivered", "cod_processing"];
+const IN_REVIEW_STATUSES = ["", "in_review"];
+const RETURN_MARKER_STATUSES = ["return_requests", "return_requested"];
+
+function isApprovalPending(status: string): boolean {
+  return status.endsWith("_approval_pending");
+}
+
 function classifyBookingState(booking: {
   lastStatus: string | null;
   returnReason: string | null;
   requestedAt: Date | null;
-}): { stateKey: SteadfastParcelStateKey; isPending: boolean } {
+}): { bucket: CourierBucketKey; isPending: boolean } {
   const status = (booking.lastStatus ?? "").trim().toLowerCase();
   if (
     booking.requestedAt ||
     booking.returnReason ||
-    status === "return_requests" ||
-    status === "return_requested" ||
+    RETURN_MARKER_STATUSES.includes(status) ||
     /_return_/i.test(status)
   ) {
-    return { stateKey: "return_requests", isPending: false };
+    return { bucket: "return_requests", isPending: false };
   }
-  if (!status || status === "in_review") {
-    return { stateKey: "in_review", isPending: false };
+  if (DELIVERED_STATUSES.includes(status)) {
+    return { bucket: "delivered", isPending: false };
   }
-  if (
-    status === "delivered" ||
-    status === "partial_delivered" ||
-    status === "cod_processing"
-  ) {
-    return { stateKey: "cod_processing", isPending: false };
+  if (CANCELLED_STATUSES.includes(status)) {
+    return { bucket: "cancelled", isPending: false };
   }
-  return { stateKey: "delivery_processing", isPending: status === "pending" };
+  if (HOLD_STATUSES.includes(status)) {
+    return { bucket: "hold", isPending: false };
+  }
+  if (EXCEPTIONAL_STATUSES.includes(status)) {
+    return { bucket: "exceptional", isPending: false };
+  }
+  if (COD_PROCESSING_STATUSES.includes(status) || isApprovalPending(status)) {
+    return { bucket: "cod_processing", isPending: false };
+  }
+  if (!status || IN_REVIEW_STATUSES.includes(status)) {
+    return { bucket: "in_review", isPending: false };
+  }
+  return { bucket: "delivery_processing", isPending: status === "pending" };
 }
 
 function buildCourierStateWhere(
@@ -611,7 +651,7 @@ function buildCourierStateWhere(
       { requestedAt: { not: null } },
       { returnReason: { not: null } },
       { lastStatus: { contains: "_return_", mode: "insensitive" } },
-      { lastStatus: { in: ["return_requests", "return_requested"] } },
+      { lastStatus: { in: RETURN_MARKER_STATUSES, mode: "insensitive" } },
     ],
   };
 
@@ -619,6 +659,39 @@ function buildCourierStateWhere(
 
   const notReturn: Prisma.CourierBookingWhereInput = { NOT: returnCondition };
 
+  if (filter === "delivered") {
+    return {
+      AND: [notReturn, { lastStatus: { in: DELIVERED_STATUSES, mode: "insensitive" } }],
+    };
+  }
+  if (filter === "cancelled") {
+    return {
+      AND: [notReturn, { lastStatus: { in: CANCELLED_STATUSES, mode: "insensitive" } }],
+    };
+  }
+  if (filter === "hold") {
+    return {
+      AND: [notReturn, { lastStatus: { in: HOLD_STATUSES, mode: "insensitive" } }],
+    };
+  }
+  if (filter === "exceptional") {
+    return {
+      AND: [notReturn, { lastStatus: { in: EXCEPTIONAL_STATUSES, mode: "insensitive" } }],
+    };
+  }
+  if (filter === "cod_processing") {
+    return {
+      AND: [
+        notReturn,
+        {
+          OR: [
+            { lastStatus: { in: COD_PROCESSING_STATUSES, mode: "insensitive" } },
+            { lastStatus: { endsWith: "_approval_pending", mode: "insensitive" } },
+          ],
+        },
+      ],
+    };
+  }
   if (filter === "in_review") {
     return {
       AND: [
@@ -626,26 +699,15 @@ function buildCourierStateWhere(
         {
           OR: [
             { lastStatus: null },
-            { lastStatus: "" },
-            { lastStatus: "in_review" },
+            { lastStatus: { in: IN_REVIEW_STATUSES, mode: "insensitive" } },
           ],
         },
       ],
     };
   }
-
-  if (filter === "cod_processing") {
-    return {
-      AND: [
-        notReturn,
-        { lastStatus: { in: ["delivered", "partial_delivered", "cod_processing"] } },
-      ],
-    };
-  }
-
   if (filter === "pending") {
     return {
-      AND: [notReturn, { lastStatus: "pending" }],
+      AND: [notReturn, { lastStatus: { equals: "pending", mode: "insensitive" } }],
     };
   }
 
@@ -656,21 +718,24 @@ function buildCourierStateWhere(
       {
         lastStatus: {
           notIn: [
-            "",
-            "in_review",
-            "delivered",
-            "partial_delivered",
-            "cod_processing",
-            "return_requests",
-            "return_requested",
+            ...IN_REVIEW_STATUSES,
+            ...DELIVERED_STATUSES,
+            ...CANCELLED_STATUSES,
+            ...HOLD_STATUSES,
+            ...EXCEPTIONAL_STATUSES,
+            ...COD_PROCESSING_STATUSES,
+            ...RETURN_MARKER_STATUSES,
           ],
+          mode: "insensitive",
         },
       },
+      { NOT: { lastStatus: { endsWith: "_approval_pending", mode: "insensitive" } } },
     ],
   };
 }
 
 function mapBookingRow(booking: {
+  id: number;
   consignmentId: string | null;
   trackingCode: string | null;
   invoice: string;
@@ -687,8 +752,9 @@ function mapBookingRow(booking: {
   requestedAt: Date | null;
   createdAt: Date;
 }): CourierBookingRow {
-  const { stateKey, isPending } = classifyBookingState(booking);
+  const { bucket, isPending } = classifyBookingState(booking);
   return {
+    id: booking.id,
     consignmentId: booking.consignmentId ?? "",
     trackingCode: booking.trackingCode ?? "",
     invoice: booking.invoice ?? "",
@@ -697,8 +763,8 @@ function mapBookingRow(booking: {
     recipientPhone: booking.recipientPhone ?? "—",
     recipientAddress: booking.recipientAddress ?? "—",
     codAmount: Number(booking.codAmount) || 0,
-    status: booking.lastStatus || booking.status || stateKey,
-    stateLabel: isPending ? "Pending" : STATE_LABELS[stateKey],
+    status: booking.lastStatus || booking.status || bucket,
+    stateLabel: isPending ? "Pending" : BUCKET_LABELS[bucket],
     createdAt: booking.createdAt.toISOString(),
     ...(booking.lastStatus ? { webhookStatus: booking.lastStatus } : {}),
     note: booking.note ?? "",
@@ -776,13 +842,17 @@ export async function getCourierBookingsData(
     return_requests: { count: 0 },
   };
   for (const row of summaryRows) {
-    const { stateKey } = classifyBookingState(row);
+    const { bucket } = classifyBookingState(row);
     const cod = Number(row.codAmount) || 0;
-    if (stateKey === "return_requests") {
+    if (bucket === "return_requests") {
       states.return_requests.count += 1;
-    } else {
-      states[stateKey].count += 1;
-      states[stateKey].cod_amount += cod;
+    } else if (
+      bucket === "in_review" ||
+      bucket === "delivery_processing" ||
+      bucket === "cod_processing"
+    ) {
+      states[bucket].count += 1;
+      states[bucket].cod_amount += cod;
     }
   }
 
