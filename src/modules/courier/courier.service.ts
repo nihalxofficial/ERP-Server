@@ -30,6 +30,7 @@ import {
 } from "../../utils/order-meta";
 import { dateKeyInTimeZone, zonedDayRange } from "../../utils/timezone";
 import { recordOrderTimeline } from "../orders/orderTimeline.service";
+import { syncOrderStock } from "../products/order-stock.service";
 import type {
   CourierBookingRow,
   CourierBookingsPageData,
@@ -1764,6 +1765,25 @@ async function resendSteadfastOrderLocked(
   const booking = await createSteadfastOrder(input, {
     allowActive: Boolean(input.force),
   });
+
+  // Task 6: Rebooking a returned order with a new invoice resets returnedQty = 0
+  // and runs syncOrderStock to deduct the order quantities again.
+  if (input.orderId) {
+    await prisma.orderStockLine.updateMany({
+      where: { storeId: bookingStoreId, orderId: input.orderId },
+      data: { returnedQty: 0 },
+    });
+    const orderForStock = await getOrderById(input.orderId).catch(() => null);
+    if (orderForStock) {
+      await syncOrderStock(orderForStock, {
+        storeId: bookingStoreId,
+        actorName: actor || "System",
+        statusOverride: "processing",
+        isDispatchedOverride: false,
+        note: `Resend booking ${input.invoice} for order #${orderForStock.number ?? input.orderId}`,
+      }).catch(() => undefined);
+    }
+  }
 
   if (input.orderId && booking.consignmentId) {
     try {
