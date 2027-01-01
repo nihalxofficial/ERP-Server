@@ -301,6 +301,7 @@ export function splitTrackingStatus(raw: string): {
 export async function getSteadfastTrackingStatus(
   mode: "cid" | "invoice" | "tracking",
   query: string,
+  fallbackInvoice?: string,
 ): Promise<SteadfastTrackingResult> {
   const config = await resolveSteadfastConfig();
   const encoded = encodeURIComponent(query.trim());
@@ -340,19 +341,25 @@ export async function getSteadfastTrackingStatus(
   const invoiceForSteps =
     mode === "invoice"
       ? query.trim()
-      : String(data.invoice ?? "").trim();
+      : String(data.invoice ?? fallbackInvoice ?? "").trim();
 
   let steps: SteadfastTrackingStep[] = [];
   if (invoiceForSteps) {
     try {
       const timeline = await serverFetch<{
+        tracking?: Array<{
+          consignment_id?: string | number;
+          tracking_type?: string;
+          text?: string;
+          created_at?: string;
+        }>;
         data?: Array<{ text?: string; created_at?: string }>;
         trackings?: Array<{ text?: string; created_at?: string }>;
       }>(
         `${baseUrl(config)}/trackings_by_invoice/${encodeURIComponent(invoiceForSteps)}`,
         { headers: headers(config) },
       );
-      const list = timeline.data ?? timeline.trackings ?? [];
+      const list = timeline.tracking ?? timeline.data ?? timeline.trackings ?? [];
       steps = list.map((item) => ({
         text: item.text ?? "",
         createdAt: item.created_at ?? "",

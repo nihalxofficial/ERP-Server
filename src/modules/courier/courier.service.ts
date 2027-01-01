@@ -907,11 +907,12 @@ export async function trackParcel(
     const split = splitTrackingStatus(local.lastStatus);
     let steps: SteadfastTrackingStep[] = [];
 
-    if (mode === "invoice") {
+    const invoiceForSteps = local.invoice || (mode === "invoice" ? query : "");
+    if (invoiceForSteps) {
       try {
         const live = await getSteadfastTrackingStatus(
           "invoice",
-          local.invoice || query,
+          invoiceForSteps,
         );
         steps = live.steps;
       } catch {
