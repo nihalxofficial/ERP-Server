@@ -254,10 +254,11 @@ export async function createReceivedLog(input: {
     throw createAppError("This parcel has already been received.", 409);
   }
 
+  const currentStoreId = await getCurrentStoreId();
   const item = await prisma.$transaction(async (tx) => {
     const created = await tx.receivedLog.create({
       data: {
-        storeId: await getCurrentStoreId(),
+        storeId: currentStoreId,
         consignmentId,
         trackingCode,
         invoice,
@@ -274,6 +275,7 @@ export async function createReceivedLog(input: {
     if (returnCharge > 0) {
       await tx.expense.create({
         data: {
+          storeId: currentStoreId,
           date: new Date(),
           category: "Return",
           amount: returnCharge,
@@ -292,10 +294,11 @@ export async function createReceivedLog(input: {
     const booking = await prisma.courierBooking
       .findFirst({
         where: {
+          ...(currentStoreId ? { storeId: currentStoreId } : {}),
           OR: [
-            ...(invoice ? [{ invoice }] : []),
             ...(consignmentId ? [{ consignmentId }] : []),
             ...(trackingCode ? [{ trackingCode }] : []),
+            ...(invoice ? [{ invoice }] : []),
           ],
         },
         select: { orderId: true },
@@ -307,6 +310,7 @@ export async function createReceivedLog(input: {
   if (orderId) {
     await recordOrderTimeline({
       orderId,
+      storeId: currentStoreId,
       type: input.stockRestored ? "restock" : "received",
       actor: input.scannedBy?.trim() || "System",
       message: `Parcel scanned in${invoice ? ` (${invoice})` : ""}${
