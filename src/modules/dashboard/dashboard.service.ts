@@ -1044,13 +1044,26 @@ export async function getDashboardData(
       "return_requests",
     ];
 
+async function countActiveReturnRequests(): Promise<number> {
+  let count = 0;
+  for (let page = 1; page <= 50; page += 1) {
+    const items = await getSteadfastReturnRequests(page);
+    if (items.length === 0) break;
+    count += items.filter(
+      (item) => !["completed", "cancelled"].includes(item.status.toLowerCase()),
+    ).length;
+    if (items.length < 10) break;
+  }
+  return count;
+}
+
     const results = await Promise.allSettled([
       getSteadfastBalance(),
       getSteadfastParcelStates(),
       getSteadfastStats(range.startDate, range.endDate),
       getSteadfastStats(todayKey, todayKey),
       getSteadfastPayments(),
-      getSteadfastReturnRequests(),
+      countActiveReturnRequests(),
       ...stateKeys.map((state) => getSteadfastParcelsByState(state, 1)),
     ]);
 
@@ -1072,14 +1085,7 @@ export async function getDashboardData(
     payments =
       paymentsResult.status === "fulfilled" ? paymentsResult.value : [];
     activeReturnRequests =
-      returnsResult.status === "fulfilled"
-        ? returnsResult.value.filter(
-            (item) =>
-              !["completed", "cancelled"].includes(
-                item.status.toLowerCase(),
-              ),
-          ).length
-        : null;
+      returnsResult.status === "fulfilled" ? returnsResult.value : null;
 
     if (balanceResult.status === "rejected") {
       warnings.push(`SF balance: ${errorMessage(balanceResult.reason)}`);
