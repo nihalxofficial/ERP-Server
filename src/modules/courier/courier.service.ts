@@ -169,18 +169,27 @@ function mapParcel(
   item: SteadfastParcelItem,
   stateKey: SteadfastParcelStateKey,
 ): CourierBookingRow {
+  const parcel =
+    stateKey === "return_requests" && item.consignment
+      ? item.consignment
+      : item;
   return {
-    consignmentId: String(item.consignment_id ?? ""),
-    trackingCode: item.tracking_code ?? "",
-    invoice: item.invoice ?? "",
+    consignmentId: String(parcel.consignment_id ?? ""),
+    trackingCode: parcel.tracking_code ?? "",
+    invoice: parcel.invoice ?? "",
     orderId: null,
-    recipientName: item.recipient_name ?? "—",
-    recipientPhone: item.recipient_phone ?? "—",
-    recipientAddress: item.recipient_address ?? "—",
-    codAmount: Number(item.cod_amount) || 0,
-    status: item.delivery_status || item.status || stateKey,
+    recipientName: parcel.recipient_name ?? "—",
+    recipientPhone: parcel.recipient_phone ?? "—",
+    recipientAddress: parcel.recipient_address ?? "—",
+    codAmount: Number(parcel.cod_amount) || 0,
+    status: parcel.delivery_status || parcel.status || stateKey,
     stateLabel: STATE_LABELS[stateKey],
-    createdAt: item.created_at ?? "",
+    createdAt: parcel.created_at ?? item.requested_at ?? "",
+    ...(item.reason ? { returnReason: String(item.reason).trim() } : {}),
+    ...(item.note ? { returnNote: String(item.note).trim() } : {}),
+    ...(item.requested_at
+      ? { requestedAt: String(item.requested_at).trim() }
+      : {}),
     productName: "",
     size: "",
   };

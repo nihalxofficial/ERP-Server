@@ -119,6 +119,12 @@ export interface SteadfastParcelItem {
   status?: string;
   created_at?: string;
   updated_at?: string;
+  request_id?: number | string;
+  reason_id?: number | string;
+  reason?: string;
+  note?: string;
+  requested_at?: string;
+  consignment?: SteadfastParcelItem;
 }
 
 export interface SteadfastParcelList {
@@ -189,6 +195,9 @@ export interface CourierBookingRow {
   createdAt: string;
   webhookStatus?: string;
   note?: string;
+  returnReason?: string;
+  returnNote?: string;
+  requestedAt?: string;
   productName: string;
   size: string;
 }

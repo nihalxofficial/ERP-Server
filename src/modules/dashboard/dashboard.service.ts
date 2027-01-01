@@ -696,21 +696,28 @@ function buildLatestParcels(
 
   for (const list of lists) {
     for (const item of list.items) {
+      const parcel =
+        list.state === "return_requests" && item.consignment
+          ? item.consignment
+          : item;
       const consignmentId =
-        item.consignment_id !== undefined ? String(item.consignment_id) : "";
-      const invoice = item.invoice ?? "";
+        parcel.consignment_id !== undefined
+          ? String(parcel.consignment_id)
+          : "";
+      const invoice = parcel.invoice ?? "";
       const status = (
-        item.delivery_status ||
-        item.status ||
+        parcel.delivery_status ||
+        parcel.status ||
         list.state
       ).toLowerCase();
-      const createdAt = item.updated_at || item.created_at || "";
+      const createdAt =
+        parcel.updated_at || parcel.created_at || item.requested_at || "";
 
       mapped.push({
         consignmentId: consignmentId || "—",
         invoice: invoice || "—",
-        recipientName: item.recipient_name?.trim() || "—",
-        codAmount: toNumber(item.cod_amount) ?? 0,
+        recipientName: parcel.recipient_name?.trim() || "—",
+        codAmount: toNumber(parcel.cod_amount) ?? 0,
         status,
         createdAt,
         createdAtLabel: formatParcelDate(createdAt, timeZone),
