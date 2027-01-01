@@ -1044,11 +1044,19 @@ interface CombinedCourierRow {
 function liveStateBucket(
   state: SteadfastParcelStateKey,
   status: string,
+  webhookStatus?: string,
 ): { bucket: CourierBucketKey; isPending: boolean } {
   if (state === "return_requests") return { bucket: "return_requests", isPending: false };
+  const normalized = status.trim().toLowerCase();
+  const webhook = (webhookStatus ?? "").trim().toLowerCase();
+  if (normalized === "exceptional" || webhook === "exceptional") {
+    return { bucket: "exceptional", isPending: false };
+  }
+  if (normalized === "hold" || webhook === "hold") {
+    return { bucket: "hold", isPending: false };
+  }
   if (state === "cod_processing") return { bucket: "cod_processing", isPending: false };
   if (state === "in_review") return { bucket: "in_review", isPending: false };
-  const normalized = status.trim().toLowerCase();
   return {
     bucket: "delivery_processing",
     isPending: !normalized || normalized === "pending",
@@ -1131,7 +1139,7 @@ function combinedFromLive(
       ...(dbRow?.returnNote ? { returnNote: dbRow.returnNote } : {}),
       ...(dbRow?.requestedAt ? { requestedAt: dbRow.requestedAt.toISOString() } : {}),
     };
-    const stateInfo = liveStateBucket(state, row.status);
+    const stateInfo = liveStateBucket(state, row.status, row.webhookStatus);
     combined.push({
       row,
       bucket: stateInfo.bucket,
