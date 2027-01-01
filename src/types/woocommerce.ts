@@ -301,6 +301,8 @@ export interface ProductBulkStockInput {
   ids: number[];
   action: "set" | "add" | "subtract";
   quantity: number;
+  size?: string;
+  note?: string;
 }
 
 type CustomerFilterKey = "all" | "repeat" | "cancelled" | "single";
@@ -404,9 +406,10 @@ export interface ProductBulkStatusResult {
 }
 
 export interface ProductStockAdjustmentInput {
-  direction: "in" | "out";
+  direction: "in" | "out" | "set";
   quantity: number;
   variationId?: number;
+  size?: string;
   note?: string;
 }
 

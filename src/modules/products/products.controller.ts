@@ -31,7 +31,9 @@ export const createProduct = asyncHandler(async (req, res) => {
 });
 
 export const bulkStock = asyncHandler(async (req, res) => {
-  const data = await productsService.bulkUpdateProductStock(req.body);
+  const actor = (req as import("../../middlewares/auth").AuthenticatedRequest)
+    .user;
+  const data = await productsService.bulkUpdateProductStock(req.body, actor);
   success(res, data);
 });
 

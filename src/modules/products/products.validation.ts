@@ -97,8 +97,10 @@ export const updateProductBodySchema = z.object({
 });
 
 export const stockAdjustmentBodySchema = z.object({
-  direction: z.enum(["in", "out"]),
-  quantity: z.coerce.number().int().positive("Quantity must be positive."),
+  direction: z.enum(["in", "out", "set"]),
+  quantity: z.coerce.number().int().min(0, "Quantity must be 0 or more."),
+  size: z.string().trim().max(50).optional(),
+  note: z.string().trim().max(500).optional(),
 });
 
 export const bulkStockBodySchema = z.object({
@@ -108,6 +110,8 @@ export const bulkStockBodySchema = z.object({
     .max(50, "Select at most 50 products."),
   action: z.enum(["set", "add", "subtract"]),
   quantity: z.coerce.number().int().min(0, "Quantity must be 0 or more."),
+  size: z.string().trim().max(50).optional(),
+  note: z.string().trim().max(500).optional(),
 });
 
 export const bulkStatusBodySchema = z.object({

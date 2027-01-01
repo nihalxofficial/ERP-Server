@@ -522,11 +522,17 @@ async function buildStockHealth(products: WooProduct[]): Promise<StockHealth> {
   );
 
   for (const product of products) {
-    const stock = stockMap.get(product.id)?.stock ?? 10;
-    if (stock <= 0) {
-      outOfStock += 1;
-    } else if (stock <= 2) {
-      lowStock += 1;
+    const meta = stockMap.get(product.id);
+    if (meta && meta.isSized && meta.sizes.length > 0) {
+      // Count size-wise rows (the "" row of a sized product is excluded).
+      for (const sizeRow of meta.sizes) {
+        if (sizeRow.stock <= 0) outOfStock += 1;
+        else if (sizeRow.stock <= 2) lowStock += 1;
+      }
+    } else {
+      const stock = meta?.stock ?? 10;
+      if (stock <= 0) outOfStock += 1;
+      else if (stock <= 2) lowStock += 1;
     }
   }
 
