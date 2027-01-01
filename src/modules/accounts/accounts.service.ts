@@ -18,7 +18,6 @@ import type {
   AccountsPayout,
   AccountsRangeKey,
   ProductProfitRow,
-  SteadfastPaymentItem,
   WooOrder,
   WooProduct,
 } from "../../types";
@@ -154,22 +153,6 @@ async function loadOrders(
   return { orders, truncated, failedPages };
 }
 
-function mapPayouts(
-  payments: SteadfastPaymentItem[],
-  timeZone: string,
-): AccountsPayout[] {
-  return payments.map((payment, index) => {
-    const date = payment.paid_at || payment.created_at || payment.date || "";
-    return {
-      id: String(payment.payment_id ?? payment.id ?? `payout-${index + 1}`),
-      amount: toNumber(payment.amount ?? payment.paid_amount),
-      method: payment.method || payment.payment_method || "—",
-      parcels: payment.parcel_count ?? payment.parcels_count ?? null,
-      dateLabel: date ? formatDate(date, timeZone) : "—",
-    };
-  });
-}
-
 export async function syncPayoutDetailAndParcels(paymentId: string) {
   const detail = await getSteadfastPaymentDetail(paymentId);
   const cids = Array.from(
@@ -256,17 +239,108 @@ export async function syncPayoutDetailAndParcels(paymentId: string) {
 
 export async function getPaymentDetail(
   paymentId: string,
+  options: { isAdmin?: boolean } = {},
 ): Promise<AccountsPaymentDetail> {
   const timeZone = getStoreTimeZone();
+  const storeId = await getCurrentStoreId();
+  const storeRow = storeId
+    ? await prisma.store
+        .findUnique({ where: { id: storeId }, select: { name: true } })
+        .catch(() => null)
+    : null;
+  const storeName = storeRow?.name || (storeId ? `Store #${storeId}` : "");
+
+  // Ensure payment detail is saved once (never refetch already-synced paid payouts).
+  let payoutRow = await prisma.payoutSync.findUnique({
+    where: { paymentId: paymentId.trim() },
+  });
+  const alreadySyncedPaid =
+    Boolean(payoutRow?.detailSyncedAt) &&
+    String(payoutRow?.status ?? "").toLowerCase() === "paid";
+
+  if (!alreadySyncedPaid && !payoutRow?.detailSyncedAt) {
+    try {
+      await syncPayoutDetailAndParcels(paymentId.trim());
+      payoutRow = await prisma.payoutSync.findUnique({
+        where: { paymentId: paymentId.trim() },
+      });
+    } catch {
+      // Fall back to direct detail read below if DB sync fails.
+    }
+  }
+
+  if (payoutRow?.detailSyncedAt) {
+    const storeParcels = await prisma.payoutParcel.findMany({
+      where: {
+        paymentId: payoutRow.paymentId,
+        ...(storeId ? { storeId } : {}),
+      },
+      orderBy: [{ parcelCreatedAt: "desc" }, { id: "asc" }],
+    });
+    const storeCodPaisa = storeParcels.reduce(
+      (sum, p) => sum + p.codAmountPaisa,
+      0,
+    );
+    return {
+      id: payoutRow.paymentId,
+      storeId,
+      storeName,
+      amount: fromPaisa(payoutRow.amountPaisa),
+      dueBills: fromPaisa(payoutRow.dueBillsPaisa),
+      paidBills: fromPaisa(payoutRow.paidBillsPaisa),
+      charges: fromPaisa(payoutRow.chargesPaisa),
+      netTotal: fromPaisa(payoutRow.netTotalPaisa),
+      storeCod: fromPaisa(storeCodPaisa),
+      storeParcelCount: storeParcels.length,
+      method: payoutRow.method || "—",
+      status: payoutRow.status || "—",
+      dateLabel: payoutRow.paidAt
+        ? formatDate(payoutRow.paidAt.toISOString(), timeZone)
+        : "—",
+      parcels: storeParcels.map((p) => ({
+        consignmentId: p.consignmentId,
+        invoice: p.invoice,
+        trackingCode: p.trackingCode ?? "",
+        amount: fromPaisa(p.codAmountPaisa),
+        status: p.status || "—",
+      })),
+    };
+  }
+
+  // Fallback for brand-new unsynced payout: map parcels strictly by storeId.
   const detail = await getSteadfastPaymentDetail(paymentId);
+  const cids = detail.parcels.map((p) => p.consignmentId.trim()).filter(Boolean);
+  const owned = storeId && cids.length
+    ? await prisma.courierBooking.findMany({
+        where: { storeId, consignmentId: { in: cids } },
+        select: { consignmentId: true },
+      })
+    : [];
+  const ownedSet = new Set(
+    owned.map((b) => (b.consignmentId ?? "").trim()).filter(Boolean),
+  );
+  const filteredParcels = storeId
+    ? detail.parcels.filter((p) => ownedSet.has(p.consignmentId.trim()))
+    : options.isAdmin
+      ? detail.parcels
+      : [];
+  const storeCod = filteredParcels.reduce((sum, p) => sum + p.amount, 0);
 
   return {
     id: detail.paymentId,
+    storeId,
+    storeName,
     amount: detail.amount,
+    dueBills: detail.dueBills,
+    paidBills: detail.paidBills,
+    charges: detail.charges,
+    netTotal: detail.netTotal,
+    storeCod,
+    storeParcelCount: filteredParcels.length,
     method: detail.method || "—",
     status: detail.status || "—",
     dateLabel: detail.paidAt ? formatDate(detail.paidAt, timeZone) : "—",
-    parcels: detail.parcels,
+    parcels: filteredParcels,
   };
 }
 
@@ -414,9 +488,17 @@ function refundSplit(order: {
 export async function getAccountsData(
   rangeKey: AccountsRangeKey = "30days",
   paymentsPage = 1,
+  options: { isAdmin?: boolean } = {},
 ): Promise<AccountsData> {
+  const isAdmin = Boolean(options.isAdmin);
   const { currencySymbol } = getCurrencyDisplay();
   const storeId = await getCurrentStoreId();
+  const storeRow = storeId
+    ? await prisma.store
+        .findUnique({ where: { id: storeId }, select: { name: true } })
+        .catch(() => null)
+    : null;
+  const storeName = storeRow?.name || (storeId ? `Store #${storeId}` : "");
   const timeZone = getStoreTimeZone();
   const todayKey = dateKeyInTimeZone(timeZone);
   const range = resolveRange(rangeKey, todayKey);
@@ -431,15 +513,13 @@ export async function getAccountsData(
     ordersResult,
     productsResult,
     balanceResult,
-    paymentsResult,
     summaryResult,
     dbCostsResult,
     expensesResult,
   ] = await Promise.allSettled([
     loadOrders(range.startDate, range.endDate),
     getProducts(10),
-    getSteadfastBalance(),
-    getSteadfastPayments(paymentsPage),
+    isAdmin ? getSteadfastBalance() : Promise.resolve(null),
     getStoreCourierSummary({
       storeId,
       startDate: range.startDate,
@@ -466,11 +546,8 @@ export async function getAccountsData(
   if (productsResult.status === "rejected") {
     warnings.push("WooCommerce product costs could not be loaded.");
   }
-  if (balanceResult.status === "rejected") {
+  if (isAdmin && balanceResult.status === "rejected") {
     warnings.push("SteadFast balance could not be loaded.");
-  }
-  if (paymentsResult.status === "rejected") {
-    warnings.push("SteadFast payouts could not be loaded.");
   }
   if (summaryResult.status === "rejected") {
     warnings.push("Store courier summary could not be loaded.");
@@ -504,9 +581,7 @@ export async function getAccountsData(
     );
   }
   const balance =
-    balanceResult.status === "fulfilled" ? balanceResult.value : null;
-  const payments =
-    paymentsResult.status === "fulfilled" ? paymentsResult.value : [];
+    isAdmin && balanceResult.status === "fulfilled" ? balanceResult.value : null;
   const summary =
     summaryResult.status === "fulfilled" ? summaryResult.value : null;
   const dbCosts = new Map<number, number>();
@@ -715,58 +790,107 @@ export async function getAccountsData(
   const grossProfit = costedRevenue - cogs;
   const coverage = productRevenue > 0 ? costedRevenue / productRevenue : 0;
   const codInTransit = summary ? summary.codInTransit : 0;
-  const payouts = mapPayouts(
-    payments.filter((payment) =>
-      inRange(
-        String(payment.paid_at ?? payment.created_at ?? payment.date ?? "").slice(
-          0,
-          10,
-        ),
-      ),
-    ),
-    timeZone,
-  );
 
   const notes = [
     "Revenue is delivered (completed) order total in range — COD/wallet, including delivery charge — minus refunds.",
     "Product revenue, COGS and the monthly graph use the same delivered-in-range orders; product revenue sums line items, so it excludes the delivery charge.",
-    "Profit is cash-basis over the same range: SteadFast payouts received + wallet money received − refunds given − delivered product cost − other expenses. Couriers/COD fees are already inside the net payout.",
-    "Returned orders exclude product cost; the return charge is already inside the net payout.",
-    "Receivable is the current SteadFast balance owed to you (net of courier charges), not profit.",
+    "Operating profit is store-scoped accrual: delivered revenue (net refunds) − delivered product cost − other expenses.",
+    "Payouts received and parcel counts on Settlements are mapped per store via PayoutParcel consignment IDs.",
+    "SteadFast balance is account-wide (admin only); payout charges are payment-level only (never estimated per parcel).",
   ];
+
+  // Store-scoped payouts strictly from PayoutSync + PayoutParcel, paginated AFTER store filtering.
+  const payoutDateWhere =
+    range.key === "all"
+      ? {}
+      : {
+          paidAt: {
+            gte: zonedDayRange(range.startDate, timeZone).start,
+            lte: zonedDayRange(range.endDate, timeZone).end,
+          },
+        };
 
   const payoutRows = await prisma.payoutSync
     .findMany({
       where: {
-        paidAt: {
-          gte: zonedDayRange(range.startDate).start,
-          lte: zonedDayRange(range.endDate).end,
+        ...payoutDateWhere,
+        ...(storeId
+          ? {
+              parcels: {
+                some: { storeId },
+              },
+            }
+          : {}),
+      },
+      include: {
+        parcels: {
+          select: { storeId: true, codAmountPaisa: true },
         },
       },
+      orderBy: [{ paidAt: "desc" }, { id: "desc" }],
     })
     .catch(() => {
-      warnings.push("Synced payouts could not be loaded; profit may be incomplete.");
+      warnings.push("Synced payouts could not be loaded; payouts may be incomplete.");
       return [];
     });
-  const payoutReceivedPaisa = payoutRows.reduce(
-    (sum, row) => sum + row.amountPaisa,
-    0,
+
+  const mappedPayouts: AccountsPayout[] = payoutRows.map((row) => {
+    const storeRows = storeId
+      ? row.parcels.filter((p) => p.storeId === storeId)
+      : row.parcels;
+    const storeCodPaisa = storeRows.reduce((sum, p) => sum + p.codAmountPaisa, 0);
+    const unmatched = isAdmin
+      ? row.parcels.filter((p) => p.storeId === null).length
+      : undefined;
+    return {
+      id: row.paymentId,
+      amount: fromPaisa(row.amountPaisa),
+      method: row.method || "—",
+      parcels: row.parcelCount || row.parcels.length || null,
+      storeParcels: storeRows.length,
+      storeCod: fromPaisa(storeCodPaisa),
+      ...(isAdmin ? { unmatchedParcels: unmatched } : {}),
+      charges: fromPaisa(row.chargesPaisa),
+      netTotal: fromPaisa(row.netTotalPaisa),
+      dateLabel: row.paidAt
+        ? formatDate(row.paidAt.toISOString(), timeZone)
+        : "—",
+    };
+  });
+
+  const PAYOUT_PAGE_SIZE = 10;
+  const safePage = Math.max(1, paymentsPage);
+  const payoutsCount = mappedPayouts.length;
+  const payoutsTotalPages = Math.max(
+    1,
+    Math.ceil(payoutsCount / PAYOUT_PAGE_SIZE),
   );
-  const payoutsTotal = fromPaisa(payoutReceivedPaisa);
+  const clampedPage = Math.min(safePage, payoutsTotalPages);
+  const payouts = mappedPayouts.slice(
+    (clampedPage - 1) * PAYOUT_PAGE_SIZE,
+    clampedPage * PAYOUT_PAGE_SIZE,
+  );
+
+  // Per-store payouts received = sum of this store's mapped COD inside settled payouts in range.
+  const storePayoutReceivedPaisa = payoutRows.reduce((sum, row) => {
+    const storeRows = storeId
+      ? row.parcels.filter((p) => p.storeId === storeId)
+      : row.parcels;
+    return sum + storeRows.reduce((s, p) => s + p.codAmountPaisa, 0);
+  }, 0);
+  const payoutsTotal = fromPaisa(storePayoutReceivedPaisa);
   const otherExpensesPaisa = toPaisa(Math.max(0, expensesTotal - returnCharges));
-  // Store-pure operating profit (accrual). Shared SteadFast payouts and courier
-  // fees are intentionally excluded; they are shown as "All stores".
   const operatingProfitPaisa =
     deliveredRevenuePaisa - deliveredCostPaisa - otherExpensesPaisa;
-  // Receivable is what SteadFast currently owes (get_balance, already net of
-  // courier charges), not delivered COD minus net payout, which would count
-  // the courier charge itself as money still due.
   const receivablePaisa =
-    balance !== null
+    isAdmin && balance !== null
       ? toPaisa(Math.max(0, balance))
-      : Math.max(0, deliveredCodPaisa - payoutReceivedPaisa);
+      : Math.max(0, deliveredCodPaisa - storePayoutReceivedPaisa);
 
   return {
+    storeId,
+    storeName,
+    lastSyncedAt: summary?.lastSyncedAt ?? null,
     currencySymbol,
     range: {
       key: range.key,
@@ -783,7 +907,7 @@ export async function getAccountsData(
     grossProfit,
     expensesTotal,
     returnCharges,
-    payoutReceived: fromPaisa(payoutReceivedPaisa),
+    payoutReceived: payoutsTotal,
     receivable: fromPaisa(receivablePaisa),
     netProfit: fromPaisa(operatingProfitPaisa),
     coverage,
@@ -794,6 +918,10 @@ export async function getAccountsData(
     codInTransit,
     payouts,
     payoutsTotal,
+    payoutsCount,
+    payoutsPage: clampedPage,
+    payoutsTotalPages,
+    payoutsTotalAmount: payoutsTotal,
     ordersScanned: orderData.orders.length,
     ordersTruncated: orderData.truncated,
     warnings,
