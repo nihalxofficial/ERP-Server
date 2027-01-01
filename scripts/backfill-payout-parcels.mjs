@@ -6,6 +6,8 @@
  *   node scripts/backfill-payout-parcels.mjs --dry-run   (default)
  *   node scripts/backfill-payout-parcels.mjs --apply
  */
+import { createRequire } from "node:module";
+const require = createRequire(import.meta.url);
 require("dotenv/config");
 const { prisma } = require("../dist/prisma");
 const { getSteadfastPayments } = require("../dist/utils/steadfast");
