@@ -166,7 +166,10 @@ export async function getSteadfastPayments(
   page = 1,
 ): Promise<SteadfastPaymentItem[]> {
   const config = await resolveSteadfastConfig();
-  const query = new URLSearchParams({ page: String(page) });
+  const query = new URLSearchParams({
+    page: String(page),
+    sort: "desc",
+  });
   const data = await serverFetch<{
     status: number;
     payments: SteadfastPaymentItem[];
