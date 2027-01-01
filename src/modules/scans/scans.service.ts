@@ -5,6 +5,11 @@ import { getOrderById } from "../../utils/woocommerce";
 import { restoreProductStocks } from "../products/products.service";
 import { recordOrderTimeline } from "../orders/orderTimeline.service";
 import { getCurrentStoreId } from "../stores/stores.service";
+import {
+  resolveScanBooking,
+  type ScanLookupFailure,
+  type ScanLookupField,
+} from "./scan-code";
 import type { DashboardRangeKey } from "../../types";
 
 const DHAKA = "+06:00";
@@ -83,14 +88,49 @@ async function releaseScanClaim(scanId: number): Promise<void> {
     .catch(() => undefined);
 }
 
+async function logScanLookupFailure(params: {
+  storeId: number | null;
+  rawCode: string;
+  normalizedCode: string;
+  reason: string;
+  message: string;
+  actor: string;
+  failures: ScanLookupFailure[];
+}) {
+  const payload = {
+    storeId: params.storeId,
+    rawCode: params.rawCode,
+    normalizedCode: params.normalizedCode,
+    reason: params.reason,
+    message: params.message,
+    failingLookups: params.failures.map(({ step, query, error }) => ({
+      step,
+      query,
+      error,
+    })),
+  };
+  console.warn("[scan] lookup failed", JSON.stringify(payload));
+  await prisma.activityLog
+    .create({
+      data: {
+        storeId: params.storeId,
+        actor: params.actor,
+        action: "Scan lookup failed",
+        entity: "courier",
+        entityId: params.normalizedCode || params.rawCode.trim().slice(0, 100),
+        meta: payload,
+      },
+    })
+    .catch(() => undefined);
+}
+
 export async function scanParcel(input: {
   code: string;
   scannedBy?: string;
   device?: string;
 }): Promise<ScanResult> {
-  const code = input.code.trim();
-  if (!code) throw createAppError("Scan a barcode first.", 422);
-
+  const rawCode = String(input.code ?? "");
+  const scannedBy = input.scannedBy?.trim() || "System";
   const contextStoreId = await getCurrentStoreId();
   const claimFields = {
     id: true,
@@ -102,128 +142,61 @@ export async function scanParcel(input: {
     lastStatus: true,
   } as const;
 
-  let booking = await prisma.courierBooking
-    .findFirst({
-      where: {
-        ...(contextStoreId ? { storeId: contextStoreId } : {}),
-        OR: [
-          { consignmentId: code },
-          { trackingCode: code },
-          { invoice: code },
-        ],
-      },
-      orderBy: { updatedAt: "desc" },
-      select: claimFields,
-    })
-    .catch(() => null);
+  const findLocal = async (
+    field: ScanLookupField,
+    value: string,
+    scope: "current" | "other",
+  ) => {
+    const storeWhere =
+      scope === "other"
+        ? contextStoreId
+          ? { storeId: { not: contextStoreId } }
+          : { id: -1 }
+        : contextStoreId
+          ? { storeId: contextStoreId }
+          : {};
+    const fieldWhere =
+      field === "consignmentId"
+        ? { consignmentId: { equals: value, mode: "insensitive" as const } }
+        : field === "trackingCode"
+          ? { trackingCode: { equals: value, mode: "insensitive" as const } }
+          : { invoice: { equals: value, mode: "insensitive" as const } };
+    return prisma.courierBooking
+      .findFirst({
+        where: { ...storeWhere, ...fieldWhere },
+        orderBy: { updatedAt: "desc" },
+        select: claimFields,
+      })
+      .catch(() => null);
+  };
 
-  // SteadFast status is optional: an in-review parcel with a pending return
-  // request may not resolve there yet, but the ERP booking still identifies it.
-  let tracking: Awaited<
-    ReturnType<typeof getSteadfastTrackingStatus>
-  > | null = null;
-  if (booking?.consignmentId) {
-    try {
-      tracking = await getSteadfastTrackingStatus("cid", booking.consignmentId);
-    } catch {
-      // Fall back to the local booking status.
+  const resolved = await resolveScanBooking({
+    rawCode,
+    storeId: contextStoreId,
+    findLocal,
+    lookupRemote: (mode, value) => getSteadfastTrackingStatus(mode, value),
+  });
+
+  if (!resolved.ok) {
+    if (resolved.reason !== "empty") {
+      await logScanLookupFailure({
+        storeId: contextStoreId,
+        rawCode,
+        normalizedCode: resolved.normalizedCode,
+        reason: resolved.reason,
+        message: resolved.message,
+        actor: scannedBy,
+        failures: resolved.failures,
+      });
     }
-  } else if (booking) {
-    const bookingLookups: Array<{ mode: "tracking" | "invoice"; value: string }> = [
-      ...(booking.trackingCode
-        ? [{ mode: "tracking" as const, value: booking.trackingCode }]
-        : []),
-      ...(booking.invoice
-        ? [{ mode: "invoice" as const, value: booking.invoice }]
-        : []),
-    ];
-    for (const lookup of bookingLookups) {
-      try {
-        tracking = await getSteadfastTrackingStatus(lookup.mode, lookup.value);
-        if (tracking?.consignmentId) {
-          tracking = await getSteadfastTrackingStatus(
-            "cid",
-            tracking.consignmentId,
-          ).catch(() => tracking);
-        }
-        if (tracking) break;
-      } catch {
-        // Fall back to next lookup mode / local booking.
-      }
-    }
-  } else {
-    for (const mode of ["cid", "tracking", "invoice"] as const) {
-      try {
-        tracking = await getSteadfastTrackingStatus(mode, code);
-        if (tracking) break;
-      } catch {
-        // Fall back to the next lookup mode.
-      }
-    }
+    throw createAppError(resolved.message, resolved.status);
   }
 
-  if (!booking && tracking) {
-    const trackingKeys = Array.from(
-      new Set(
-        [tracking.consignmentId, tracking.trackingCode, tracking.invoice]
-          .map((value) => String(value ?? "").trim())
-          .filter((value) => value && value !== code),
-      ),
-    );
-    if (trackingKeys.length > 0) {
-      booking = await prisma.courierBooking
-        .findFirst({
-          where: {
-            ...(contextStoreId ? { storeId: contextStoreId } : {}),
-            OR: trackingKeys.flatMap((value) => [
-              { consignmentId: value },
-              { trackingCode: value },
-              { invoice: value },
-            ]),
-          },
-          orderBy: { updatedAt: "desc" },
-          select: claimFields,
-        })
-        .catch(() => null);
-    }
-  }
-
-  if (!booking) {
-    const otherStore = contextStoreId
-      ? await prisma.courierBooking
-          .findFirst({
-            where: {
-              storeId: { not: contextStoreId },
-              OR: [
-                { consignmentId: code },
-                { trackingCode: code },
-                { invoice: code },
-              ],
-            },
-            select: { storeId: true },
-          })
-          .catch(() => null)
-      : null;
-
-    if (otherStore?.storeId) {
-      throw createAppError(
-        `This parcel belongs to another store (#${otherStore.storeId}). Switch to that store and scan again.`,
-        409,
-      );
-    }
-    if (!tracking) {
-      throw createAppError("No parcel found for this barcode.", 404);
-    }
-    throw createAppError("No ERP order is linked to this parcel.", 404);
-  }
-
+  const { booking, tracking } = resolved;
   const consignmentId = (booking.consignmentId || tracking?.consignmentId || "").trim();
   const trackingCode = (booking.trackingCode || tracking?.trackingCode || "").trim();
   const invoice = (booking.invoice || tracking?.invoice || "").trim();
-  const orderId = booking.orderId;
-  if (!orderId) {
-    throw createAppError("No ERP order is linked to this parcel.", 404);
-  }
+  const orderId = booking.orderId!;
 
   const returnStatus = tracking?.returnStatus || "";
   const parcelStatus =
@@ -260,7 +233,6 @@ export async function scanParcel(input: {
     }))
     .filter((line) => line.quantity > 0);
 
-  const scannedBy = input.scannedBy?.trim() || "System";
   const device = input.device?.trim() || "Manual";
   const storeId = contextStoreId ?? booking.storeId ?? null;
   const dedupeKey = `${storeId ?? 0}:${
