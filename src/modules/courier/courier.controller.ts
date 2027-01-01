@@ -66,6 +66,19 @@ export const createPickup = asyncHandler(async (req, res) => {
   success(res, data, 201);
 });
 
+export const linkBooking = asyncHandler(async (req, res) => {
+  const user = (req as import("../../middlewares/auth").AuthenticatedRequest)
+    .user;
+  const bookingId = Number(req.params.id);
+  const consignmentId = String(req.body?.consignmentId ?? "").trim();
+  const data = await courierService.linkCourierBookingByConsignment(
+    bookingId,
+    consignmentId,
+    user?.name,
+  );
+  success(res, data);
+});
+
 export const bookParcel = asyncHandler(async (req, res) => {
   const body = req.body as
     | { items: SteadfastCreateOrderInput[] }

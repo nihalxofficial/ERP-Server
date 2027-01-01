@@ -13,6 +13,7 @@ export const courierBookingsQuerySchema = z.object({
       "cancelled",
       "hold",
       "exceptional",
+      "manual_link",
     ])
     .optional()
     .default("all"),
@@ -26,6 +27,10 @@ export const courierBookingsQuerySchema = z.object({
 export const courierTrackQuerySchema = z.object({
   mode: z.enum(["cid", "invoice", "tracking"]).optional().default("cid"),
   q: z.string().trim().min(1, "Tracking query is required."),
+});
+
+export const courierLinkBodySchema = z.object({
+  consignmentId: z.string().trim().min(1, "Consignment ID is required."),
 });
 
 export const courierReturnsQuerySchema = z.object({

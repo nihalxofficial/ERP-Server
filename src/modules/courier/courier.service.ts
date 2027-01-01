@@ -573,7 +573,7 @@ function inCourierRange(
 }
 
 const COURIER_PAGE_SIZE = 20;
-const ACTIVE_BOOKING_STATUSES = ["booked", "linked", "pending"];
+const ACTIVE_BOOKING_STATUSES = ["booked", "linked", "pending", "manual_link"];
 
 type CourierBucketKey =
   | "in_review"
@@ -583,7 +583,8 @@ type CourierBucketKey =
   | "delivered"
   | "cancelled"
   | "hold"
-  | "exceptional";
+  | "exceptional"
+  | "manual_link";
 
 const BUCKET_LABELS: Record<CourierBucketKey, string> = {
   in_review: "In Review",
@@ -594,6 +595,7 @@ const BUCKET_LABELS: Record<CourierBucketKey, string> = {
   cancelled: "Cancelled",
   hold: "On Hold",
   exceptional: "Exceptional",
+  manual_link: "Manual Link",
 };
 
 const DELIVERED_STATUSES = ["delivered"];
@@ -619,10 +621,14 @@ function isResolvedReturnStatus(status: string): boolean {
 }
 
 function classifyBookingState(booking: {
+  status?: string;
   lastStatus: string | null;
   returnReason: string | null;
   requestedAt: Date | null;
 }): { bucket: CourierBucketKey; isPending: boolean } {
+  if (booking.status === "manual_link") {
+    return { bucket: "manual_link", isPending: false };
+  }
   const status = (booking.lastStatus ?? "").trim().toLowerCase();
   if (
     !isResolvedReturnStatus(status) &&
@@ -658,9 +664,14 @@ function buildCourierStateWhere(
   filter: CourierStateFilter,
 ): Prisma.CourierBookingWhereInput {
   if (filter === "all") return {};
+  if (filter === "manual_link") return { status: "manual_link" };
 
+  const notManualLink: Prisma.CourierBookingWhereInput = {
+    NOT: { status: "manual_link" },
+  };
   const returnCondition: Prisma.CourierBookingWhereInput = {
     AND: [
+      notManualLink,
       {
         OR: [
           { requestedAt: { not: null } },
@@ -682,7 +693,9 @@ function buildCourierStateWhere(
 
   if (filter === "return_requests") return returnCondition;
 
-  const notReturn: Prisma.CourierBookingWhereInput = { NOT: returnCondition };
+  const notReturn: Prisma.CourierBookingWhereInput = {
+    AND: [notManualLink, { NOT: returnCondition }],
+  };
 
   if (filter === "delivered") {
     return {
@@ -845,6 +858,7 @@ export async function getCourierBookingsData(
       prisma.courierBooking.findMany({
         where: baseWhere,
         select: {
+          status: true,
           lastStatus: true,
           codAmount: true,
           returnReason: true,
@@ -900,6 +914,85 @@ export async function getCourierBookingsData(
 
 // All parcels matching the courier page filter from our CourierBooking DB
 // (same store, date range, and state filter as the table and stat cards).
+export async function linkCourierBookingByConsignment(
+  bookingId: number,
+  consignmentId: string,
+  actor?: string,
+) {
+  if (!Number.isInteger(bookingId) || bookingId <= 0) {
+    throw createAppError("Booking ID is invalid.", 422);
+  }
+  const cid = consignmentId.trim();
+  if (!cid) {
+    throw createAppError("Consignment ID is required.", 422);
+  }
+
+  const storeId = await getCurrentStoreId();
+  const booking = await prisma.courierBooking.findFirst({
+    where: {
+      id: bookingId,
+      ...(storeId ? { storeId } : {}),
+    },
+  });
+  if (!booking) {
+    throw createAppError("Courier booking not found for this store.", 404);
+  }
+
+  const otherStore = await prisma.courierBooking.findFirst({
+    where: {
+      consignmentId: cid,
+      ...(booking.storeId !== null ? { storeId: { not: booking.storeId } } : {}),
+    },
+    select: { id: true, storeId: true },
+  });
+  if (otherStore) {
+    throw createAppError(
+      `Consignment ${cid} is already linked to another store (#${otherStore.storeId ?? "unknown"}).`,
+      409,
+    );
+  }
+
+  const live = await getSteadfastTrackingStatus("cid", cid, booking.invoice);
+  const fullStatus = (live.returnStatus || live.deliveryStatus)
+    .trim()
+    .toLowerCase();
+
+  const updated = await prisma.courierBooking.update({
+    where: { id: booking.id },
+    data: {
+      status: "linked",
+      consignmentId: cid,
+      trackingCode: live.trackingCode ?? booking.trackingCode ?? null,
+      lastStatus: fullStatus,
+      lastSyncedAt: new Date(),
+      error: null,
+    },
+  });
+
+  if (booking.orderId) {
+    await wooWrite(`/orders/${booking.orderId}`, "PUT", {
+      meta_data: [
+        { key: CONSIGNMENT_META, value: cid },
+        {
+          key: TRACKING_META,
+          value: live.trackingCode ?? booking.trackingCode ?? "",
+        },
+        { key: STATUS_META, value: fullStatus },
+      ],
+    }).catch(() => undefined);
+
+    await recordOrderTimeline({
+      orderId: booking.orderId,
+      storeId: booking.storeId ?? null,
+      type: "booking",
+      actor: actor || "Admin",
+      message: `Parcel manually linked (${cid}).`,
+    });
+  }
+
+  return mapBookingRow(updated);
+}
+
 export async function getCourierLabelsData(
   filter: CourierStateFilter = "all",
   range: DashboardRangeKey = "all",

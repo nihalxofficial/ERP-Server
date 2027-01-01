@@ -183,7 +183,8 @@ export type CourierStateFilter =
   | "delivered"
   | "cancelled"
   | "hold"
-  | "exceptional";
+  | "exceptional"
+  | "manual_link";
 
 export interface CourierBookingRow {
   id?: number;

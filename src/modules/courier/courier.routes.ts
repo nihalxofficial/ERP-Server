@@ -5,6 +5,7 @@ import * as courierController from "./courier.controller";
 import {
   courierBookBodySchema,
   courierBookingsQuerySchema,
+  courierLinkBodySchema,
   courierPickupBodySchema,
   courierReceivedBodySchema,
   courierReturnBodySchema,
@@ -64,6 +65,12 @@ router.post(
   requirePermission("courier.pickup"),
   validateBody(courierPickupBodySchema),
   courierController.createPickup,
+);
+router.post(
+  "/bookings/:id/link",
+  requirePermission("bookParcel"),
+  validateBody(courierLinkBodySchema),
+  courierController.linkBooking,
 );
 router.post(
   "/book",
