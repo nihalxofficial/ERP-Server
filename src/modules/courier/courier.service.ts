@@ -1022,6 +1022,32 @@ export async function getCourierLabelsData(
   return { bookings, totalResults: bookings.length, currencySymbol, warnings };
 }
 
+const NON_ACTIVE_DUPLICATE_STATUSES = new Set([
+  "cancelled",
+  "canceled",
+  "failed",
+  "refunded",
+  "trash",
+]);
+
+function duplicateCustomerKey(order: WooOrder): string {
+  const phone = normalizeBdPhone(order.billing?.phone || order.shipping?.phone);
+  if (phone) return `p:${phone}`;
+  const email = String(order.billing?.email ?? "").trim().toLowerCase();
+  if (email) return `e:${email}`;
+  const name = customerName(order).trim().toLowerCase().replace(/\s+/g, " ");
+  return name && name !== "customer" ? `n:${name}` : "";
+}
+
+function duplicateProductKeys(order: WooOrder): string[] {
+  const keys = new Set<string>();
+  for (const item of order.line_items ?? []) {
+    const raw = String(item.name || item.sku || "").trim().toLowerCase().replace(/\s+/g, " ");
+    if (raw) keys.add(raw);
+  }
+  return Array.from(keys);
+}
+
 export async function getUnbookedWooOrders(): Promise<UnbookedWooOrder[]> {
   const availability = await resolveIntegrationAvailability();
   if (!availability.wooConfigured) return [];
@@ -1030,6 +1056,7 @@ export async function getUnbookedWooOrders(): Promise<UnbookedWooOrder[]> {
   const maxPages = 10;
   const maxResults = 500;
   const results: UnbookedWooOrder[] = [];
+  const rawOrdersById = new Map<number, WooOrder>();
 
   try {
     for (let page = 1; page <= maxPages; page++) {
@@ -1064,6 +1091,7 @@ export async function getUnbookedWooOrders(): Promise<UnbookedWooOrder[]> {
         if (metaValue(order, "steadfast_consignment_id")) continue;
         if (bookedOrderIds.has(order.id)) continue;
 
+        rawOrdersById.set(order.id, order);
         results.push({
           id: order.id,
           number: invoice,
@@ -1077,6 +1105,73 @@ export async function getUnbookedWooOrders(): Promise<UnbookedWooOrder[]> {
 
       if (results.length >= maxResults) break;
       if (orders.length < perPage) break;
+    }
+
+    if (results.length > 0) {
+      const windowStartMs = Date.now() - 3 * 24 * 60 * 60 * 1000;
+      const windowOrders = new Map<number, WooOrder>();
+      for (const order of rawOrdersById.values()) {
+        const ts = new Date(order.date_created).getTime();
+        if (Number.isFinite(ts) && ts >= windowStartMs) {
+          windowOrders.set(order.id, order);
+        }
+      }
+      try {
+        const afterIso = new Date(windowStartMs).toISOString();
+        for (let page = 1; page <= 3; page++) {
+          const { orders: recent } = await getOrdersPage({
+            page,
+            perPage: 100,
+            status: "any",
+            after: afterIso,
+          });
+          for (const order of recent) {
+            if (!NON_ACTIVE_DUPLICATE_STATUSES.has(String(order.status ?? "").toLowerCase())) {
+              windowOrders.set(order.id, order);
+            }
+          }
+          if (recent.length < 100) break;
+        }
+      } catch {
+        // Fall back to comparing among the loaded processing orders.
+      }
+
+      const byCustomerProduct = new Map<string, Set<number>>();
+      for (const order of windowOrders.values()) {
+        if (NON_ACTIVE_DUPLICATE_STATUSES.has(String(order.status ?? "").toLowerCase())) {
+          continue;
+        }
+        const cKey = duplicateCustomerKey(order);
+        if (!cKey) continue;
+        for (const pKey of duplicateProductKeys(order)) {
+          const mapKey = `${cKey}||${pKey}`;
+          const ids = byCustomerProduct.get(mapKey) ?? new Set<number>();
+          ids.add(order.id);
+          byCustomerProduct.set(mapKey, ids);
+        }
+      }
+
+      for (const row of results) {
+        const raw = rawOrdersById.get(row.id);
+        if (!raw) continue;
+        const ts = new Date(raw.date_created).getTime();
+        if (!Number.isFinite(ts) || ts < windowStartMs) continue;
+        const cKey = duplicateCustomerKey(raw);
+        if (!cKey) continue;
+        const matchedIds = new Set<number>();
+        for (const pKey of duplicateProductKeys(raw)) {
+          const ids = byCustomerProduct.get(`${cKey}||${pKey}`);
+          if (ids && ids.size > 1) {
+            for (const matchedId of ids) {
+              if (matchedId !== row.id) matchedIds.add(matchedId);
+            }
+          }
+        }
+        if (matchedIds.size > 0) {
+          row.isDuplicate = true;
+          row.duplicateCount = matchedIds.size;
+        }
+      }
     }
 
     return results;
