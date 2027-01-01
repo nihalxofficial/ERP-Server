@@ -335,7 +335,9 @@ export async function reconcileCourierStatuses(limit = 20) {
           booking.consignmentId!,
           booking.invoice,
         );
-        const fullStatus = tracking.returnStatus || tracking.deliveryStatus;
+        const fullStatus = (tracking.returnStatus || tracking.deliveryStatus)
+          .trim()
+          .toLowerCase();
         await prisma.courierBooking.updateMany({
           where: { id: booking.id },
           data: {
@@ -1026,7 +1028,9 @@ export async function trackParcel(
             local.invoice,
           )
         : await getSteadfastTrackingStatus(mode, query, local.invoice);
-      const fullStatus = live.returnStatus || live.deliveryStatus;
+      const fullStatus = (live.returnStatus || live.deliveryStatus)
+        .trim()
+        .toLowerCase();
       await prisma.courierBooking
         .update({
           where: { id: local.id },

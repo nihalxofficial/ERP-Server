@@ -371,7 +371,9 @@ export async function handleSteadfastWebhook(
     : "";
   const status = String(
     payload.delivery_status ?? payload.status ?? payload.tracking_status ?? "",
-  ).trim();
+  )
+    .trim()
+    .toLowerCase();
 
   let matched = false;
 
