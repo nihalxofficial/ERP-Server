@@ -24,6 +24,7 @@ import {
 import { getOrderById, getOrdersPage, wooWrite } from "../../utils/woocommerce";
 import { fromPaisa, orderCodCapPaisa, toPaisa } from "../../utils/money";
 import {
+  lineItemSize,
   orderItemDescription,
   summarizeOrderForCourier,
 } from "../../utils/order-meta";
@@ -398,6 +399,8 @@ async function attachOrderInfo(
       recipientPhone: string;
       recipientAddress: string;
       codAmount: number;
+      codKnown: boolean;
+      items: Array<{ name: string; size: string; quantity: number }>;
     }
   >();
   for (let index = 0; index < orderIds.length; index += 100) {
@@ -410,6 +413,11 @@ async function attachOrderInfo(
         status: "any",
       });
       for (const order of orders) {
+        const lineItems = (order.line_items ?? []).map((line) => ({
+          name: String(line.name ?? `Product #${line.product_id}`).trim(),
+          size: lineItemSize(line, order.meta_data, (order.line_items ?? []).length),
+          quantity: Number(line.quantity) || 0,
+        })).filter((line) => line.quantity > 0);
         summaries.set(order.id, {
           ...summarizeOrderForCourier(order),
           recipientName: customerName(order),
@@ -418,6 +426,8 @@ async function attachOrderInfo(
           ),
           recipientAddress: customerAddress(order),
           codAmount: fromPaisa(orderCodCapPaisa(order)),
+          codKnown: true,
+          items: lineItems,
         });
       }
     } catch {
@@ -433,6 +443,7 @@ async function attachOrderInfo(
       ...row,
       productName: summary.productName || row.productName,
       size: summary.size || row.size,
+      items: summary.items.length > 0 ? summary.items : row.items,
       recipientName:
         row.recipientName && row.recipientName !== "—"
           ? row.recipientName
@@ -446,6 +457,7 @@ async function attachOrderInfo(
           ? row.recipientAddress
           : summary.recipientAddress || "—",
       codAmount: row.codAmount > 0 ? row.codAmount : summary.codAmount,
+      codKnown: row.codKnown || summary.codKnown,
     };
   });
 }
@@ -801,6 +813,7 @@ function mapBookingRow(booking: {
     recipientPhone: booking.recipientPhone ?? "—",
     recipientAddress: booking.recipientAddress ?? "—",
     codAmount: Number(booking.codAmount) || 0,
+    codKnown: booking.codAmount !== null && booking.codAmount !== undefined,
     status: booking.lastStatus || booking.status || bucket,
     stateLabel: isPending ? "Pending" : BUCKET_LABELS[bucket],
     createdAt: booking.createdAt.toISOString(),
@@ -1013,12 +1026,15 @@ export async function getCourierLabelsData(
   const dbRows = await prisma.courierBooking.findMany({
     where: filteredWhere,
     orderBy: { createdAt: "desc" },
-    take: 500,
   });
-  if (dbRows.length === 500) {
-    warnings.push("Label list was capped at 500 parcels.");
+  const unbookedCount = dbRows.filter((row) => !row.consignmentId?.trim()).length;
+  const bookedRows = dbRows.filter((row) => Boolean(row.consignmentId?.trim()));
+  if (unbookedCount > 0) {
+    warnings.push(
+      `Skipped ${unbookedCount} unbooked parcel${unbookedCount === 1 ? "" : "s"} without a consignment ID.`,
+    );
   }
-  const bookings = await attachOrderInfo(dbRows.map(mapBookingRow));
+  const bookings = await attachOrderInfo(bookedRows.map(mapBookingRow));
   return { bookings, totalResults: bookings.length, currencySymbol, warnings };
 }
 
@@ -1427,6 +1443,29 @@ export async function createSteadfastOrder(
     ...rawInput,
     invoice: rawInput.invoice.trim(),
   };
+  if (!input.invoice.trim()) {
+    throw createAppError("Invoice is required.", 422);
+  }
+  // Reject an invoice already used in this store (never mutate the invoice).
+  const duplicateInvoice = await prisma.courierBooking.findFirst({
+    where: {
+      storeId: bookingStoreId,
+      invoice: { equals: input.invoice, mode: "insensitive" },
+      NOT: { status: "failed", consignmentId: null },
+    },
+    select: { id: true, consignmentId: true, status: true },
+  });
+  if (duplicateInvoice) {
+    throw createAppError(
+      `Invoice "${input.invoice}" is already used in this store${
+        duplicateInvoice.consignmentId
+          ? ` (CID ${duplicateInvoice.consignmentId})`
+          : ` (${duplicateInvoice.status})`
+      }. Enter a different invoice.`,
+      409,
+    );
+  }
+
   let itemDescription = (input.itemDescription ?? "").trim();
 
   const phone = normalizeBdPhone(input.recipientPhone);
