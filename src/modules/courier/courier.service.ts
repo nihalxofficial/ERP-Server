@@ -2730,7 +2730,10 @@ export async function bookSteadfastForOrder(
       const otherStoreClaim = await prisma.courierBooking.findFirst({
         where: {
           consignmentId: match.consignmentId,
-          storeId: { not: bookingStoreId },
+          OR: [
+            { storeId: { not: bookingStoreId } },
+            { storeId: null },
+          ],
         },
         select: { id: true },
       });

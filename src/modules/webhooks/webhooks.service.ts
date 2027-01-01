@@ -4,6 +4,7 @@ import {
   getCurrentStoreId,
   listWooStores,
 } from "../stores/stores.service";
+import { matchSteadfastWebhookBooking } from "./steadfast-webhook-match";
 import { getWooCommerceWebhookSecret } from "../../config/env";
 import { decryptSecret } from "../../utils/crypto";
 import { syncOrderStock } from "../products/order-stock.service";
@@ -379,22 +380,57 @@ export async function handleSteadfastWebhook(
     .toLowerCase();
 
   let matched = false;
+  let matchedBy: "consignmentId" | "trackingCode" | "invoice" | "none" = "none";
+  let ambiguousInvoice = false;
+  let matchedStoreId: number | null = null;
 
   if (
     (status || trackingCode || consignmentId) &&
     (consignmentId || trackingCode || invoice)
   ) {
-    const booking = await prisma.courierBooking.findFirst({
-      where: consignmentId
-        ? { consignmentId }
-        : trackingCode
-          ? { trackingCode }
-          : { invoice },
-      select: { id: true, orderId: true, storeId: true },
+    const selectFields = {
+      id: true,
+      orderId: true,
+      storeId: true,
+      consignmentId: true,
+      trackingCode: true,
+      invoice: true,
+    } as const;
+
+    const result = await matchSteadfastWebhookBooking({
+      consignmentId,
+      trackingCode,
+      invoice,
+      findByConsignmentId: (cid) =>
+        prisma.courierBooking.findMany({
+          where: { consignmentId: { equals: cid, mode: "insensitive" } },
+          select: selectFields,
+          take: 2,
+        }),
+      findByTrackingCode: (code) =>
+        prisma.courierBooking.findMany({
+          where: { trackingCode: { equals: code, mode: "insensitive" } },
+          select: selectFields,
+          take: 2,
+        }),
+      findByInvoice: (inv) =>
+        prisma.courierBooking.findMany({
+          where: {
+            invoice: { equals: inv, mode: "insensitive" },
+            NOT: { status: "failed", consignmentId: null },
+          },
+          select: selectFields,
+          take: 2,
+        }),
     });
+
+    matchedBy = result.matchedBy;
+    ambiguousInvoice = result.ambiguousInvoice;
+    const booking = result.booking;
 
     if (booking) {
       matched = true;
+      matchedStoreId = booking.storeId ?? null;
       await prisma.courierBooking.update({
         where: { id: booking.id },
         data: {
@@ -405,9 +441,9 @@ export async function handleSteadfastWebhook(
         },
       });
 
-      if (booking.orderId && (status || trackingCode)) {
+      if (booking.orderId && booking.storeId && (status || trackingCode)) {
         try {
-          await runWithStore(booking.storeId ?? undefined, () =>
+          await runWithStore(booking.storeId, () =>
             wooWrite(`/orders/${booking.orderId}`, "PUT", {
               meta_data: [
                 ...(status
@@ -450,6 +486,7 @@ export async function handleSteadfastWebhook(
 
   await prisma.activityLog.create({
     data: {
+      storeId: matchedStoreId,
       actor: "SteadFast",
       action: "SteadFast webhook",
       entity: "courier",
@@ -460,9 +497,11 @@ export async function handleSteadfastWebhook(
         consignmentId: consignmentId || null,
         status: status || null,
         matched,
+        matchedBy,
+        ambiguousInvoice,
       },
     },
   });
 
-  return { received: true, notificationType, matched };
+  return { received: true, notificationType, matched, matchedBy, ambiguousInvoice };
 }
