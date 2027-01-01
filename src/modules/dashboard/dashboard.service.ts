@@ -31,7 +31,6 @@ import type {
   SalesPoint,
   SalesReport,
   SteadfastMetric,
-  SteadfastParcelItem,
   SteadfastParcelState,
   SteadfastParcelStateKey,
   SteadfastParcelStates,
@@ -594,66 +593,72 @@ function buildSteadfastMetrics(
   activeReturnRequests: number | null,
   range: DashboardRange,
   currencySymbol: string,
+  showBalance = false,
 ): SteadfastMetric[] {
   const delivered = stats?.delivered.count ?? 0;
   const partial = stats?.partial.count ?? 0;
   const cancelled = stats?.cancelled.count ?? 0;
 
-  return [
+  const metrics: SteadfastMetric[] = [
     {
       label: "Booked Today",
       value: statsToday ? statsToday.total.count : null,
-      note: "Parcels booked today.",
+      note: "Parcels booked today in this store (booking date).",
       tone: "indigo",
     },
     {
       label: "Booked",
       value: stats ? stats.total.count : null,
-      note: `Parcels booked in ${range.label}.`,
+      note: `Parcels booked in ${range.label} (booking date).`,
       tone: "blue",
     },
     {
       label: "Delivered",
       value: stats ? delivered : null,
       subtitle: stats ? money(stats.delivered.cod_amount, currencySymbol) : undefined,
-      note: `Delivered in ${range.label}.`,
+      note: `Delivered in ${range.label} (booking date).`,
       tone: "emerald",
     },
     {
       label: "Partial Delivery",
       value: stats ? partial : null,
       subtitle: stats ? money(stats.partial.cod_amount, currencySymbol) : undefined,
-      note: `Partial deliveries in ${range.label}.`,
+      note: `Partial deliveries in ${range.label} (booking date).`,
       tone: "amber",
     },
     {
       label: "Cancelled",
       value: stats ? cancelled : null,
       subtitle: stats ? money(stats.cancelled.cod_amount, currencySymbol) : undefined,
-      note: `Cancelled in ${range.label}.`,
+      note: `Cancelled in ${range.label} (booking date).`,
       tone: "rose",
-    },
-    {
-      label: "Current Balance",
-      value: balance,
-      subtitle: "Available",
-      note: "Current SteadFast balance.",
-      tone: "indigo",
     },
     {
       label: "In Transit",
       value: states ? states.delivery_processing.count : null,
-      note: "Live delivery processing parcels.",
+      note: "Parcels in delivery processing for this store.",
       tone: "amber",
     },
     {
       label: "Active Returns",
       value: activeReturnRequests,
       subtitle: "Pending / processing",
-      note: "Active SteadFast return requests, including pending requests.",
+      note: "Active return requests for this store.",
       tone: "rose",
     },
   ];
+
+  if (showBalance) {
+    metrics.push({
+      label: "Current Balance",
+      value: balance,
+      subtitle: "Steadfast account (all stores)",
+      note: "Account-wide balance returned by SteadFast /get_balance (admin only).",
+      tone: "indigo",
+    });
+  }
+
+  return metrics;
 }
 
 function buildParcelStates(
@@ -689,58 +694,6 @@ function buildParcelStates(
       codAmount: 0,
     },
   ];
-}
-
-function buildLatestParcels(
-  lists: Array<{ state: SteadfastParcelStateKey; items: SteadfastParcelItem[] }>,
-  timeZone: string,
-): SteadfastRecentParcel[] {
-  const mapped: SteadfastRecentParcel[] = [];
-
-  for (const list of lists) {
-    for (const item of list.items) {
-      const parcel =
-        list.state === "return_requests" && item.consignment
-          ? item.consignment
-          : item;
-      const consignmentId =
-        parcel.consignment_id !== undefined
-          ? String(parcel.consignment_id)
-          : "";
-      const invoice = parcel.invoice ?? "";
-      const status = (
-        parcel.delivery_status ||
-        parcel.status ||
-        list.state
-      ).toLowerCase();
-      const createdAt =
-        parcel.updated_at || parcel.created_at || item.requested_at || "";
-
-      mapped.push({
-        consignmentId: consignmentId || "—",
-        invoice: invoice || "—",
-        recipientName: parcel.recipient_name?.trim() || "—",
-        codAmount: toNumber(parcel.cod_amount) ?? 0,
-        status,
-        createdAt,
-        createdAtLabel: formatParcelDate(createdAt, timeZone),
-      });
-    }
-  }
-
-  const seen = new Set<string>();
-  const unique = mapped.filter((item) => {
-    const key = `${item.consignmentId}|${item.invoice}`;
-    if (seen.has(key)) {
-      return false;
-    }
-    seen.add(key);
-    return true;
-  });
-
-  return unique
-    .sort((a, b) => (b.createdAt || "").localeCompare(a.createdAt || ""))
-    .slice(0, 8);
 }
 
 function buildDelivery(
@@ -942,7 +895,9 @@ export async function getWooRangeSnapshot(
 export async function getDashboardData(
   rangeKey: DashboardRangeKey = "6months",
   wooRangeKey: DashboardRangeKey = "6months",
+  options: { isAdmin?: boolean } = {},
 ): Promise<DashboardData> {
+  const isAdmin = Boolean(options.isAdmin);
   const generatedAt = new Date().toISOString();
   const availability = await resolveIntegrationAvailability();
   const woocommerce = {
@@ -1034,6 +989,13 @@ export async function getDashboardData(
   }
 
   const storeId = await getCurrentStoreId();
+  const storeRow = storeId
+    ? await prisma.store
+        .findUnique({ where: { id: storeId }, select: { name: true } })
+        .catch(() => null)
+    : null;
+  const storeName = storeRow?.name || (storeId ? `Store #${storeId}` : "");
+  let lastSyncedAt: string | null = null;
   let balance: number | null = null;
   let parcelStates: SteadfastParcelStates | null = null;
   let stats: SteadfastStats | null = null;
@@ -1067,7 +1029,9 @@ export async function getDashboardData(
         timeZone,
         latestLimit: 0,
       }),
-      steadfast.configured ? getSteadfastBalance() : Promise.resolve(null),
+      steadfast.configured && isAdmin
+        ? getSteadfastBalance()
+        : Promise.resolve(null),
       steadfast.configured ? getSteadfastPayments() : Promise.resolve([]),
     ]);
 
@@ -1076,6 +1040,7 @@ export async function getDashboardData(
     stats = summary.stats;
     parcelStates = summary.parcelStates;
     activeReturnRequests = summary.returnRequests;
+    lastSyncedAt = summary.lastSyncedAt;
     steadfastRecentParcels = summary.latestParcels.map((row) => ({
       state: (
         ["in_review", "delivery_processing", "cod_processing", "return_requests"].includes(
@@ -1160,6 +1125,7 @@ export async function getDashboardData(
         activeReturnRequests,
         range,
         currencySymbol,
+        isAdmin,
       )
     : [];
   const steadfastParcelStates = buildParcelStates(parcelStates);
@@ -1275,7 +1241,9 @@ export async function getDashboardData(
     });
   }
 
-  const ledger = await getAccountsData(range.key as AccountsRangeKey)
+  const ledger = await getAccountsData(range.key as AccountsRangeKey, 1, {
+    isAdmin,
+  })
     .then((data) => ({
       revenue: data.revenue,
       profit: data.netProfit,
@@ -1285,6 +1253,10 @@ export async function getDashboardData(
     .catch(() => null);
 
   return {
+    storeId,
+    storeName,
+    dateBasis: "booking_date",
+    lastSyncedAt,
     generatedAt,
     updatedAt: formatUpdatedAt(generatedAt, timeZone),
     currencySymbol,

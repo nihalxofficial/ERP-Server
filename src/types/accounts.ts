@@ -38,6 +38,11 @@ export interface AccountsPayout {
   amount: number;
   method: string;
   parcels: number | null;
+  storeParcels?: number;
+  storeCod?: number;
+  unmatchedParcels?: number;
+  charges?: number;
+  netTotal?: number;
   dateLabel: string;
 }
 
@@ -51,7 +56,15 @@ export interface AccountsPaymentParcel {
 
 export interface AccountsPaymentDetail {
   id: string;
+  storeId?: number | null;
+  storeName?: string;
   amount: number;
+  dueBills?: number;
+  paidBills?: number;
+  charges?: number;
+  netTotal?: number;
+  storeCod?: number;
+  storeParcelCount?: number;
   method: string;
   status: string;
   dateLabel: string;
@@ -59,6 +72,9 @@ export interface AccountsPaymentDetail {
 }
 
 export interface AccountsData {
+  storeId?: number | null;
+  storeName?: string;
+  lastSyncedAt?: string | null;
   currencySymbol: string;
   range: AccountsRange;
   revenue: number;
@@ -81,6 +97,10 @@ export interface AccountsData {
   codInTransit: number;
   payouts: AccountsPayout[];
   payoutsTotal: number;
+  payoutsCount?: number;
+  payoutsPage?: number;
+  payoutsTotalPages?: number;
+  payoutsTotalAmount?: number;
   ordersScanned: number;
   ordersTruncated: boolean;
   warnings: string[];

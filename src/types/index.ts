@@ -63,6 +63,10 @@ export interface DashboardReminder {
 }
 
 export interface DashboardData {
+  storeId?: number | null;
+  storeName?: string;
+  dateBasis?: "booking_date";
+  lastSyncedAt?: string | null;
   generatedAt: string;
   updatedAt: string;
   currencySymbol: string;
