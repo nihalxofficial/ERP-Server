@@ -63,6 +63,7 @@ import type {
   SteadfastPickupRequestResult,
 SteadfastReturnRequestInput,
   SteadfastReturnRequestItem,
+  SteadfastTrackingResult,
   SteadfastTrackingStep,
   UnbookedWooOrder,
   WooOrder,
@@ -1530,6 +1531,59 @@ export async function getUnbookedWooOrders(): Promise<UnbookedWooOrder[]> {
   }
 }
 
+async function enrichTrackingIdentity(
+  result: SteadfastTrackingResult,
+  mode: "cid" | "invoice" | "tracking",
+  query: string,
+): Promise<SteadfastTrackingResult> {
+  if (result.consignmentId && result.trackingCode && result.invoice) {
+    return result;
+  }
+  try {
+    const entries = await loadLiveSteadfastParcels();
+    const targetConsignment = (
+      result.consignmentId ?? (mode === "cid" ? query : "")
+    ).trim();
+    const targetTracking = (
+      result.trackingCode ?? (mode === "tracking" ? query : "")
+    ).trim();
+    const targetInvoice = normalizeInvoiceKey(
+      result.invoice ?? (mode === "invoice" ? query : ""),
+    );
+    const match = entries
+      .map(({ item, state }) => mapParcel(item, state))
+      .find((row) => {
+        if (
+          targetConsignment &&
+          row.consignmentId.trim() === targetConsignment
+        ) {
+          return true;
+        }
+        if (
+          targetTracking &&
+          row.trackingCode.trim().toLowerCase() ===
+            targetTracking.toLowerCase()
+        ) {
+          return true;
+        }
+        return Boolean(
+          targetInvoice &&
+            row.invoice &&
+            normalizeInvoiceKey(row.invoice) === targetInvoice,
+        );
+      });
+    if (!match) return result;
+    return {
+      ...result,
+      consignmentId: result.consignmentId ?? (match.consignmentId || undefined),
+      trackingCode: result.trackingCode ?? (match.trackingCode || undefined),
+      invoice: result.invoice ?? (match.invoice || undefined),
+    };
+  } catch {
+    return result;
+  }
+}
+
 export async function trackParcel(
   mode: "cid" | "invoice" | "tracking",
   q: string,
@@ -1541,7 +1595,7 @@ export async function trackParcel(
   const local = query
     ? await prisma.courierBooking.findFirst({
         where: {
-          ...(storeId ? { storeId } : {}),
+          ...(!options.isAdmin && storeId ? { storeId } : {}),
           ...(mode === "cid"
             ? { consignmentId: query }
             : mode === "invoice"
@@ -1581,14 +1635,18 @@ export async function trackParcel(
         })
         .catch(() => undefined);
 
-      return {
-        ...live,
-        query,
+      return enrichTrackingIdentity(
+        {
+          ...live,
+          query,
+          mode,
+          consignmentId: live.consignmentId ?? local.consignmentId ?? undefined,
+          trackingCode: live.trackingCode ?? local.trackingCode ?? undefined,
+          invoice: live.invoice ?? local.invoice ?? undefined,
+        },
         mode,
-        consignmentId: live.consignmentId ?? local.consignmentId ?? undefined,
-        trackingCode: live.trackingCode ?? local.trackingCode ?? undefined,
-        invoice: live.invoice ?? local.invoice ?? undefined,
-      };
+        query,
+      );
     } catch {
       if (local.lastStatus) {
         const split = splitTrackingStatus(local.lastStatus);
@@ -1619,7 +1677,11 @@ export async function trackParcel(
     );
   }
 
-  return getSteadfastTrackingStatus(mode, query);
+  return enrichTrackingIdentity(
+    await getSteadfastTrackingStatus(mode, query),
+    mode,
+    query,
+  );
 }
 
 async function enrichReturnOrderIds(

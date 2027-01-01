@@ -356,6 +356,8 @@ export async function getSteadfastTrackingStatus(
       : String(data.invoice ?? fallbackInvoice ?? "").trim();
 
   let steps: SteadfastTrackingStep[] = [];
+  let latestStepConsignmentId = "";
+  let latestStepAt = Number.NEGATIVE_INFINITY;
   if (invoiceForSteps) {
     try {
       const timeline = await serverFetch<{
@@ -365,17 +367,31 @@ export async function getSteadfastTrackingStatus(
           text?: string;
           created_at?: string;
         }>;
-        data?: Array<{ text?: string; created_at?: string }>;
-        trackings?: Array<{ text?: string; created_at?: string }>;
+        data?: Array<{ text?: string; created_at?: string; consignment_id?: string | number }>;
+        trackings?: Array<{ text?: string; created_at?: string; consignment_id?: string | number }>;
       }>(
         `${baseUrl(config)}/trackings_by_invoice/${encodeURIComponent(invoiceForSteps)}`,
         { headers: headers(config) },
       );
       const list = timeline.tracking ?? timeline.data ?? timeline.trackings ?? [];
-      steps = list.map((item) => ({
-        text: item.text ?? "",
-        createdAt: item.created_at ?? "",
-      }));
+      steps = list.map((item) => {
+        const created = item.created_at ?? "";
+        const consignment = item.consignment_id ? String(item.consignment_id).trim() : "";
+        if (consignment) {
+          const createdTime = new Date(created).getTime();
+          const comparableTime = Number.isFinite(createdTime)
+            ? createdTime
+            : Number.NEGATIVE_INFINITY;
+          if (!latestStepConsignmentId || comparableTime >= latestStepAt) {
+            latestStepConsignmentId = consignment;
+            latestStepAt = comparableTime;
+          }
+        }
+        return {
+          text: item.text ?? "",
+          createdAt: created,
+        };
+      });
     } catch {
       steps = [];
     }
@@ -389,6 +405,7 @@ export async function getSteadfastTrackingStatus(
       ? String(data.return_status)
       : undefined;
 
+  const rawInvoice = data.invoice ? String(data.invoice) : "";
   return {
     query: query.trim(),
     mode,
@@ -396,9 +413,16 @@ export async function getSteadfastTrackingStatus(
     returnStatus,
     consignmentId: data.consignment_id
       ? String(data.consignment_id)
-      : undefined,
-    trackingCode: data.tracking_code ? String(data.tracking_code) : undefined,
-    invoice: data.invoice ? String(data.invoice) : undefined,
+      : latestStepConsignmentId || undefined,
+    trackingCode: data.tracking_code
+      ? String(data.tracking_code)
+      : data.trackingCode
+        ? String(data.trackingCode)
+        : undefined,
+    invoice:
+      rawInvoice ||
+      (mode === "invoice" ? query.trim() : fallbackInvoice?.trim()) ||
+      undefined,
     steps,
   };
 }
