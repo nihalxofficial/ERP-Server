@@ -139,6 +139,36 @@ test("resolveScanBooking reports another store clearly (409)", async () => {
   assert.match(result.message, /another store \(#3\)/i);
 });
 
+test("resolveScanBooking returns booking from another accessible store directly", async () => {
+  const result = await resolveScanBooking({
+    rawCode: "CID-STORE2",
+    storeId: 1,
+    findLocal: async (field, value, scope) => {
+      if (scope === "current" && field === "consignmentId" && value === "CID-STORE2") {
+        return {
+          id: 12,
+          storeId: 2,
+          consignmentId: "CID-STORE2",
+          trackingCode: "TRK-2",
+          invoice: "INV-2",
+          orderId: 77,
+          lastStatus: "cancelled",
+        };
+      }
+      return null;
+    },
+    lookupRemote: async () => ({
+      consignmentId: "CID-STORE2",
+      deliveryStatus: "cancelled",
+      returnStatus: "cancelled_return_received",
+    }),
+  });
+
+  assert.equal(result.ok, true);
+  assert.equal(result.booking.storeId, 2);
+  assert.equal(result.booking.orderId, 77);
+});
+
 test("resolveScanBooking reports not booked in ERP clearly (both SteadFast hit and miss)", async () => {
   const miss = await resolveScanBooking({
     rawCode: "UNKNOWN-1",

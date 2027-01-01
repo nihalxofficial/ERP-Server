@@ -7,7 +7,11 @@ import { recordOrderTimeline } from "../orders/orderTimeline.service";
 import { syncOrderStock } from "../products/order-stock.service";
 import { DEFAULT_ERP_STOCK } from "../products/products.stock";
 import { syncLowStock } from "../inventory/inventory.service";
-import { getCurrentStoreId } from "../stores/stores.service";
+import {
+  getCurrentStoreId,
+  listAccessibleWooStores,
+} from "../stores/stores.service";
+import { runWithStore } from "../../utils/requestContext";
 import {
   resolveScanBooking,
   type ScanLookupFailure,
@@ -74,8 +78,16 @@ export interface ScanResultItem {
   quantity: number;
 }
 
+export interface ScanActor {
+  id?: string;
+  role?: string;
+  name?: string;
+}
+
 export interface ScanResult {
   scanId: number;
+  storeId: number | null;
+  storeName: string;
   consignmentId: string;
   trackingCode: string;
   invoice: string;
@@ -88,6 +100,42 @@ export interface ScanResult {
   items: ScanResultItem[];
   requiresSelection?: boolean;
   candidates?: ReturnLineCandidate[];
+}
+
+async function resolveScanStoreScope(actor?: ScanActor): Promise<{
+  isAdmin: boolean;
+  accessibleIds: number[];
+  storeNameById: Map<number, string>;
+}> {
+  const stores = await prisma.store
+    .findMany({ select: { id: true, name: true } })
+    .catch(() => []);
+  const storeNameById = new Map(stores.map((s) => [s.id, s.name]));
+  const isAdmin = actor?.role === "admin";
+  if (isAdmin) {
+    return {
+      isAdmin: true,
+      accessibleIds: stores.map((s) => s.id),
+      storeNameById,
+    };
+  }
+  if (actor?.id) {
+    const accessible = await listAccessibleWooStores(
+      actor.id,
+      actor.role ?? "staff",
+    ).catch(() => []);
+    return {
+      isAdmin: false,
+      accessibleIds: accessible.map((s) => s.id),
+      storeNameById,
+    };
+  }
+  const current = await getCurrentStoreId().catch(() => null);
+  return {
+    isAdmin: false,
+    accessibleIds: current ? [current] : [],
+    storeNameById,
+  };
 }
 
 async function logScanLookupFailure(params: {
@@ -129,13 +177,21 @@ async function logScanLookupFailure(params: {
 export async function scanParcel(input: {
   code: string;
   scannedBy?: string;
+  actor?: ScanActor;
   device?: string;
   items?: Array<{ lineItemId: number; quantity: number }>;
 }): Promise<ScanResult> {
   const rawCode = String(input.code ?? "");
-  const scannedBy = input.scannedBy?.trim() || "System";
+  const scannedBy = input.scannedBy?.trim() || input.actor?.name?.trim() || "System";
   const device = input.device?.trim() || "Manual";
-  const contextStoreId = await getCurrentStoreId();
+  const contextStoreId = await getCurrentStoreId().catch(() => null);
+  const scopeInfo = await resolveScanStoreScope(input.actor);
+  if (!scopeInfo.isAdmin && scopeInfo.accessibleIds.length === 0) {
+    throw createAppError(
+      "You do not have access to any store for return scanning.",
+      403,
+    );
+  }
   const claimFields = {
     id: true,
     storeId: true,
@@ -151,14 +207,25 @@ export async function scanParcel(input: {
     value: string,
     scope: "current" | "other",
   ) => {
-    const storeWhere =
-      scope === "other"
-        ? contextStoreId
-          ? { storeId: { not: contextStoreId } }
-          : { id: -1 }
-        : contextStoreId
-          ? { storeId: contextStoreId }
+    let storeWhere: Record<string, unknown>;
+    if (scope === "other") {
+      // Admin already searches every store in "current".
+      if (scopeInfo.isAdmin) return null;
+      storeWhere =
+        scopeInfo.accessibleIds.length > 0
+          ? {
+              OR: [
+                { storeId: { notIn: scopeInfo.accessibleIds } },
+                { storeId: null },
+              ],
+            }
           : {};
+    } else {
+      // Search ALL stores the user can access (no store switching needed).
+      storeWhere = scopeInfo.isAdmin
+        ? {}
+        : { storeId: { in: scopeInfo.accessibleIds } };
+    }
     const fieldWhere =
       field === "consignmentId"
         ? { consignmentId: { equals: value, mode: "insensitive" as const } }
@@ -176,24 +243,29 @@ export async function scanParcel(input: {
 
   const resolved = await resolveScanBooking({
     rawCode,
-    storeId: contextStoreId,
+    storeId: scopeInfo.isAdmin ? null : (contextStoreId ?? -1),
     findLocal,
     lookupRemote: (mode, value) => getSteadfastTrackingStatus(mode, value),
   });
 
   if (!resolved.ok) {
+    const isAccessRefused = resolved.reason === "another_store";
+    const status = isAccessRefused ? 403 : resolved.status;
+    const message = isAccessRefused
+      ? "You do not have access to this parcel's store. Scan refused."
+      : resolved.message;
     if (resolved.reason !== "empty") {
       await logScanLookupFailure({
         storeId: contextStoreId,
         rawCode,
         normalizedCode: resolved.normalizedCode,
         reason: resolved.reason,
-        message: resolved.message,
+        message,
         actor: scannedBy,
         failures: resolved.failures,
       });
     }
-    throw createAppError(resolved.message, resolved.status);
+    throw createAppError(message, status);
   }
 
   const { booking, tracking } = resolved;
@@ -201,7 +273,11 @@ export async function scanParcel(input: {
   const trackingCode = (booking.trackingCode || tracking?.trackingCode || "").trim();
   const invoice = (booking.invoice || tracking?.invoice || "").trim();
   const orderId = booking.orderId!;
-  const storeId = contextStoreId ?? booking.storeId ?? 0;
+  // Always take storeId from the found booking for Woo, OrderStockLine, stock, and ScanEvent.
+  const storeId = booking.storeId ?? contextStoreId ?? 0;
+  const storeName =
+    scopeInfo.storeNameById.get(storeId) ||
+    (storeId > 0 ? `Store #${storeId}` : "");
 
   const returnStatus = String(tracking?.returnStatus ?? "").trim().toLowerCase();
   const parcelStatus = String(
@@ -239,18 +315,27 @@ export async function scanParcel(input: {
     );
   }
 
-  // Load order names from WooCommerce (best-effort) and ensure OrderStockLine rows exist.
-  const order = await getOrderById(orderId).catch(() => null);
+  // Load order names from the booking's WooCommerce store (best-effort) and ensure OrderStockLine rows exist.
+  const order = await runWithStore(
+    storeId > 0 ? storeId : undefined,
+    () => getOrderById(orderId),
+    input.actor?.role,
+  ).catch(() => null);
   if (order) {
     const existingCount = await prisma.orderStockLine.count({
       where: { storeId, orderId },
     });
     if (existingCount === 0) {
-      await syncOrderStock(order, {
-        storeId,
-        actorName: scannedBy,
-        note: `Initialized before return scan for #${order.number ?? orderId}`,
-      }).catch(() => undefined);
+      await runWithStore(
+        storeId > 0 ? storeId : undefined,
+        () =>
+          syncOrderStock(order, {
+            storeId,
+            actorName: scannedBy,
+            note: `Initialized before return scan for #${order.number ?? orderId}`,
+          }),
+        input.actor?.role,
+      ).catch(() => undefined);
     }
   }
   const nameByLineId = new Map<number, string>();
@@ -293,6 +378,8 @@ export async function scanParcel(input: {
   if (selection.requiresSelection) {
     return {
       scanId: 0,
+      storeId: storeId > 0 ? storeId : null,
+      storeName,
       consignmentId,
       trackingCode,
       invoice: orderNumber,
@@ -459,6 +546,8 @@ export async function scanParcel(input: {
 
   return {
     scanId: scan.id,
+    storeId: storeId > 0 ? storeId : null,
+    storeName,
     consignmentId,
     trackingCode,
     invoice: orderNumber,
@@ -479,6 +568,8 @@ export async function scanParcel(input: {
 
 export interface ScanHistoryRow {
   id: number;
+  storeId: number | null;
+  storeName: string;
   consignmentId: string;
   trackingCode: string;
   invoice: string;
@@ -496,17 +587,31 @@ export async function listScanHistory(input: {
   range?: DashboardRangeKey;
   page?: number;
   perPage?: number;
+  actor?: ScanActor;
 }) {
   const perPage = Math.min(Math.max(input.perPage ?? 20, 1), 50);
   const page = Math.max(input.page ?? 1, 1);
   const range = input.range ?? "today";
   const { start, end } = rangeBounds(range);
 
-  const storeId = await getCurrentStoreId();
+  const scopeInfo = await resolveScanStoreScope(input.actor);
+  if (!scopeInfo.isAdmin && scopeInfo.accessibleIds.length === 0) {
+    return {
+      rows: [],
+      page: 1,
+      perPage,
+      totalPages: 1,
+      totalResults: 0,
+      filters: { q: input.q ?? "", range },
+    };
+  }
+
   const events = await prisma.scanEvent.findMany({
     where: {
       scannedAt: { gte: start, lte: end },
-      ...(storeId ? { storeId } : {}),
+      ...(scopeInfo.isAdmin
+        ? {}
+        : { storeId: { in: scopeInfo.accessibleIds } }),
     },
     orderBy: { scannedAt: "desc" },
     take: 1000,
@@ -533,6 +638,10 @@ export async function listScanHistory(input: {
   const q = (input.q ?? "").trim().toLowerCase();
   let rows: ScanHistoryRow[] = events.map((event) => ({
     id: event.id,
+    storeId: event.storeId,
+    storeName:
+      (event.storeId ? scopeInfo.storeNameById.get(event.storeId) : undefined) ||
+      (event.storeId ? `Store #${event.storeId}` : "—"),
     consignmentId: event.consignmentId ?? "",
     trackingCode: event.trackingCode ?? "",
     invoice: event.invoice ?? "",
@@ -548,6 +657,7 @@ export async function listScanHistory(input: {
   if (q) {
     rows = rows.filter((row) =>
       [
+        row.storeName,
         row.invoice,
         row.trackingCode,
         row.consignmentId,

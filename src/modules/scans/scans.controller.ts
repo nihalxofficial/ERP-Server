@@ -21,6 +21,7 @@ export const scan = asyncHandler(async (req, res) => {
     await scansService.scanParcel({
       code: String(req.body?.code ?? ""),
       scannedBy: user?.name,
+      actor: user ? { id: user.id, role: user.role, name: user.name } : undefined,
       device: String(req.body?.device ?? ""),
       items: Array.isArray(req.body?.items) ? req.body.items : undefined,
     }),
@@ -29,6 +30,7 @@ export const scan = asyncHandler(async (req, res) => {
 });
 
 export const history = asyncHandler(async (req, res) => {
+  const user = (req as AuthenticatedRequest).user;
   const query = req.query;
   const range =
     typeof query.range === "string" && RANGES.includes(query.range as Range)
@@ -41,6 +43,7 @@ export const history = asyncHandler(async (req, res) => {
       range,
       page: Number(query.page) || 1,
       perPage: Number(query.perPage) || 10,
+      actor: user ? { id: user.id, role: user.role, name: user.name } : undefined,
     }),
   );
 });
