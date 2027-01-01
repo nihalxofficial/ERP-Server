@@ -22,6 +22,7 @@ export const scan = asyncHandler(async (req, res) => {
       code: String(req.body?.code ?? ""),
       scannedBy: user?.name,
       device: String(req.body?.device ?? ""),
+      items: Array.isArray(req.body?.items) ? req.body.items : undefined,
     }),
     201,
   );

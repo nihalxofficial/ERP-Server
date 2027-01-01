@@ -1,15 +1,23 @@
 import { prisma } from "../../prisma";
 import { createAppError } from "../../middlewares/errorHandler";
 import { getSteadfastTrackingStatus } from "../../utils/steadfast";
+import { LOW_STOCK_FALLBACK } from "../../utils/product-options";
 import { getOrderById } from "../../utils/woocommerce";
-import { restoreProductStocks } from "../products/products.service";
 import { recordOrderTimeline } from "../orders/orderTimeline.service";
+import { syncOrderStock } from "../products/order-stock.service";
+import { DEFAULT_ERP_STOCK } from "../products/products.stock";
+import { syncLowStock } from "../inventory/inventory.service";
 import { getCurrentStoreId } from "../stores/stores.service";
 import {
   resolveScanBooking,
   type ScanLookupFailure,
   type ScanLookupField,
 } from "./scan-code";
+import {
+  checkReturnScanEligibility,
+  selectReturnScanLines,
+  type ReturnLineCandidate,
+} from "./return-scan";
 import type { DashboardRangeKey } from "../../types";
 
 const DHAKA = "+06:00";
@@ -61,6 +69,7 @@ function rangeBounds(range: DashboardRangeKey): { start: Date; end: Date } {
 
 export interface ScanResultItem {
   productId: number | null;
+  size?: string;
   name: string;
   quantity: number;
 }
@@ -77,15 +86,8 @@ export interface ScanResult {
   returnStatus: string;
   parcelStatus: string;
   items: ScanResultItem[];
-}
-
-async function releaseScanClaim(scanId: number): Promise<void> {
-  await prisma
-    .$transaction([
-      prisma.scanEventItem.deleteMany({ where: { scanId } }),
-      prisma.scanEvent.deleteMany({ where: { id: scanId } }),
-    ])
-    .catch(() => undefined);
+  requiresSelection?: boolean;
+  candidates?: ReturnLineCandidate[];
 }
 
 async function logScanLookupFailure(params: {
@@ -128,9 +130,11 @@ export async function scanParcel(input: {
   code: string;
   scannedBy?: string;
   device?: string;
+  items?: Array<{ lineItemId: number; quantity: number }>;
 }): Promise<ScanResult> {
   const rawCode = String(input.code ?? "");
   const scannedBy = input.scannedBy?.trim() || "System";
+  const device = input.device?.trim() || "Manual";
   const contextStoreId = await getCurrentStoreId();
   const claimFields = {
     id: true,
@@ -197,16 +201,33 @@ export async function scanParcel(input: {
   const trackingCode = (booking.trackingCode || tracking?.trackingCode || "").trim();
   const invoice = (booking.invoice || tracking?.invoice || "").trim();
   const orderId = booking.orderId!;
+  const storeId = contextStoreId ?? booking.storeId ?? 0;
 
-  const returnStatus = tracking?.returnStatus || "";
-  const parcelStatus =
-    tracking?.deliveryStatus || booking.lastStatus || "";
+  const returnStatus = String(tracking?.returnStatus ?? "").trim().toLowerCase();
+  const parcelStatus = String(
+    tracking?.deliveryStatus || booking.lastStatus || "",
+  )
+    .trim()
+    .toLowerCase();
+
+  // Block delivered or undispatched parcels before creating any scan event.
+  const eligibility = checkReturnScanEligibility(parcelStatus, returnStatus);
+  if (!eligibility.allowed) {
+    throw createAppError(
+      eligibility.message || "This parcel cannot be restocked by scan.",
+      409,
+    );
+  }
+
+  const orderNumber = invoice || String(orderId);
+  const dedupeKey = `${storeId}:${consignmentId || trackingCode || orderNumber}`;
 
   const duplicate = await prisma.scanEvent.findFirst({
     where: {
       OR: [
-        ...(consignmentId ? [{ consignmentId }] : []),
-        ...(trackingCode ? [{ trackingCode }] : []),
+        { dedupeKey },
+        ...(consignmentId ? [{ storeId, consignmentId }] : []),
+        ...(trackingCode ? [{ storeId, trackingCode }] : []),
       ],
     },
     select: { id: true },
@@ -218,56 +239,188 @@ export async function scanParcel(input: {
     );
   }
 
+  // Load order names from WooCommerce (best-effort) and ensure OrderStockLine rows exist.
   const order = await getOrderById(orderId).catch(() => null);
-  if (!order) {
-    throw createAppError("Order could not be loaded from WooCommerce.", 404);
+  if (order) {
+    const existingCount = await prisma.orderStockLine.count({
+      where: { storeId, orderId },
+    });
+    if (existingCount === 0) {
+      await syncOrderStock(order, {
+        storeId,
+        actorName: scannedBy,
+        note: `Initialized before return scan for #${order.number ?? orderId}`,
+      }).catch(() => undefined);
+    }
+  }
+  const nameByLineId = new Map<number, string>();
+  const nameByProductId = new Map<number, string>();
+  for (const line of order?.line_items ?? []) {
+    const n = String(line.name ?? `Product #${line.product_id}`).trim();
+    if (line.id) nameByLineId.set(Number(line.id), n);
+    if (line.product_id) nameByProductId.set(Number(line.product_id), n);
   }
 
-  const orderNumber = invoice || order.number || String(orderId);
-  const items = (order.line_items ?? [])
-    .map((line) => ({
-      productId: line.product_id,
-      variationId: line.variation_id,
-      name: line.name ?? `Product #${line.product_id}`,
-      quantity: Number(line.quantity) || 0,
-    }))
-    .filter((line) => line.quantity > 0);
+  const openLines = await prisma.orderStockLine.findMany({
+    where: { storeId, orderId, outQty: { gt: 0 } },
+    orderBy: { lineItemId: "asc" },
+  });
 
-  const device = input.device?.trim() || "Manual";
-  const storeId = contextStoreId ?? booking.storeId ?? null;
-  const dedupeKey = `${storeId ?? 0}:${
-    consignmentId || trackingCode || orderNumber
-  }`;
+  if (openLines.length === 0) {
+    throw createAppError(
+      "No out-of-stock units remain for this order. Nothing was restocked.",
+      409,
+    );
+  }
 
-  let scan: { id: number; scannedAt: Date } | undefined;
+  const candidates: ReturnLineCandidate[] = openLines.map((line) => ({
+    lineItemId: line.lineItemId,
+    productId: line.productId,
+    name:
+      nameByLineId.get(line.lineItemId) ||
+      nameByProductId.get(line.productId) ||
+      `Product #${line.productId}`,
+    size: line.size,
+    outQty: line.outQty,
+  }));
+
+  const selection = selectReturnScanLines({
+    candidates,
+    isPartialDelivery: eligibility.isPartialDelivery,
+    requestedItems: input.items,
+  });
+
+  if (selection.requiresSelection) {
+    return {
+      scanId: 0,
+      consignmentId,
+      trackingCode,
+      invoice: orderNumber,
+      orderId,
+      scannedBy,
+      device,
+      scannedAt: new Date().toISOString(),
+      returnStatus,
+      parcelStatus,
+      items: [],
+      requiresSelection: true,
+      candidates,
+    };
+  }
+
+  if (selection.selected.length === 0) {
+    throw createAppError("Select at least 1 item and quantity to restock.", 422);
+  }
+
+  // Atomic transaction with row locks:
+  // ScanEvent + ScanEventItem + ErpProductMeta.stock += n + OrderStockLine (outQty -= n, returnedQty += n) + StockLog
+  const postTxAlerts: Array<{
+    productId: number;
+    size: string;
+    productName: string;
+    stock: number;
+  }> = [];
+
+  let scan: { id: number; scannedAt: Date };
   try {
-    scan = await prisma.$transaction(async (tx) => {
-      const created = await tx.scanEvent.create({
-        data: {
-          storeId,
-          dedupeKey,
-          consignmentId: consignmentId || null,
-          trackingCode: trackingCode || null,
-          invoice: orderNumber,
-          orderId,
-          scannedBy,
-          device,
-          returnStatus: returnStatus || null,
-          parcelStatus: parcelStatus || null,
-        },
-      });
-      if (items.length > 0) {
+    scan = await prisma.$transaction(
+      async (tx) => {
+        await tx.$executeRaw`SELECT pg_advisory_xact_lock(hashtext(${`return-scan:${dedupeKey}`}))`;
+        const created = await tx.scanEvent.create({
+          data: {
+            storeId,
+            dedupeKey,
+            consignmentId: consignmentId || null,
+            trackingCode: trackingCode || null,
+            invoice: orderNumber,
+            orderId,
+            scannedBy,
+            device,
+            returnStatus: returnStatus || null,
+            parcelStatus: parcelStatus || null,
+          },
+        });
+
         await tx.scanEventItem.createMany({
-          data: items.map((item) => ({
+          data: selection.selected.map((item) => ({
             scanId: created.id,
-            productId: item.productId ?? null,
+            productId: item.productId,
+            size: item.size,
             name: item.name,
             quantity: item.quantity,
           })),
         });
-      }
-      return created;
-    });
+
+        for (const item of selection.selected) {
+          const lockedLines = await tx.$queryRaw<
+            Array<{ id: number; outQty: number; returnedQty: number }>
+          >`SELECT id, "outQty", "returnedQty" FROM "OrderStockLine" WHERE "storeId" = ${storeId} AND "orderId" = ${orderId} AND "lineItemId" = ${item.lineItemId} FOR UPDATE`;
+          const lockedLine = lockedLines[0];
+          if (!lockedLine || lockedLine.outQty <= 0) continue;
+          const restockQty = Math.min(item.quantity, lockedLine.outQty);
+
+          await tx.$executeRaw`SELECT pg_advisory_xact_lock(hashtext(${`${storeId}:${item.productId}:${item.size}`}))`;
+          const metaRows = await tx.$queryRaw<
+            Array<{ id: number; size: string; stock: number; cost: number }>
+          >`SELECT id, size, stock, cost FROM "ErpProductMeta" WHERE "storeId" = ${storeId} AND "productId" = ${item.productId} FOR UPDATE`;
+          const meta = metaRows.find((r) => r.size === item.size);
+          const before = meta?.stock ?? DEFAULT_ERP_STOCK;
+          const after = before + restockQty;
+
+          if (meta) {
+            await tx.erpProductMeta.update({
+              where: { id: meta.id },
+              data: { stock: after },
+            });
+          } else {
+            await tx.erpProductMeta.create({
+              data: {
+                storeId,
+                productId: item.productId,
+                size: item.size,
+                stock: after,
+                cost: metaRows[0]?.cost ?? 0,
+                source: "auto",
+              },
+            });
+          }
+
+          await tx.orderStockLine.update({
+            where: { id: lockedLine.id },
+            data: {
+              outQty: Math.max(0, lockedLine.outQty - restockQty),
+              returnedQty: lockedLine.returnedQty + restockQty,
+            },
+          });
+
+          await tx.stockLog.create({
+            data: {
+              storeId,
+              productId: item.productId,
+              size: item.size,
+              productName: item.name,
+              type: "return_restock",
+              quantity: restockQty,
+              beforeQty: before,
+              afterQty: after,
+              orderId,
+              actorName: scannedBy,
+              note: `Return scan ${consignmentId || orderNumber} (${device})`,
+            },
+          });
+
+          postTxAlerts.push({
+            productId: item.productId,
+            size: item.size,
+            productName: item.name,
+            stock: after,
+          });
+        }
+
+        return created;
+      },
+      { timeout: 30_000 },
+    );
   } catch (error) {
     if (
       typeof error === "object" &&
@@ -283,58 +436,25 @@ export async function scanParcel(input: {
     throw error;
   }
 
-  if (!scan) {
-    throw createAppError("Scan failed.", 500);
-  }
-
-  // Only the scan that won the unique claim restocks, using this parcel's exact
-  // products and quantities. A failed Woo stock update must never look like
-  // success: total failure releases the claim so staff can scan again, partial
-  // failure keeps the claim (no double restock) and tells staff to fix manually.
-  if (items.length > 0) {
-    let result: Awaited<ReturnType<typeof restoreProductStocks>>;
-    try {
-      result = await restoreProductStocks(
-        items.map((item) => ({
-          productId: item.productId,
-          variationId: item.variationId,
-          quantity: item.quantity,
-          orderNumber,
-          orderId,
-        })),
-        { skipClaim: true },
-      );
-    } catch (error) {
-      await releaseScanClaim(scan.id);
-      throw createAppError(
-        `Scan recorded but stock could not be restocked: ${
-          error instanceof Error ? error.message : "WooCommerce update failed"
-        }. Nothing was restocked — scan the parcel again to retry.`,
-        502,
-      );
-    }
-    if (result.failed > 0 && result.succeeded === 0) {
-      await releaseScanClaim(scan.id);
-      throw createAppError(
-        `Scan recorded but stock could not be restocked: ${result.errors.join(" ")} Nothing was restocked — scan the parcel again to retry.`,
-        502,
-      );
-    }
-    if (result.failed > 0) {
-      throw createAppError(
-        `Parcel scanned and partly restocked (${result.succeeded} item(s) done, ${result.failed} failed: ${result.errors.join(" ")}). Do not scan again — fix the failed item(s) manually.`,
-        502,
-      );
-    }
+  for (const alert of postTxAlerts) {
+    await syncLowStock({
+      storeId,
+      productId: alert.productId,
+      size: alert.size,
+      productName: alert.productName,
+      stock: alert.stock,
+      threshold: LOW_STOCK_FALLBACK,
+    }).catch(() => undefined);
   }
 
   await recordOrderTimeline({
     orderId,
-    type: "tracking",
+    storeId,
+    type: "restock",
     actor: scannedBy,
-    message: `Courier status: ${
-      returnStatus || parcelStatus || "updated"
-    } (scanned via ${device}).`,
+    message: `Return scanned (${returnStatus || parcelStatus || "returned"}): ${selection.selected
+      .map((i) => `${i.name}${i.size ? ` ${i.size}` : ""} +${i.quantity}`)
+      .join(", ")}.`,
   });
 
   return {
@@ -348,7 +468,12 @@ export async function scanParcel(input: {
     scannedAt: scan.scannedAt.toISOString(),
     returnStatus,
     parcelStatus,
-    items,
+    items: selection.selected.map((i) => ({
+      productId: i.productId,
+      size: i.size,
+      name: i.name,
+      quantity: i.quantity,
+    })),
   };
 }
 
@@ -398,6 +523,7 @@ export async function listScanHistory(input: {
     const list = itemsByScan.get(item.scanId) ?? [];
     list.push({
       productId: item.productId,
+      size: item.size || "",
       name: item.name,
       quantity: item.quantity,
     });
@@ -405,47 +531,7 @@ export async function listScanHistory(input: {
   }
 
   const q = (input.q ?? "").trim().toLowerCase();
-  const seen = new Set<string>();
-  for (const event of events) {
-    for (const key of [event.consignmentId, event.trackingCode, event.invoice]) {
-      if (key) seen.add(key);
-    }
-  }
-
-  // Keep older received logs visible in the same history (no product lines).
-  const oldLogs = await prisma.receivedLog
-    .findMany({
-      where: {
-        receivedAt: { gte: start, lte: end },
-        ...(storeId ? { storeId } : {}),
-      },
-      orderBy: { receivedAt: "desc" },
-      take: 1000,
-    })
-    .catch(() => []);
-
-  const legacyRows: ScanHistoryRow[] = oldLogs
-    .filter((log) => {
-      const keys = [log.consignmentId, log.trackingCode, log.invoice].filter(
-        Boolean,
-      ) as string[];
-      return !keys.some((key) => seen.has(key));
-    })
-    .map((log) => ({
-      id: -log.id,
-      consignmentId: log.consignmentId ?? "",
-      trackingCode: log.trackingCode ?? "",
-      invoice: log.invoice ?? "",
-      orderId: log.orderId,
-      scannedBy: log.scannedBy ?? "System",
-      device: "Manual",
-      returnStatus: log.stockRestored ? "restocked" : "",
-      parcelStatus: "received",
-      scannedAt: log.receivedAt.toISOString(),
-      items: [],
-    }));
-
-  let rows: ScanHistoryRow[] = [...events.map((event) => ({
+  let rows: ScanHistoryRow[] = events.map((event) => ({
     id: event.id,
     consignmentId: event.consignmentId ?? "",
     trackingCode: event.trackingCode ?? "",
@@ -457,10 +543,7 @@ export async function listScanHistory(input: {
     parcelStatus: event.parcelStatus ?? "",
     scannedAt: event.scannedAt.toISOString(),
     items: itemsByScan.get(event.id) ?? [],
-  })), ...legacyRows].sort(
-    (a, b) =>
-      new Date(b.scannedAt).getTime() - new Date(a.scannedAt).getTime(),
-  );
+  }));
 
   if (q) {
     rows = rows.filter((row) =>
@@ -468,7 +551,7 @@ export async function listScanHistory(input: {
         row.invoice,
         row.trackingCode,
         row.consignmentId,
-        ...row.items.map((item) => item.name),
+        ...row.items.map((item) => `${item.name} ${item.size ?? ""}`),
       ]
         .join(" ")
         .toLowerCase()
@@ -489,4 +572,3 @@ export async function listScanHistory(input: {
     filters: { q: input.q ?? "", range },
   };
 }
-

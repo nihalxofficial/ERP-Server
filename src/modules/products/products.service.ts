@@ -502,18 +502,25 @@ export async function updateProductStock(
   const product = await getProductById(id).catch(() => null);
   const result = await changeErpProductStock({
     productId: id,
+    size: input.size ?? "",
     productName: product?.name ?? "",
     sku: product?.sku ?? null,
-    mode: input.direction === "in" ? "in" : "out",
+    mode:
+      input.direction === "set"
+        ? "set"
+        : input.direction === "in"
+          ? "in"
+          : "out",
     quantity: input.quantity,
     type: "adjust",
     actorId: actor?.id,
     actorName: actor?.name,
-    note: input.note,
+    note: input.note?.trim() || null,
   });
 
   return {
     productId: id,
+    size: result.size,
     stock: result.after,
     before: result.before,
     after: result.after,
@@ -607,13 +614,17 @@ export async function deleteProductVariation(
   );
 }
 
-export async function bulkUpdateProductStock(input: ProductBulkStockInput) {
+export async function bulkUpdateProductStock(
+  input: ProductBulkStockInput,
+  actor?: { id?: string; name?: string },
+) {
   return Promise.all(
     Array.from(new Set(input.ids)).map(async (id) => {
       try {
         const product = await getProductById(id).catch(() => null);
         const result = await changeErpProductStock({
           productId: id,
+          size: input.size ?? "",
           productName: product?.name ?? "",
           sku: product?.sku ?? null,
           mode:
@@ -624,9 +635,11 @@ export async function bulkUpdateProductStock(input: ProductBulkStockInput) {
                 : "out",
           quantity: input.quantity,
           type: "bulk_stock",
-          note: "Bulk stock update",
+          actorId: actor?.id,
+          actorName: actor?.name,
+          note: input.note?.trim() || "Bulk stock update",
         });
-        return { id, stock: result.after };
+        return { id, size: result.size, stock: result.after };
       } catch (error) {
         return {
           id,
@@ -817,168 +830,119 @@ export async function restoreProductStocks(
     quantity: number;
     orderNumber?: string;
     orderId?: number;
+    size?: string;
   }>,
-  options: { skipClaim?: boolean } = {},
+  _options?: { skipClaim?: boolean },
 ) {
+  const storeId = (await getCurrentStoreId()) ?? 0;
   let succeeded = 0;
   let failed = 0;
   const errors: string[] = [];
 
-  // Restock must name its order, otherwise there is no claim guarding it
-  // and the same stock could be restored again and again.
-  if (items.some((item) => !item.orderNumber?.trim())) {
-    throw createAppError(
-      "Order number is required to restock a return.",
-      422,
-    );
-  }
-
-  const orderNumbers = [
-    ...new Set(items.map((item) => item.orderNumber).filter(Boolean)),
-  ] as string[];
-
-  // Verify quantities against the real Woo order when its ID is known, so a
-  // client cannot restock more units than the order contained.
+  const byOrder = new Map<number, typeof items>();
   for (const item of items) {
-    if (!item.orderId) continue;
-    const order = await getOrderById(item.orderId).catch(() => null);
-    if (!order) continue;
-    const ordered = (order.line_items ?? [])
-      .filter(
-        (line) =>
-          line.product_id === item.productId &&
-          (item.variationId
-            ? line.variation_id === item.variationId
-            : !line.variation_id),
-      )
-      .reduce((sum, line) => sum + (Number(line.quantity) || 0), 0);
-    if (ordered > 0 && item.quantity > ordered) {
-      throw createAppError(
-        `Restock quantity ${item.quantity} exceeds ordered quantity ${ordered} for product #${item.productId}.`,
-        422,
+    const orderId = Number(item.orderId) || 0;
+    if (!orderId) {
+      failed += 1;
+      errors.push(
+        `Product #${item.productId} is missing an orderId. Use /courier/scan or manual Stock In.`,
       );
+      continue;
     }
-  }
-  const orderIdByNumber = new Map(
-    items
-      .filter((item) => item.orderNumber && item.orderId)
-      .map((item) => [item.orderNumber as string, item.orderId as number]),
-  );
-  const claims: Array<{ id: number; created: boolean }> = [];
-
-  const releaseClaims = async () => {
-    for (const claim of claims) {
-      if (claim.created) {
-        await prisma.receivedLog
-          .delete({ where: { id: claim.id } })
-          .catch(() => undefined);
-      } else {
-        await prisma.receivedLog
-          .update({ where: { id: claim.id }, data: { stockRestored: false } })
-          .catch(() => undefined);
-      }
-    }
-  };
-
-  const claimStoreId = await getCurrentStoreId();
-
-  if (!options.skipClaim) {
-  for (const invoice of orderNumbers) {
-    // Claim the oldest not-yet-restocked parcel for this order, so a resent
-    // parcel returned again can restock even after an earlier return did.
-    const orderId = orderIdByNumber.get(invoice);
-    const existing = await prisma.receivedLog.findFirst({
-      where: {
-        stockRestored: false,
-        storeId: claimStoreId,
-        OR: [{ invoice }, ...(orderId ? [{ orderId }] : [])],
-      },
-      orderBy: { id: "asc" },
-      select: { id: true },
-    });
-
-    if (existing) {
-      const claim = await prisma.receivedLog.updateMany({
-        where: { id: existing.id, stockRestored: false },
-        data: { stockRestored: true },
-      });
-
-      if (claim.count === 0) {
-        await releaseClaims();
-        return { succeeded: 0, failed: 0, errors: [], skipped: true };
-      }
-
-      claims.push({ id: existing.id, created: false });
-    } else if (
-      await prisma.receivedLog.findFirst({
-        where: {
-          stockRestored: true,
-          storeId: claimStoreId,
-          OR: [{ invoice }, ...(orderId ? [{ orderId }] : [])],
-        },
-        select: { id: true },
-      })
-    ) {
-      await releaseClaims();
-      return { succeeded: 0, failed: 0, errors: [], skipped: true };
-    } else {
-      const created = await prisma.receivedLog.create({
-        data: {
-          storeId: claimStoreId,
-          invoice,
-          stockRestored: true,
-          note: "Manual return restock",
-        },
-      });
-      claims.push({ id: created.id, created: true });
-    }
-  }
+    const list = byOrder.get(orderId) ?? [];
+    list.push(item);
+    byOrder.set(orderId, list);
   }
 
-  for (const item of items) {
-    const productId = Number(item.productId);
-    const quantity = Number(item.quantity);
-
+  for (const [orderId, orderItems] of byOrder.entries()) {
     try {
-      await changeErpProductStock({
-        productId,
-        mode: "in",
-        quantity,
-        type: "return_restock",
-        orderId: item.orderId ?? null,
-        note: item.orderNumber
-          ? `Return restock for invoice ${item.orderNumber}`
-          : "Return restock",
+      await prisma.$transaction(async (tx) => {
+        const lines = await tx.$queryRaw<
+          Array<{
+            id: number;
+            lineItemId: number;
+            productId: number;
+            size: string;
+            outQty: number;
+            returnedQty: number;
+          }>
+        >`SELECT id, "lineItemId", "productId", size, "outQty", "returnedQty" FROM "OrderStockLine" WHERE "storeId" = ${storeId} AND "orderId" = ${orderId} AND "outQty" > 0 FOR UPDATE`;
+
+        for (const reqItem of orderItems) {
+          const targetLine = lines.find(
+            (l) =>
+              l.productId === Number(reqItem.productId) &&
+              (!reqItem.size || l.size === reqItem.size) &&
+              l.outQty > 0,
+          );
+          if (!targetLine) {
+            failed += 1;
+            errors.push(
+              `Order #${orderId} product #${reqItem.productId} has no remaining outQty to restock.`,
+            );
+            continue;
+          }
+          const qty = Math.min(targetLine.outQty, Math.max(0, Number(reqItem.quantity) || 0));
+          if (qty <= 0) continue;
+
+          const metaRows = await tx.$queryRaw<
+            Array<{ id: number; size: string; stock: number; cost: number }>
+          >`SELECT id, size, stock, cost FROM "ErpProductMeta" WHERE "storeId" = ${storeId} AND "productId" = ${targetLine.productId} FOR UPDATE`;
+          const meta = metaRows.find((r) => r.size === targetLine.size);
+          const before = meta?.stock ?? DEFAULT_ERP_STOCK;
+          const after = before + qty;
+
+          if (meta) {
+            await tx.erpProductMeta.update({
+              where: { id: meta.id },
+              data: { stock: after },
+            });
+          } else {
+            await tx.erpProductMeta.create({
+              data: {
+                storeId,
+                productId: targetLine.productId,
+                size: targetLine.size,
+                stock: after,
+                cost: metaRows[0]?.cost ?? 0,
+                source: "auto",
+              },
+            });
+          }
+
+          await tx.orderStockLine.update({
+            where: { id: targetLine.id },
+            data: {
+              outQty: targetLine.outQty - qty,
+              returnedQty: targetLine.returnedQty + qty,
+            },
+          });
+          targetLine.outQty -= qty;
+
+          await tx.stockLog.create({
+            data: {
+              storeId,
+              productId: targetLine.productId,
+              size: targetLine.size,
+              type: "return_restock",
+              quantity: qty,
+              beforeQty: before,
+              afterQty: after,
+              orderId,
+              actorName: "System",
+              note: reqItem.orderNumber
+                ? `Return restock for invoice ${reqItem.orderNumber}`
+                : "Return restock",
+            },
+          });
+          succeeded += 1;
+        }
       });
-      succeeded += 1;
     } catch (error) {
       failed += 1;
       errors.push(
-        error instanceof Error ? error.message : `Product #${productId} failed`,
+        error instanceof Error ? error.message : `Order #${orderId} failed.`,
       );
-    }
-  }
-
-  if (succeeded === 0 && failed > 0) {
-    await releaseClaims();
-  } else if (failed > 0) {
-    errors.push(
-      "Some items failed. Fix them manually and do not restock this return again.",
-    );
-  }
-
-  if (succeeded > 0) {
-    for (const orderNumber of orderNumbers) {
-      const orderId =
-        orderIdByNumber.get(orderNumber) ??
-        (/^\d+$/.test(orderNumber) ? Number(orderNumber) : undefined);
-      if (!orderId) continue;
-      await recordOrderTimeline({
-        orderId,
-        type: "restock",
-        actor: "System",
-        message: `Return restock completed for invoice ${orderNumber} (${succeeded} item(s)).`,
-      });
     }
   }
 
