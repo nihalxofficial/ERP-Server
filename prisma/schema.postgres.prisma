@@ -244,8 +244,15 @@ model CourierBooking {
   orderId       Int?
   status        String   @default("pending")
   consignmentId String?
-  trackingCode  String?
-  note          String?
+  trackingCode     String?
+  recipientName    String?
+  recipientPhone   String?
+  recipientAddress String?
+  codAmount        Float?
+  returnReason     String?
+  returnNote       String?
+  requestedAt      DateTime?
+  note             String?
   error         String?
   lastStatus    String?
   lastSyncedAt  DateTime?
