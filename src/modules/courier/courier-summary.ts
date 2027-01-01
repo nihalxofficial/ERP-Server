@@ -295,7 +295,7 @@ export function aggregateCourierBookings(
         invoice: row.invoice,
         consignmentId: row.consignmentId ?? "",
         trackingCode: row.trackingCode ?? "",
-        recipientName: row.recipientName ?? "—",
+        recipientName: row.recipientName ?? "",
         recipientPhone: row.recipientPhone ?? "",
         codAmount: Math.max(0, Number(row.codAmount) || 0),
         status: (row.lastStatus || row.status || "in_review").toLowerCase(),

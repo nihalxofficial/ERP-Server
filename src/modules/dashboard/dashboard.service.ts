@@ -7,6 +7,7 @@ import { getAccountsData } from "../accounts/accounts.service";
 import type { AccountsRangeKey } from "../../types";
 import {
   getOrderStatusTotals,
+  getOrdersPage,
   getProducts,
   getRecentOrders,
   getSalesReport,
@@ -313,6 +314,25 @@ function buildFinancial(
   ];
 }
 
+function parcelRecipientName(order: WooOrder): string {
+  const billing = order.billing ?? {};
+  const shipping = order.shipping ?? {};
+  const name = [
+    billing.first_name || shipping.first_name,
+    billing.last_name || shipping.last_name,
+  ]
+    .filter(Boolean)
+    .join(" ")
+    .trim();
+  return name || billing.company || shipping.company || "";
+}
+
+function parcelRecipientPhone(order: WooOrder): string {
+  const billing = order.billing ?? {};
+  const shipping = order.shipping ?? {};
+  return String(billing.phone || shipping.phone || "").trim();
+}
+
 function buildSales(
   dailyReport: SalesReport | null,
   monthlyReport: SalesReport | null,
@@ -593,7 +613,6 @@ function buildSteadfastMetrics(
   activeReturnRequests: number | null,
   range: DashboardRange,
   currencySymbol: string,
-  showBalance = false,
 ): SteadfastMetric[] {
   const delivered = stats?.delivered.count ?? 0;
   const partial = stats?.partial.count ?? 0;
@@ -648,15 +667,13 @@ function buildSteadfastMetrics(
     },
   ];
 
-  if (showBalance) {
-    metrics.push({
-      label: "Current Balance",
-      value: balance,
-      subtitle: "Steadfast account (all stores)",
-      note: "Account-wide balance returned by SteadFast /get_balance (admin only).",
-      tone: "indigo",
-    });
-  }
+  metrics.push({
+    label: "Current Balance",
+    value: balance,
+    subtitle: "Steadfast account (all stores)",
+    note: "Account-wide balance returned by SteadFast /get_balance.",
+    tone: "indigo",
+  });
 
   return metrics;
 }
@@ -1029,9 +1046,7 @@ export async function getDashboardData(
         timeZone,
         latestLimit: 0,
       }),
-      steadfast.configured && isAdmin
-        ? getSteadfastBalance()
-        : Promise.resolve(null),
+      steadfast.configured ? getSteadfastBalance() : Promise.resolve(null),
       steadfast.configured ? getSteadfastPayments() : Promise.resolve([]),
     ]);
 
@@ -1041,25 +1056,64 @@ export async function getDashboardData(
     parcelStates = summary.parcelStates;
     activeReturnRequests = summary.returnRequests;
     lastSyncedAt = summary.lastSyncedAt;
-    steadfastRecentParcels = summary.latestParcels.map((row) => ({
-      state: (
-        ["in_review", "delivery_processing", "cod_processing", "return_requests"].includes(
-          row.state,
-        )
-          ? row.state
-          : "delivery_processing"
-      ) as SteadfastParcelStateKey,
-      stateLabel: row.stateLabel,
-      invoice: row.invoice,
-      consignmentId: row.consignmentId,
-      trackingCode: row.trackingCode,
-      recipientName: row.recipientName,
-      recipientPhone: row.recipientPhone,
-      codAmount: row.codAmount,
-      status: row.status,
-      createdAt: row.createdAt,
-      createdAtLabel: formatUpdatedAt(row.createdAt, timeZone),
-    }));
+
+    const orderById = new Map<number, WooOrder>(
+      (orders ?? []).map((order) => [order.id, order]),
+    );
+    const missingOrderIds = Array.from(
+      new Set(
+        summary.latestParcels
+          .map((row) => row.orderId)
+          .filter(
+            (id): id is number =>
+              typeof id === "number" && id > 0 && !orderById.has(id),
+          ),
+      ),
+    );
+    if (missingOrderIds.length > 0 && woocommerce.configured) {
+      try {
+        const { orders: extraOrders } = await getOrdersPage({
+          page: 1,
+          perPage: Math.min(100, missingOrderIds.length),
+          include: missingOrderIds,
+          status: "any",
+        });
+        for (const order of extraOrders) {
+          orderById.set(order.id, order);
+        }
+      } catch {
+        // Keep booking/order fallbacks when WooCommerce cannot be read.
+      }
+    }
+
+    steadfastRecentParcels = summary.latestParcels.map((row) => {
+      const order = row.orderId ? orderById.get(row.orderId) : undefined;
+      const name = (row.recipientName || "").trim();
+      const phone = (row.recipientPhone || "").trim();
+      return {
+        state: (
+          ["in_review", "delivery_processing", "cod_processing", "return_requests"].includes(
+            row.state,
+          )
+            ? row.state
+            : "delivery_processing"
+        ) as SteadfastParcelStateKey,
+        stateLabel: row.stateLabel,
+        invoice: row.invoice,
+        consignmentId: row.consignmentId,
+        trackingCode: row.trackingCode,
+        recipientName:
+          (name && name !== "—" ? name : order ? parcelRecipientName(order) : "") ||
+          "—",
+        recipientPhone:
+          (phone && phone !== "—" ? phone : order ? parcelRecipientPhone(order) : "") ||
+          "—",
+        codAmount: row.codAmount,
+        status: row.status,
+        createdAt: row.createdAt,
+        createdAtLabel: formatUpdatedAt(row.createdAt, timeZone),
+      };
+    });
   } else {
     warnings.push(`Store courier summary: ${errorMessage(rangeSummaryRes.reason)}`);
   }
@@ -1125,7 +1179,6 @@ export async function getDashboardData(
         activeReturnRequests,
         range,
         currencySymbol,
-        isAdmin,
       )
     : [];
   const steadfastParcelStates = buildParcelStates(parcelStates);

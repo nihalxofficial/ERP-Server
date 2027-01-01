@@ -227,11 +227,23 @@ export async function serverFetch<T>(
   });
 
   if (response.status === 401) {
-    externalBreakers.set(authScope, {
-      until: Date.now() + BREAKER_MS,
-      message:
-        "External service key check required. Calls with this API key are paused for 10 minutes after an authentication failure. Fix the key and test the connection.",
-    });
+    let pathname = "/";
+    try {
+      pathname = new URL(url).pathname;
+    } catch {
+      // Keep fallback pathname.
+    }
+    const group = endpointGroupForPath(pathname);
+    // SteadFast returns HTTP 401 for "not found" lookups as well as bad
+    // credentials. Those resource lookups must not pause unrelated endpoints
+    // such as /get_balance and /stats for the next 10 minutes.
+    if (!["tracking", "returns", "payments"].includes(group)) {
+      externalBreakers.set(authScope, {
+        until: Date.now() + BREAKER_MS,
+        message:
+          "External service key check required. Calls with this API key are paused for 10 minutes after an authentication failure. Fix the key and test the connection.",
+      });
+    }
   } else if (response.status === 429) {
     externalBreakers.set(rateScope, {
       until: Date.now() + BREAKER_MS,
