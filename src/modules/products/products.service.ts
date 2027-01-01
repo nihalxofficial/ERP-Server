@@ -987,10 +987,22 @@ export async function restoreProductStocks(
 
 export async function getProductCost(productId: number) {
   const storeId = (await getCurrentStoreId()) ?? 0;
-  return prisma.erpProductMeta.findUnique({
-    where: { storeId_productId: { storeId, productId } },
-    select: { cost: true, stock: true, note: true, source: true },
+  const rows = await prisma.erpProductMeta.findMany({
+    where: { storeId, productId },
+    select: { size: true, cost: true, stock: true, note: true, source: true },
+    orderBy: { size: "asc" },
   });
+  if (rows.length === 0) return null;
+  const sizedRows = rows.filter((row) => row.size !== "");
+  const activeRows = sizedRows.length > 0 ? sizedRows : rows;
+  const totalStock = activeRows.reduce((sum, row) => sum + row.stock, 0);
+  return {
+    cost: activeRows[0]?.cost ?? rows[0].cost,
+    stock: totalStock,
+    note: activeRows[0]?.note ?? rows[0].note,
+    source: activeRows[0]?.source ?? rows[0].source,
+    sizes: rows,
+  };
 }
 
 export async function saveProductCost(
@@ -999,12 +1011,26 @@ export async function saveProductCost(
   note?: string,
 ) {
   const storeId = (await getCurrentStoreId()) ?? 0;
-  return prisma.erpProductMeta.upsert({
-    where: { storeId_productId: { storeId, productId } },
-    update: { cost, note: note ?? null, source: "manual" },
-    create: {
+  const existing = await prisma.erpProductMeta.findMany({
+    where: { storeId, productId },
+    select: { id: true },
+  });
+  if (existing.length > 0) {
+    // Cost updates apply to all size rows of a product.
+    await prisma.erpProductMeta.updateMany({
+      where: { storeId, productId },
+      data: { cost, note: note ?? null, source: "manual" },
+    });
+    return prisma.erpProductMeta.findFirst({
+      where: { storeId, productId },
+      orderBy: { size: "asc" },
+    });
+  }
+  return prisma.erpProductMeta.create({
+    data: {
       storeId,
       productId,
+      size: "",
       cost,
       stock: DEFAULT_ERP_STOCK,
       note: note ?? null,

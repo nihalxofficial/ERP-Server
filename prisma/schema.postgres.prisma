@@ -120,14 +120,33 @@ model ErpProductMeta {
   id        Int      @id @default(autoincrement())
   storeId   Int?
   productId Int
+  size      String   @default("")
   cost      Float    @default(0)
   stock     Int      @default(10)
   source    String   @default("manual")
   note      String?
   createdAt DateTime @default(now())
   updatedAt DateTime @updatedAt
-  @@unique([storeId, productId])
+  @@unique([storeId, productId, size])
+  @@index([storeId, productId])
   @@index([storeId])
+}
+
+model OrderStockLine {
+  id          Int      @id @default(autoincrement())
+  storeId     Int      @default(0)
+  orderId     Int
+  lineItemId  Int
+  productId   Int
+  size        String   @default("")
+  outQty      Int      @default(0)
+  returnedQty Int      @default(0)
+  needsReview Boolean  @default(false)
+  createdAt   DateTime @default(now())
+  updatedAt   DateTime @updatedAt
+  @@unique([storeId, orderId, lineItemId])
+  @@index([storeId, orderId])
+  @@index([storeId, productId, size])
 }
 
 model Reminder {
@@ -158,6 +177,7 @@ model StockLog {
   storeId     Int?
   productId   Int
   variationId Int?
+  size        String   @default("")
   productName String?
   type        String
   quantity    Int
@@ -180,6 +200,7 @@ model LowStockAlert {
   alertKey    String?  @unique
   productId   Int
   variationId Int?
+  size        String   @default("")
   productName String
   sku         String?
   stock       Int
@@ -536,6 +557,7 @@ model ScanEventItem {
   id        Int    @id @default(autoincrement())
   scanId    Int
   productId Int?
+  size      String @default("")
   name      String
   quantity  Int
   @@index([scanId])

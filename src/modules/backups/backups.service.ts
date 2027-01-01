@@ -1,4 +1,4 @@
-﻿import { gzipSync, gunzipSync } from "node:zlib";
+import { gzipSync, gunzipSync } from "node:zlib";
 import { getStoreTimeZone } from "../../config/env";
 import { decryptSecret, encryptSecret } from "../../utils/crypto";
 import { createAppError } from "../../middlewares/errorHandler";
@@ -9,6 +9,7 @@ import {
   zonedDateTimeToDate,
 } from "../../utils/timezone";
 import { invalidateStoreCache } from "../stores/stores.service";
+import { normalizeStockBackupTables } from "./backup-normalize";
 
 export type BackupFrequency = "off" | "daily" | "weekly";
 
@@ -58,6 +59,7 @@ const SERIAL_TABLES = [
   "RolePermission",
   "Expense",
   "ErpProductMeta",
+  "OrderStockLine",
   "Reminder",
   "OrderNote",
   "StockLog",
@@ -255,6 +257,7 @@ export async function createBackup(
       settings,
       expenses,
       erpProductMeta,
+      orderStockLines,
       reminders,
       orderNotes,
       stockLogs,
@@ -292,6 +295,7 @@ export async function createBackup(
       prisma.setting.findMany(),
       prisma.expense.findMany(),
       prisma.erpProductMeta.findMany(),
+      prisma.orderStockLine.findMany(),
       prisma.reminder.findMany(),
       prisma.orderNote.findMany(),
       prisma.stockLog.findMany(),
@@ -331,6 +335,7 @@ export async function createBackup(
       settings,
       expenses,
       erpProductMeta,
+      orderStockLines,
       reminders,
       orderNotes,
       stockLogs,
@@ -458,7 +463,7 @@ function asRows<T>(value: unknown): T[] {
 
 export async function restoreFromSnapshot(
   snapshot: BackupSnapshot,
-): Promise<{ restoredRecords: number }> {
+): Promise<{ restoredRecords: number; warnings: string[] }> {
   const t = snapshot.tables;
   if (!t || typeof t !== "object") {
     throw createAppError("Invalid backup snapshot format.", 422);
@@ -491,6 +496,8 @@ export async function restoreFromSnapshot(
     );
   }
 
+  const normalized = normalizeStockBackupTables(t);
+  const warnings = [...normalized.warnings];
   await createBackup("pre-restore");
 
   let restoredRecords = 0;
@@ -514,6 +521,7 @@ export async function restoreFromSnapshot(
       await tx.role.deleteMany();
       await tx.setting.deleteMany();
       await tx.expense.deleteMany();
+      await tx.orderStockLine.deleteMany();
       await tx.erpProductMeta.deleteMany();
       await tx.reminder.deleteMany();
       await tx.orderNote.deleteMany();
@@ -573,16 +581,15 @@ export async function restoreFromSnapshot(
       await insert("expenses", (data) =>
         tx.expense.createMany({ data: data as never }),
       );
-      const erpProductMetaRows = (
-        Array.isArray(t.erpProductMeta)
-          ? t.erpProductMeta
-          : Array.isArray(t.productCosts)
-            ? t.productCosts
-            : []
-      ) as never[];
-      if (erpProductMetaRows.length > 0) {
+      if (normalized.erpProductMeta.length > 0) {
         const created = await tx.erpProductMeta.createMany({
-          data: erpProductMetaRows,
+          data: normalized.erpProductMeta as never[],
+        });
+        restoredRecords += created.count;
+      }
+      if (normalized.orderStockLines.length > 0) {
+        const created = await tx.orderStockLine.createMany({
+          data: normalized.orderStockLines as never[],
         });
         restoredRecords += created.count;
       }
@@ -592,12 +599,18 @@ export async function restoreFromSnapshot(
       await insert("orderNotes", (data) =>
         tx.orderNote.createMany({ data: data as never }),
       );
-      await insert("stockLogs", (data) =>
-        tx.stockLog.createMany({ data: data as never }),
-      );
-      await insert("lowStockAlerts", (data) =>
-        tx.lowStockAlert.createMany({ data: data as never }),
-      );
+      if (normalized.stockLogs.length > 0) {
+        const created = await tx.stockLog.createMany({
+          data: normalized.stockLogs as never[],
+        });
+        restoredRecords += created.count;
+      }
+      if (normalized.lowStockAlerts.length > 0) {
+        const created = await tx.lowStockAlert.createMany({
+          data: normalized.lowStockAlerts as never[],
+        });
+        restoredRecords += created.count;
+      }
       await insert("orderAssignments", (data) =>
         tx.orderAssignment.createMany({ data: data as never }),
       );
@@ -655,9 +668,12 @@ export async function restoreFromSnapshot(
       await insert("scanEvents", (data) =>
         tx.scanEvent.createMany({ data: data as never }),
       );
-      await insert("scanEventItems", (data) =>
-        tx.scanEventItem.createMany({ data: data as never }),
-      );
+      if (normalized.scanEventItems.length > 0) {
+        const created = await tx.scanEventItem.createMany({
+          data: normalized.scanEventItems as never[],
+        });
+        restoredRecords += created.count;
+      }
       await insert("customerAssignments", (data) =>
         tx.customerAssignment.createMany({ data: data as never }),
       );
@@ -679,7 +695,7 @@ export async function restoreFromSnapshot(
   );
 
   invalidateStoreCache();
-  return { restoredRecords };
+  return { restoredRecords, warnings };
 }
 
 export async function restoreFromContent(content: string) {

@@ -1,57 +1,137 @@
 import { prisma } from "../../prisma";
 import { LOW_STOCK_FALLBACK } from "../../utils/product-options";
-import type { WooOrder } from "../../types";
+import { normalizeSize } from "../../utils/size-resolver";
 import {
   recordStockMovement,
   syncLowStock,
 } from "../inventory/inventory.service";
 import { getCurrentStoreId } from "../stores/stores.service";
 
+// UPDATE 1: Default stock for a new ErpProductMeta row (including a new size)
+// is 10 until staff sets the real quantity. A sized product's "" row stays 0
+// and is never counted in totals.
 export const DEFAULT_ERP_STOCK = 10;
 
-const RESTOCK_STATUSES = new Set(["cancelled", "failed", "trash"]);
+export interface SizeStockRow {
+  size: string;
+  stock: number;
+  cost: number;
+}
 
-export function isRestockStatus(status?: string | null): boolean {
-  return Boolean(status && RESTOCK_STATUSES.has(status));
+export interface ProductMetaSummary {
+  stock: number;
+  cost: number;
+  isSized: boolean;
+  sizes: SizeStockRow[];
+}
+
+export function summarizeProductMetaRows(
+  rows: Array<{ size: string; stock: number; cost: number }>,
+): ProductMetaSummary {
+  if (rows.length === 0) {
+    return {
+      stock: DEFAULT_ERP_STOCK,
+      cost: 0,
+      isSized: false,
+      sizes: [],
+    };
+  }
+  const sizedRows = rows
+    .filter((row) => row.size !== "")
+    .sort((a, b) => a.size.localeCompare(b.size));
+  const isSized = sizedRows.length > 0;
+  // Never count the "" row of a sized product in totals.
+  const counted = isSized ? sizedRows : rows;
+  const totalStock = counted.reduce((sum, row) => sum + row.stock, 0);
+  const cost = counted[0]?.cost ?? rows[0]?.cost ?? 0;
+
+  return {
+    stock: totalStock,
+    cost,
+    isSized,
+    sizes: isSized ? sizedRows : rows,
+  };
 }
 
 export async function getErpProductMetaMap(productIds: number[]) {
   const storeId = (await getCurrentStoreId()) ?? 0;
   const ids = Array.from(new Set(productIds.filter((id) => id > 0)));
   if (ids.length === 0) {
-    return new Map<number, { stock: number; cost: number }>();
+    return new Map<number, ProductMetaSummary>();
   }
 
   const rows = await prisma.erpProductMeta.findMany({
     where: { storeId, productId: { in: ids } },
-    select: { productId: true, stock: true, cost: true },
+    select: { productId: true, size: true, stock: true, cost: true },
+    orderBy: [{ productId: "asc" }, { size: "asc" }],
   });
 
-  return new Map(
-    rows.map((row) => [row.productId, { stock: row.stock, cost: row.cost }]),
-  );
+  const grouped = new Map<number, SizeStockRow[]>();
+  for (const row of rows) {
+    const list = grouped.get(row.productId) ?? [];
+    list.push({ size: row.size, stock: row.stock, cost: row.cost });
+    grouped.set(row.productId, list);
+  }
+
+  const map = new Map<number, ProductMetaSummary>();
+  for (const [productId, group] of grouped.entries()) {
+    map.set(productId, summarizeProductMetaRows(group));
+  }
+  return map;
 }
 
-export async function getErpProductStock(productId: number): Promise<number> {
+export async function getErpProductStock(
+  productId: number,
+  size = "",
+): Promise<number> {
   const storeId = (await getCurrentStoreId()) ?? 0;
-  const row = await prisma.erpProductMeta.findUnique({
-    where: { storeId_productId: { storeId, productId } },
-    select: { stock: true },
+  const normalizedSize = normalizeSize(size);
+  if (normalizedSize) {
+    const row = await prisma.erpProductMeta.findUnique({
+      where: {
+        storeId_productId_size: { storeId, productId, size: normalizedSize },
+      },
+      select: { stock: true },
+    });
+    return row?.stock ?? DEFAULT_ERP_STOCK;
+  }
+
+  const rows = await prisma.erpProductMeta.findMany({
+    where: { storeId, productId },
+    select: { size: true, stock: true, cost: true },
   });
-  return row?.stock ?? DEFAULT_ERP_STOCK;
+  return summarizeProductMetaRows(rows).stock;
 }
 
 export async function getErpOutOfStockProductIds(): Promise<number[]> {
   const storeId = (await getCurrentStoreId()) ?? 0;
   const rows = await prisma.erpProductMeta.findMany({
-    where: { storeId, stock: { lte: 0 } },
-    select: { productId: true },
+    where: { storeId },
+    select: { productId: true, size: true, stock: true, cost: true },
   });
-  return Array.from(new Set(rows.map((row) => row.productId)));
+  const grouped = new Map<number, SizeStockRow[]>();
+  for (const row of rows) {
+    const list = grouped.get(row.productId) ?? [];
+    list.push({ size: row.size, stock: row.stock, cost: row.cost });
+    grouped.set(row.productId, list);
+  }
+  const outIds: number[] = [];
+  for (const [productId, group] of grouped.entries()) {
+    const summary = summarizeProductMetaRows(group);
+    const counted = summary.isSized
+      ? group.filter((r) => r.size !== "")
+      : group;
+    if (summary.stock <= 0 || counted.some((r) => r.stock <= 0)) {
+      outIds.push(productId);
+    }
+  }
+  return outIds;
 }
 
 export async function changeErpProductStock(input: {
+  storeId?: number;
   productId: number;
+  size?: string | null;
   productName?: string | null;
   sku?: string | null;
   mode: "in" | "out" | "set";
@@ -63,18 +143,34 @@ export async function changeErpProductStock(input: {
   note?: string | null;
 }) {
   const productId = Number(input.productId);
-  const quantity = Math.abs(Number(input.quantity) || 0);
-  if (!productId || productId <= 0 || quantity <= 0) {
-    return { productId, before: 0, after: 0 };
+  const size = normalizeSize(input.size ?? "");
+  const rawQty = Number(input.quantity);
+  const quantity =
+    input.mode === "set"
+      ? Math.max(0, Math.round(Number.isFinite(rawQty) ? rawQty : 0))
+      : Math.abs(Math.round(Number.isFinite(rawQty) ? rawQty : 0));
+
+  if (!productId || productId <= 0 || (input.mode !== "set" && quantity <= 0)) {
+    return { productId, size, before: 0, after: 0 };
   }
 
-  const storeId = (await getCurrentStoreId()) ?? 0;
+  const storeId =
+    input.storeId !== undefined
+      ? input.storeId
+      : ((await getCurrentStoreId()) ?? 0);
+
   const { before, after } = await prisma.$transaction(
     async (tx) => {
-      await tx.$executeRaw`SELECT pg_advisory_xact_lock(${productId})`;
-      const row = await tx.erpProductMeta.findUnique({
-        where: { storeId_productId: { storeId, productId } },
-      });
+      const lockKey = `${storeId}:${productId}:${size}`;
+      await tx.$executeRaw`SELECT pg_advisory_xact_lock(hashtext(${lockKey}))`;
+
+      // Lock existing product rows so concurrent size/product changes serialize.
+      const existingRows = await tx.$queryRaw<
+        Array<{ id: number; size: string; stock: number; cost: number }>
+      >`SELECT id, size, stock, cost FROM "ErpProductMeta" WHERE "storeId" = ${storeId} AND "productId" = ${productId} FOR UPDATE`;
+
+      const row = existingRows.find((r) => r.size === size);
+      const siblingCost = existingRows[0]?.cost ?? 0;
       const previous = row?.stock ?? DEFAULT_ERP_STOCK;
       const next =
         input.mode === "set"
@@ -85,7 +181,7 @@ export async function changeErpProductStock(input: {
 
       if (row) {
         await tx.erpProductMeta.update({
-          where: { storeId_productId: { storeId, productId } },
+          where: { id: row.id },
           data: { stock: next },
         });
       } else {
@@ -93,11 +189,23 @@ export async function changeErpProductStock(input: {
           data: {
             storeId,
             productId,
+            size,
             stock: next,
-            cost: 0,
+            cost: siblingCost,
             source: "manual",
           },
         });
+      }
+
+      // If a real size row is created/updated, keep the product's "" row at 0.
+      if (size !== "") {
+        const blankRow = existingRows.find((r) => r.size === "");
+        if (blankRow && blankRow.stock !== 0) {
+          await tx.erpProductMeta.update({
+            where: { id: blankRow.id },
+            data: { stock: 0 },
+          });
+        }
       }
 
       return { before: previous, after: next };
@@ -106,10 +214,15 @@ export async function changeErpProductStock(input: {
   );
 
   await recordStockMovement({
+    storeId,
     productId,
+    size,
     productName: input.productName ?? null,
-    direction: input.mode === "in" ? "in" : input.mode === "out" ? "out" : "adjust",
-    type: input.type ?? (input.mode === "in" ? "in" : input.mode === "out" ? "out" : "adjust"),
+    direction:
+      input.mode === "in" ? "in" : input.mode === "out" ? "out" : "adjust",
+    type:
+      input.type ??
+      (input.mode === "in" ? "in" : input.mode === "out" ? "out" : "adjust"),
     quantity,
     beforeQty: before,
     afterQty: after,
@@ -120,90 +233,14 @@ export async function changeErpProductStock(input: {
   });
 
   await syncLowStock({
+    storeId,
     productId,
+    size,
     productName: input.productName ?? `Product #${productId}`,
     sku: input.sku ?? null,
     stock: after,
     threshold: LOW_STOCK_FALLBACK,
   });
 
-  return { productId, before, after };
-}
-
-export async function applyOrderStockForStatus(
-  order: WooOrder,
-  previousStatus: string | null,
-  nextStatus: string,
-) {
-  const storeId = await getCurrentStoreId();
-  const items = (order.line_items ?? [])
-    .map((item) => ({
-      productId: Number(item.product_id) || 0,
-      quantity: Number(item.quantity) || 0,
-      name: item.name ?? "",
-      sku: item.sku ?? null,
-    }))
-    .filter((item) => item.productId > 0 && item.quantity > 0);
-
-  if (items.length === 0) return { applied: false };
-
-  const nextRestock = isRestockStatus(nextStatus);
-  const previousRestock = isRestockStatus(previousStatus);
-
-  let mode: "in" | "out" | null = null;
-
-  if (nextRestock) {
-    if (previousRestock) return { applied: false };
-    const deducted = await prisma.stockLog.findFirst({
-      where: {
-        storeId,
-        orderId: order.id,
-        type: "order_deduct",
-      },
-      select: { id: true },
-    });
-    if (!deducted) return { applied: false };
-    const alreadyRestocked = await prisma.stockLog.findFirst({
-      where: {
-        storeId,
-        orderId: order.id,
-        type: { in: ["order_restock", "return_restock"] },
-      },
-      select: { id: true },
-    });
-    if (alreadyRestocked) return { applied: false };
-    mode = "in";
-  } else if (previousRestock) {
-    mode = "out";
-  } else if (previousStatus === null) {
-    const deducted = await prisma.stockLog.findFirst({
-      where: {
-        storeId,
-        orderId: order.id,
-        type: "order_deduct",
-      },
-      select: { id: true },
-    });
-    if (deducted) return { applied: false };
-    mode = "out";
-  } else {
-    return { applied: false };
-  }
-
-  const type = mode === "in" ? "order_restock" : "order_deduct";
-  for (const item of items) {
-    await changeErpProductStock({
-      productId: item.productId,
-      productName: item.name,
-      sku: item.sku,
-      mode,
-      quantity: item.quantity,
-      type,
-      orderId: order.id,
-      actorName: "System",
-      note: `WooCommerce order #${order.number ?? order.id} → ${nextStatus}`,
-    });
-  }
-
-  return { applied: true, mode };
+  return { productId, size, before, after };
 }

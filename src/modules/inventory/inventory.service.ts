@@ -9,8 +9,10 @@ function first(value: unknown): string {
 }
 
 export async function recordStockMovement(input: {
+  storeId?: number | null;
   productId: number;
   variationId?: number | null;
+  size?: string | null;
   productName?: string | null;
   direction: string;
   quantity: number;
@@ -24,12 +26,14 @@ export async function recordStockMovement(input: {
   note?: string | null;
   type?: string;
 }) {
-  const storeId = await getCurrentStoreId();
+  const storeId =
+    input.storeId !== undefined ? input.storeId : await getCurrentStoreId();
   return prisma.stockLog.create({
     data: {
       storeId,
       productId: input.productId,
       variationId: input.variationId ?? null,
+      size: String(input.size ?? "").trim(),
       productName: input.productName ?? null,
       type: input.type ?? input.direction,
       quantity: input.quantity,
@@ -46,18 +50,23 @@ export async function recordStockMovement(input: {
 }
 
 export async function syncLowStock(input: {
+  storeId?: number | null;
   productId: number;
   variationId?: number | null;
+  size?: string | null;
   productName: string;
   sku?: string | null;
   stock: number;
   threshold: number;
 }) {
-  const storeId = await getCurrentStoreId();
-  const alertKey = `${storeId ?? 0}:${input.productId}:${input.variationId ?? 0}`;
+  const storeId =
+    input.storeId !== undefined ? input.storeId : await getCurrentStoreId();
+  const size = String(input.size ?? "").trim();
+  const alertKey = `${storeId ?? 0}:${input.productId}:${size || input.variationId || 0}`;
   const key = {
     productId: input.productId,
     variationId: input.variationId ?? null,
+    size,
   };
 
   if (input.threshold > 0 && input.stock <= input.threshold) {
