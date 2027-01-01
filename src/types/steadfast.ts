@@ -205,6 +205,8 @@ export type CourierStateFilter =
   | "exceptional"
   | "manual_link";
 
+export type CourierSourceFilter = "all" | "external" | "internal";
+
 export interface CourierBookingRow {
   id?: number;
   consignmentId: string;
@@ -236,6 +238,7 @@ export interface CourierBookingsPageData {
   states: SteadfastParcelStates;
   bookings: CourierBookingRow[];
   filter: CourierStateFilter;
+  source: CourierSourceFilter;
   range: DashboardRangeKey;
   search?: string;
   sort?: string;

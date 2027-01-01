@@ -6,6 +6,7 @@ import { isWeakSecret } from "../../utils/secrets";
 import * as courierService from "./courier.service";
 import * as ordersService from "../orders/orders.service";
 import type {
+  CourierSourceFilter,
   CourierStateFilter,
   DashboardRangeKey,
   SteadfastCreateOrderInput,
@@ -16,6 +17,7 @@ export const getBookings = asyncHandler(async (req, res) => {
   const range = (req.query.range as DashboardRangeKey) ?? "all";
   const search = String(req.query.q ?? "");
   const sort = String(req.query.sort ?? "newest");
+  const source = (req.query.source as CourierSourceFilter) ?? "all";
   const page = Number(req.query.page) || 1;
   const data = await courierService.getCourierBookingsData(
     filter,
@@ -23,6 +25,7 @@ export const getBookings = asyncHandler(async (req, res) => {
     range,
     search,
     sort,
+    source,
   );
   success(res, data);
 });
@@ -32,11 +35,13 @@ export const getLabels = asyncHandler(async (req, res) => {
   const range = (req.query.range as DashboardRangeKey) ?? "all";
   const search = String(req.query.q ?? "");
   const sort = String(req.query.sort ?? "newest");
+  const source = (req.query.source as CourierSourceFilter) ?? "all";
   const data = await courierService.getCourierLabelsData(
     filter,
     range,
     search,
     sort,
+    source,
   );
   success(res, data);
 });

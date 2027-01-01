@@ -17,6 +17,7 @@ export const courierBookingsQuerySchema = z.object({
     ])
     .optional()
     .default("all"),
+  source: z.enum(["all", "external", "internal"]).optional().default("all"),
   range: z
     .enum(["today", "yesterday", "7days", "30days", "6months", "1year", "all"])
     .optional()

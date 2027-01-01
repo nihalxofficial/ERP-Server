@@ -52,6 +52,7 @@ import { syncOrderStock } from "../products/order-stock.service";
 import type {
   CourierBookingRow,
   CourierBookingsPageData,
+  CourierSourceFilter,
   CourierStateFilter,
   DashboardRangeKey,
   SteadfastCreateOrderInput,
@@ -1065,6 +1066,16 @@ function matchesCourierFilter(
   return entry.bucket === filter;
 }
 
+function matchesCourierSource(
+  entry: CombinedCourierRow,
+  source: CourierSourceFilter,
+): boolean {
+  if (source === "all") return true;
+  return source === "external"
+    ? Boolean(entry.row.isExternal)
+    : !entry.row.isExternal;
+}
+
 function combinedFromLive(
   entries: LiveParcelEntry[],
   dbRows: Awaited<ReturnType<typeof prisma.courierBooking.findMany>>,
@@ -1240,6 +1251,7 @@ export async function getCourierBookingsData(
   range: DashboardRangeKey = "all",
   search = "",
   sort = "newest",
+  source: CourierSourceFilter = "all",
 ): Promise<CourierBookingsPageData> {
   const { currencySymbol } = getCurrencyDisplay();
   const warnings: string[] = [];
@@ -1284,7 +1296,10 @@ export async function getCourierBookingsData(
   const searched = search.trim()
     ? ranged.filter((entry) => matchesCourierSearch(entry.row, search))
     : ranged;
-  const filtered = searched.filter((entry) =>
+  const sourced = searched.filter((entry) =>
+    matchesCourierSource(entry, source),
+  );
+  const filtered = sourced.filter((entry) =>
     matchesCourierFilter(entry, filter),
   );
   const sorted = sortCombinedRows(filtered, sort);
@@ -1301,6 +1316,7 @@ export async function getCourierBookingsData(
     states,
     bookings,
     filter,
+    source,
     range,
     search,
     sort,
@@ -1398,6 +1414,7 @@ export async function getCourierLabelsData(
   range: DashboardRangeKey = "all",
   search = "",
   sort = "newest",
+  source: CourierSourceFilter = "all",
 ): Promise<{
   bookings: CourierBookingRow[];
   totalResults: number;
@@ -1417,7 +1434,10 @@ export async function getCourierLabelsData(
   const searched = search.trim()
     ? merged.entries.filter((entry) => matchesCourierSearch(entry.row, search))
     : merged.entries;
-  const filtered = searched.filter((entry) =>
+  const sourced = searched.filter((entry) =>
+    matchesCourierSource(entry, source),
+  );
+  const filtered = sourced.filter((entry) =>
     matchesCourierFilter(entry, filter),
   );
   const sorted = sortCombinedRows(filtered, sort);
