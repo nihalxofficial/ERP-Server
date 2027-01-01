@@ -713,7 +713,7 @@ function buildParcelStates(
   ];
 }
 
-function buildDelivery(
+export function buildDelivery(
   stats: SteadfastStats | null,
   rangeLabel: string,
 ): DeliveryRatioMetric[] {

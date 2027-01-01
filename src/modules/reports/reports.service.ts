@@ -2,7 +2,7 @@ import { getCurrentStoreId, resolveIntegrationAvailability } from "../stores/sto
 import { getStoreCourierSummary } from "../courier/courier-summary.service";
 import { getSalesReport } from "../../utils/woocommerce";
 import { prisma } from "../../prisma";
-import { getDashboardData } from "../dashboard/dashboard.service";
+import { buildDelivery, getDashboardData } from "../dashboard/dashboard.service";
 import type {
   DashboardRangeKey,
   DeliveryRatioMetric,
@@ -187,12 +187,41 @@ export interface ReportsData {
   warnings: string[];
 }
 
-const RANGE_DAYS: Record<ReportRangeKey, { days: number; label: string }> = {
-  "7days": { days: 7, label: "Last 7 days" },
-  "30days": { days: 30, label: "Last 30 days" },
-  "6months": { days: 180, label: "Last 6 months" },
-  "1year": { days: 365, label: "Last 12 months" },
+const RANGE_LABELS: Record<ReportRangeKey, string> = {
+  "7days": "Last 7 days",
+  "30days": "Last 30 days",
+  "6months": "Last 6 months",
+  "1year": "Last 12 months",
 };
+
+function addDaysToKey(dateKey: string, days: number): string {
+  const date = new Date(`${dateKey}T00:00:00.000Z`);
+  date.setUTCDate(date.getUTCDate() + days);
+  return date.toISOString().slice(0, 10);
+}
+
+function firstDayMonthsAgo(todayKey: string, monthsAgo: number): string {
+  const [year, month] = todayKey.split("-").map(Number);
+  return new Date(Date.UTC(year, month - 1 - monthsAgo, 1))
+    .toISOString()
+    .slice(0, 10);
+}
+
+function resolveReportRange(
+  rangeKey: ReportRangeKey,
+  timeZone: string,
+): { label: string; from: string; to: string } {
+  const to = dateKeyInZone(timeZone);
+  const from =
+    rangeKey === "7days"
+      ? addDaysToKey(to, -6)
+      : rangeKey === "30days"
+        ? addDaysToKey(to, -29)
+        : rangeKey === "6months"
+          ? firstDayMonthsAgo(to, 5)
+          : addDaysToKey(to, -364);
+  return { label: RANGE_LABELS[rangeKey], from, to };
+}
 
 function dateKeyInZone(timeZone: string, offsetDays = 0): string {
   const date = new Date(Date.now() + offsetDays * 86_400_000);
@@ -213,9 +242,9 @@ export async function getReportsData(
 ): Promise<ReportsData> {
   const availability = await resolveIntegrationAvailability();
   const { currencySymbol, timeZone } = availability;
-  const range = RANGE_DAYS[rangeKey];
-  const from = dateKeyInZone(timeZone, -(range.days - 1));
-  const to = dateKeyInZone(timeZone, 0);
+  const range = resolveReportRange(rangeKey, timeZone);
+  const from = range.from;
+  const to = range.to;
   const warnings: string[] = [];
 
   const wooOk = availability.wooConfigured;
@@ -381,6 +410,19 @@ export async function getReportsData(
     { isAdmin: options.isAdmin },
   ).catch(() => null);
 
+  const delivery = sfSummary
+    ? buildDelivery(sfSummary.stats, range.label)
+    : [];
+  const resolvedForDelivery =
+    (sfSummary?.delivered ?? 0) +
+    (sfSummary?.partial ?? 0) +
+    (sfSummary?.cancelled ?? 0);
+  const deliveryNote = !sfSummary
+    ? "Store courier stats could not be loaded."
+    : resolvedForDelivery > 0
+      ? `${resolvedForDelivery} resolved of ${sfSummary.stats.total.count} booked in ${range.label} (booking date). Pending and approval parcels are excluded.`
+      : `No delivered, partial, or cancelled parcels in ${range.label} (booking date).`;
+
   return {
     storeId,
     storeName,
@@ -399,8 +441,8 @@ export async function getReportsData(
     sales: dashboard?.sales ?? { daily: [], weekly: [], monthly: [] },
     salesAvailable: dashboard?.salesAvailable ?? false,
     salesNote: dashboard?.salesNote,
-    delivery: dashboard?.delivery ?? [],
-    deliveryNote: dashboard?.deliveryNote ?? "",
+    delivery,
+    deliveryNote,
     salesSeries,
     courierStats: {
       total: totalSf,
