@@ -122,6 +122,11 @@ export interface SteadfastParcelItem {
   recipient_name?: string;
   recipient_phone?: string;
   recipient_address?: string;
+  recipient_email?: string | null;
+  alternative_phone?: string | null;
+  item_description?: string | null;
+  total_lot?: number | string | null;
+  exchange?: number | string | null;
   cod_amount?: string | number;
   delivery_status?: string;
   status?: string;
@@ -206,6 +211,7 @@ export interface CourierBookingRow {
   trackingCode: string;
   invoice: string;
   orderId: number | null;
+  matchedOrderId?: number | null;
   isExternal?: boolean;
   recipientName: string;
   recipientPhone: string;

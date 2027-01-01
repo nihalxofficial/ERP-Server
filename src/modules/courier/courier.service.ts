@@ -185,6 +185,20 @@ function customerAddress(order: WooOrder): string {
     .join(", ");
 }
 
+function parseItemDescription(raw?: string | null): {
+  productName: string;
+  size: string;
+} {
+  const description = String(raw ?? "").replace(/\s+/g, " ").trim();
+  if (!description) return { productName: "", size: "" };
+  const match = description.match(/^(.*?)(?:\s*[·|]\s*)?Size:\s*(.+)$/i);
+  if (!match) return { productName: description, size: "" };
+  return {
+    productName: match[1].replace(/[·|]\s*$/, "").trim(),
+    size: match[2].trim(),
+  };
+}
+
 function mapParcel(
   item: SteadfastParcelItem,
   stateKey: SteadfastParcelStateKey,
@@ -193,6 +207,9 @@ function mapParcel(
     stateKey === "return_requests" && item.consignment
       ? item.consignment
       : item;
+  const itemInfo = parseItemDescription(
+    parcel.item_description ?? item.item_description,
+  );
   return {
     consignmentId: String(parcel.consignment_id ?? ""),
     trackingCode: parcel.tracking_code ?? "",
@@ -210,8 +227,8 @@ function mapParcel(
     ...(item.requested_at
       ? { requestedAt: String(item.requested_at).trim() }
       : {}),
-    productName: "",
-    size: "",
+    productName: itemInfo.productName,
+    size: itemInfo.size,
   };
 }
 
@@ -418,9 +435,139 @@ export async function reconcileCourierStatuses(
   return { checked, updated, failed, batches };
 }
 
+interface CourierOrderSummary {
+  productName: string;
+  size: string;
+  recipientName: string;
+  recipientPhone: string;
+  recipientAddress: string;
+  codAmount: number;
+  codKnown: boolean;
+  items: Array<{ name: string; size: string; quantity: number }>;
+}
+
+function buildCourierOrderSummary(order: WooOrder): CourierOrderSummary {
+  const lineItems = (order.line_items ?? [])
+    .map((line) => ({
+      name: String(line.name ?? `Product #${line.product_id}`).trim(),
+      size: lineItemSize(
+        line,
+        order.meta_data,
+        (order.line_items ?? []).length,
+      ),
+      quantity: Number(line.quantity) || 0,
+    }))
+    .filter((line) => line.quantity > 0);
+  return {
+    ...summarizeOrderForCourier(order),
+    recipientName: customerName(order),
+    recipientPhone: normalizeBdPhone(
+      order.billing?.phone || order.shipping?.phone,
+    ),
+    recipientAddress: customerAddress(order),
+    codAmount: fromPaisa(orderCodCapPaisa(order)),
+    codKnown: true,
+    items: lineItems,
+  };
+}
+
+function comparableName(value: string): string {
+  return value
+    .trim()
+    .toLowerCase()
+    .replace(/[^\p{L}\p{N}]+/gu, " ")
+    .trim();
+}
+
+function orderMatchesInvoice(
+  order: WooOrder,
+  invoice: string,
+  currentStoreId: number | null,
+): boolean {
+  const normalized = invoice.trim().toLowerCase();
+  if (!normalized) return false;
+  const metaInvoice = metaValue(order, "_erp_invoice").trim().toLowerCase();
+  if (metaInvoice && metaInvoice === normalized) return true;
+  const number = String(order.number ?? "").trim().toLowerCase();
+  const id = String(order.id);
+  if ((number && number === normalized) || id === normalized) return true;
+  const prefixed = /^s(\d+)-(.+)$/i.exec(normalized);
+  if (!prefixed) return false;
+  const prefixStoreId = Number(prefixed[1]);
+  if (currentStoreId !== null && prefixStoreId !== currentStoreId) {
+    return false;
+  }
+  const reference = prefixed[2].trim();
+  return (number !== "" && number === reference) || id === reference;
+}
+
+function invoiceSearchTerms(invoice: string): string[] {
+  const raw = invoice.trim();
+  if (!raw) return [];
+  const terms = new Set<string>();
+  terms.add(raw);
+  const withoutHash = raw.replace(/^#/, "").trim();
+  if (withoutHash) terms.add(withoutHash);
+  const withoutPrefix = raw.replace(/^#?s\d+-/i, "").trim();
+  if (withoutPrefix) terms.add(withoutPrefix);
+  return Array.from(terms).filter((term) => term.length >= 2);
+}
+
+async function findExternalOrderMatch(options: {
+  row: CourierBookingRow;
+  currentStoreId: number | null;
+  searchOrders: (term: string) => Promise<WooOrder[]>;
+}): Promise<WooOrder | null> {
+  const { row, currentStoreId, searchOrders } = options;
+  const invoice = (row.invoice ?? "").trim();
+  for (const term of invoiceSearchTerms(invoice)) {
+    const orders = await searchOrders(term);
+    const exact = orders.find((order) =>
+      orderMatchesInvoice(order, invoice, currentStoreId),
+    );
+    if (exact) return exact;
+  }
+
+  const phone = normalizeBdPhone(row.recipientPhone);
+  const name = comparableName(row.recipientName ?? "");
+  if (!isValidBdPhone(phone) || !name) return null;
+  const orders = await searchOrders(phone);
+  const candidates = orders.filter((order) => {
+    const orderPhone = normalizeBdPhone(
+      order.billing?.phone || order.shipping?.phone,
+    );
+    return (
+      orderPhone === phone &&
+      comparableName(customerName(order)) === name
+    );
+  });
+  if (candidates.length === 0) return null;
+
+  const rowTime = new Date(row.createdAt).getTime();
+  const matchWindowMs = 45 * 24 * 60 * 60 * 1000;
+  let best: WooOrder | null = null;
+  let bestDiff = Number.POSITIVE_INFINITY;
+  for (const order of candidates) {
+    const orderTime = new Date(order.date_created).getTime();
+    if (Number.isFinite(rowTime) && Number.isFinite(orderTime)) {
+      const diff = Math.abs(rowTime - orderTime);
+      if (diff > matchWindowMs) continue;
+      if (diff < bestDiff) {
+        best = order;
+        bestDiff = diff;
+      }
+    } else if (candidates.length === 1) {
+      best = order;
+    }
+  }
+  return best;
+}
+
 async function attachOrderInfo(
   rows: CourierBookingRow[],
 ): Promise<CourierBookingRow[]> {
+  if (rows.length === 0) return rows;
+  const summaries = new Map<number, CourierOrderSummary>();
   const orderIds = Array.from(
     new Set(
       rows
@@ -428,21 +575,6 @@ async function attachOrderInfo(
         .filter((id): id is number => typeof id === "number" && id > 0),
     ),
   );
-  if (orderIds.length === 0) return rows;
-
-  const summaries = new Map<
-    number,
-    {
-      productName: string;
-      size: string;
-      recipientName: string;
-      recipientPhone: string;
-      recipientAddress: string;
-      codAmount: number;
-      codKnown: boolean;
-      items: Array<{ name: string; size: string; quantity: number }>;
-    }
-  >();
   for (let index = 0; index < orderIds.length; index += 100) {
     const chunk = orderIds.slice(index, index + 100);
     try {
@@ -453,34 +585,83 @@ async function attachOrderInfo(
         status: "any",
       });
       for (const order of orders) {
-        const lineItems = (order.line_items ?? []).map((line) => ({
-          name: String(line.name ?? `Product #${line.product_id}`).trim(),
-          size: lineItemSize(line, order.meta_data, (order.line_items ?? []).length),
-          quantity: Number(line.quantity) || 0,
-        })).filter((line) => line.quantity > 0);
-        summaries.set(order.id, {
-          ...summarizeOrderForCourier(order),
-          recipientName: customerName(order),
-          recipientPhone: normalizeBdPhone(
-            order.billing?.phone || order.shipping?.phone,
-          ),
-          recipientAddress: customerAddress(order),
-          codAmount: fromPaisa(orderCodCapPaisa(order)),
-          codKnown: true,
-          items: lineItems,
-        });
+        summaries.set(order.id, buildCourierOrderSummary(order));
       }
     } catch {
       // Product/size stays blank when WooCommerce cannot be read.
     }
   }
 
-  if (summaries.size === 0) return rows;
-  return rows.map((row) => {
-    const summary = row.orderId ? summaries.get(row.orderId) : undefined;
+  const externalMatches = new Map<number, number>();
+  const externalRows = rows
+    .map((row, index) => ({ row, index }))
+    .filter(({ row }) => !row.orderId && !(row.productName && row.size));
+  if (externalRows.length > 0) {
+    let currentStoreId: number | null = null;
+    try {
+      currentStoreId = await getCurrentStoreId();
+    } catch {
+      currentStoreId = null;
+    }
+    const searchCache = new Map<string, Promise<WooOrder[]>>();
+    const searchOrders = (term: string): Promise<WooOrder[]> => {
+      const key = term.trim().toLowerCase();
+      const cached = searchCache.get(key);
+      if (cached) return cached;
+      const pending = getOrdersPage({
+        page: 1,
+        perPage: 20,
+        status: "any",
+        search: term,
+      })
+        .then(({ orders }) => orders)
+        .catch(() => [] as WooOrder[]);
+      searchCache.set(key, pending);
+      return pending;
+    };
+
+    const enrichExternal = async () => {
+      for (let start = 0; start < externalRows.length; start += 3) {
+        const chunk = externalRows.slice(start, start + 3);
+        await Promise.all(
+          chunk.map(async ({ row, index }) => {
+            const order = await findExternalOrderMatch({
+              row,
+              currentStoreId,
+              searchOrders,
+            });
+            if (!order) return;
+            if (!summaries.has(order.id)) {
+              summaries.set(order.id, buildCourierOrderSummary(order));
+            }
+            externalMatches.set(index, order.id);
+          }),
+        );
+      }
+    };
+    let timer: ReturnType<typeof setTimeout> | undefined;
+    await Promise.race([
+      enrichExternal(),
+      new Promise<void>((resolve) => {
+        timer = setTimeout(resolve, 8000);
+      }),
+    ]);
+    if (timer) clearTimeout(timer);
+  }
+
+  return rows.map((row, index) => {
+    const matchedId = externalMatches.get(index);
+    const summary = row.orderId
+      ? summaries.get(row.orderId)
+      : matchedId !== undefined
+        ? summaries.get(matchedId)
+        : undefined;
     if (!summary) return row;
     return {
       ...row,
+      ...(!row.orderId && matchedId !== undefined
+        ? { matchedOrderId: matchedId }
+        : {}),
       productName: summary.productName || row.productName,
       size: summary.size || row.size,
       items: summary.items.length > 0 ? summary.items : row.items,
@@ -644,7 +825,7 @@ function mapBookingRow(booking: {
   requestedAt: Date | null;
   createdAt: Date;
 }): CourierBookingRow {
-  const { bucket, isPending } = classifyBookingState(booking);
+  const { bucket } = classifyBookingState(booking);
   return {
     id: booking.id,
     consignmentId: booking.consignmentId ?? "",
@@ -657,7 +838,7 @@ function mapBookingRow(booking: {
     codAmount: Number(booking.codAmount) || 0,
     codKnown: booking.codAmount !== null && booking.codAmount !== undefined,
     status: booking.lastStatus || booking.status || bucket,
-    stateLabel: isPending ? "Pending" : BUCKET_LABELS[bucket],
+    stateLabel: BUCKET_LABELS[bucket],
     createdAt: booking.createdAt.toISOString(),
     ...(booking.lastStatus ? { webhookStatus: booking.lastStatus } : {}),
     note: booking.note ?? "",
@@ -898,6 +1079,7 @@ function matchesCourierSearch(row: CourierBookingRow, search: string): boolean {
     row.recipientPhone,
     row.recipientAddress,
     row.orderId ? String(row.orderId) : "",
+    row.matchedOrderId ? String(row.matchedOrderId) : "",
     row.note ?? "",
     row.productName ?? "",
     row.stateLabel,
