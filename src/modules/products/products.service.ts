@@ -10,6 +10,7 @@ import {
   DEFAULT_ERP_STOCK,
   getErpOutOfStockProductIds,
   getErpProductMetaMap,
+  type ProductMetaSummary,
 } from "./products.stock";
 import {
   getOrderById,
@@ -86,10 +87,11 @@ function mapProductListItem(
   product: WooProduct,
   fallbackPrice = 0,
   erpStock = DEFAULT_ERP_STOCK,
+  meta?: ProductMetaSummary,
 ): ProductListItem {
   const type: WooProductType = product.type ?? "simple";
   const rawPrice = toNumber(product.price || product.regular_price);
-  const stock = Math.max(0, Math.trunc(erpStock));
+  const stock = Math.max(0, Math.trunc(meta?.stock ?? erpStock));
 
   return {
     id: product.id,
@@ -102,6 +104,8 @@ function mapProductListItem(
     stockStatus: stock > 0 ? "instock" : "outofstock",
     manageStock: true,
     lowStockAmount: LOW_STOCK_FALLBACK,
+    isSized: meta?.isSized ?? false,
+    sizeStocks: meta?.sizes ?? [],
     attributes: productAttributes(product),
     variationCount: product.variations?.length ?? 0,
     image: product.images?.[0]?.src ?? "",
@@ -167,12 +171,13 @@ async function getLowStockProducts(
     );
 
     products.push(
-      ...result.products.filter((product) =>
-        isLowStock(
-          product,
-          stockMap.get(product.id)?.stock ?? DEFAULT_ERP_STOCK,
-        ),
-      ),
+      ...result.products.filter((product) => {
+        const meta = stockMap.get(product.id);
+        if (meta && meta.isSized && meta.sizes.length > 0) {
+          return meta.sizes.some((row) => isLowStock(product, row.stock));
+        }
+        return isLowStock(product, meta?.stock ?? DEFAULT_ERP_STOCK);
+      }),
     );
     if (result.products.length < perPage) break;
 
@@ -181,7 +186,7 @@ async function getLowStockProducts(
     }
   }
 
-  return { products: products.filter(isLowStock), truncated };
+  return { products, truncated };
 }
 
 async function resolveVariableFallbackPrices(
@@ -266,13 +271,15 @@ export async function getProductsPageData(
       result.products.map((product) => product.id),
     );
     const items = sortItems(
-      result.products.map((product) =>
-        mapProductListItem(
+      result.products.map((product) => {
+        const meta = stockMap.get(product.id);
+        return mapProductListItem(
           product,
           fallbackPrices.get(product.id) ?? 0,
-          stockMap.get(product.id)?.stock ?? DEFAULT_ERP_STOCK,
-        ),
-      ),
+          meta?.stock ?? DEFAULT_ERP_STOCK,
+          meta,
+        );
+      }),
       filters.sort,
     );
     const totalResults = items.length;
@@ -314,13 +321,15 @@ export async function getProductsPageData(
   );
 
   return {
-    products: result.products.map((product) =>
-      mapProductListItem(
+    products: result.products.map((product) => {
+      const meta = stockMap.get(product.id);
+      return mapProductListItem(
         product,
         fallbackPrices.get(product.id) ?? 0,
-        stockMap.get(product.id)?.stock ?? DEFAULT_ERP_STOCK,
-      ),
-    ),
+        meta?.stock ?? DEFAULT_ERP_STOCK,
+        meta,
+      );
+    }),
     filters,
     page: filters.page,
     perPage: PER_PAGE,
@@ -343,12 +352,14 @@ export async function getProductDetail(id: number): Promise<ProductDetail> {
     .filter((src): src is string => Boolean(src));
 
   const stockMap = await getErpProductMetaMap([product.id]);
+  const meta = stockMap.get(product.id);
 
   return {
     ...mapProductListItem(
       product,
       0,
-      stockMap.get(product.id)?.stock ?? DEFAULT_ERP_STOCK,
+      meta?.stock ?? DEFAULT_ERP_STOCK,
+      meta,
     ),
     description: product.description ?? "",
     shortDescription: product.short_description ?? "",

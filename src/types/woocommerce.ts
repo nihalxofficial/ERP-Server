@@ -165,6 +165,12 @@ export interface ProductListFilters {
   sort: ProductSortKey;
 }
 
+export interface ProductSizeStock {
+  size: string;
+  stock: number;
+  cost: number;
+}
+
 export interface ProductListItem {
   id: number;
   name: string;
@@ -176,6 +182,8 @@ export interface ProductListItem {
   stockStatus: string;
   manageStock: boolean;
   lowStockAmount: number | null;
+  isSized?: boolean;
+  sizeStocks?: ProductSizeStock[];
   attributes: string[];
   variationCount: number;
   image: string;
