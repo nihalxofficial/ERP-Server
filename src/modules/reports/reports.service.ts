@@ -1,5 +1,4 @@
 import { getCurrentStoreId, resolveIntegrationAvailability } from "../stores/stores.service";
-import { getSteadfastReturnRequests } from "../../utils/steadfast";
 import { getStoreCourierSummary } from "../courier/courier-summary.service";
 import { getSalesReport } from "../../utils/woocommerce";
 import { prisma } from "../../prisma";
@@ -43,9 +42,13 @@ export async function getPerformance(user: {
   const ids = users.map((item) => item.id);
   if (ids.length === 0) return [];
 
+  const storeId = await getCurrentStoreId();
   const [assignments, customerAssignments] = await Promise.all([
     prisma.orderAssignment.findMany({
-      where: { assigneeId: { in: ids } },
+      where: {
+        assigneeId: { in: ids },
+        ...(storeId ? { storeId } : {}),
+      },
       select: {
         assigneeId: true,
         status: true,
@@ -55,7 +58,10 @@ export async function getPerformance(user: {
       },
     }),
     prisma.customerAssignment.findMany({
-      where: { assigneeId: { in: ids } },
+      where: {
+        assigneeId: { in: ids },
+        ...(storeId ? { storeId } : {}),
+      },
       select: {
         assigneeId: true,
         status: true,
@@ -136,6 +142,10 @@ export async function getPerformance(user: {
 }
 
 export interface ReportsData {
+  storeId?: number | null;
+  storeName?: string;
+  dateBasis?: "booking_date";
+  lastSyncedAt?: string | null;
   rangeKey: ReportRangeKey;
   rangeLabel: string;
   fromDate: string;
@@ -199,6 +209,7 @@ function dateKeyInZone(timeZone: string, offsetDays = 0): string {
 
 export async function getReportsData(
   rangeKey: ReportRangeKey = "30days",
+  options: { isAdmin?: boolean } = {},
 ): Promise<ReportsData> {
   const availability = await resolveIntegrationAvailability();
   const { currencySymbol, timeZone } = availability;
@@ -208,15 +219,19 @@ export async function getReportsData(
   const warnings: string[] = [];
 
   const wooOk = availability.wooConfigured;
-  const sfOk = availability.steadfastConfigured;
 
   const start = new Date(`${from}T00:00:00.000Z`);
   const end = new Date(`${to}T23:59:59.999Z`);
   const storeId = await getCurrentStoreId();
+  const storeRow = storeId
+    ? await prisma.store
+        .findUnique({ where: { id: storeId }, select: { name: true } })
+        .catch(() => null)
+    : null;
+  const storeName = storeRow?.name || (storeId ? `Store #${storeId}` : "");
   const [
     salesRes,
     sfSummaryRes,
-    sfReturnsRes,
     exchangeRes,
     rescheduleRes,
     receivedRes,
@@ -230,21 +245,34 @@ export async function getReportsData(
       endDate: to,
       timeZone,
     }),
-    sfOk ? getSteadfastReturnRequests(1) : Promise.resolve([]),
     prisma.reminder.count({
-      where: { type: "Exchange", dueAt: { gte: start, lte: end } },
+      where: {
+        type: "Exchange",
+        dueAt: { gte: start, lte: end },
+        ...(storeId ? { storeId } : {}),
+      },
     }),
     prisma.reminder.count({
-      where: { type: "Reschedule", dueAt: { gte: start, lte: end } },
+      where: {
+        type: "Reschedule",
+        dueAt: { gte: start, lte: end },
+        ...(storeId ? { storeId } : {}),
+      },
     }),
     prisma.receivedLog.aggregate({
-      where: { receivedAt: { gte: start, lte: end }, ...(storeId ? { storeId } : {}) },
+      where: {
+        receivedAt: { gte: start, lte: end },
+        ...(storeId ? { storeId } : {}),
+      },
       _count: { _all: true },
       _sum: { returnCharge: true },
     }),
     prisma.orderAssignment.groupBy({
       by: ["assigneeName", "status"],
-      where: { createdAt: { gte: start, lte: end } },
+      where: {
+        createdAt: { gte: start, lte: end },
+        ...(storeId ? { storeId } : {}),
+      },
       _count: { _all: true },
     }),
     prisma.employeeTask.groupBy({
@@ -277,15 +305,12 @@ export async function getReportsData(
 
   const sfSummary =
     sfSummaryRes.status === "fulfilled" ? sfSummaryRes.value : null;
-  const sfReturns =
-    sfReturnsRes.status === "fulfilled" ? sfReturnsRes.value : [];
 
   const delivered = sfSummary?.delivered ?? 0;
   const partial = sfSummary?.partial ?? 0;
   const cancelled = sfSummary?.cancelled ?? 0;
   const pending = sfSummary?.pending ?? 0;
   const totalSf = sfSummary?.total ?? 0;
-  const resolved = sfSummary?.resolved ?? 0;
   const exchangeCount = exchangeRes.status === "fulfilled" ? exchangeRes.value : 0;
   const rescheduleCount =
     rescheduleRes.status === "fulfilled" ? rescheduleRes.value : 0;
@@ -353,9 +378,14 @@ export async function getReportsData(
   const dashboard = await getDashboardData(
     rangeKey as DashboardRangeKey,
     rangeKey as DashboardRangeKey,
+    { isAdmin: options.isAdmin },
   ).catch(() => null);
 
   return {
+    storeId,
+    storeName,
+    dateBasis: "booking_date",
+    lastSyncedAt: sfSummary?.lastSyncedAt ?? null,
     rangeKey,
     rangeLabel: range.label,
     fromDate: from,
@@ -380,7 +410,7 @@ export async function getReportsData(
       pending,
       successRate: sfSummary?.successRate ?? 0,
       cancelRate: sfSummary?.cancelRate ?? 0,
-      returnRequestsCount: sfSummary?.returnRequests ?? sfReturns.length,
+      returnRequestsCount: sfSummary?.returnRequests ?? 0,
     },
     operationStats: {
       exchangeCount,
