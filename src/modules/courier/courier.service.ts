@@ -298,12 +298,27 @@ export async function createReceivedLog(input: {
   return item;
 }
 
+const RECONCILE_FINISHED_STATUSES = [
+  "delivered",
+  "cancelled_return_received",
+  "partial_delivered_return_received",
+];
+
 export async function reconcileCourierStatuses(limit = 20) {
   const bookings = await prisma.courierBooking.findMany({
     where: {
       consignmentId: { not: null },
       orderId: { not: null },
       status: { in: ["booked", "linked"] },
+      OR: [
+        { lastStatus: null },
+        {
+          lastStatus: {
+            notIn: RECONCILE_FINISHED_STATUSES,
+            mode: "insensitive",
+          },
+        },
+      ],
     },
     orderBy: { lastSyncedAt: "asc" },
     take: Math.min(Math.max(limit, 1), 50),
@@ -318,12 +333,14 @@ export async function reconcileCourierStatuses(limit = 20) {
         const tracking = await getSteadfastTrackingStatus(
           "cid",
           booking.consignmentId!,
+          booking.invoice,
         );
+        const fullStatus = tracking.returnStatus || tracking.deliveryStatus;
         await prisma.courierBooking.updateMany({
           where: { id: booking.id },
           data: {
             ...(booking.bookingUid ? {} : { bookingUid: randomUUID() }),
-            lastStatus: tracking.deliveryStatus,
+            lastStatus: fullStatus,
             lastSyncedAt: new Date(),
             trackingCode: tracking.trackingCode ?? booking.trackingCode,
           },
@@ -332,16 +349,19 @@ export async function reconcileCourierStatuses(limit = 20) {
         if (booking.orderId) {
           await wooWrite(`/orders/${booking.orderId}`, "PUT", {
             meta_data: [
-              { key: STATUS_META, value: tracking.deliveryStatus },
-              { key: TRACKING_META, value: tracking.trackingCode ?? booking.trackingCode ?? "" },
+              { key: STATUS_META, value: fullStatus },
+              {
+                key: TRACKING_META,
+                value: tracking.trackingCode ?? booking.trackingCode ?? "",
+              },
             ],
           });
-          if ((booking.lastStatus ?? "") !== (tracking.deliveryStatus ?? "")) {
+          if ((booking.lastStatus ?? "") !== (fullStatus ?? "")) {
             await recordOrderTimeline({
               orderId: booking.orderId,
               type: "tracking",
               actor: "SteadFast",
-              message: `SteadFast status: ${tracking.deliveryStatus || "updated"}.`,
+              message: `SteadFast status: ${fullStatus || "updated"}.`,
             });
           }
         }
@@ -895,6 +915,7 @@ export async function trackParcel(
               : { trackingCode: query }),
         },
         select: {
+          id: true,
           invoice: true,
           consignmentId: true,
           trackingCode: true,
@@ -903,42 +924,56 @@ export async function trackParcel(
       })
     : null;
 
-  if (local?.lastStatus) {
-    const split = splitTrackingStatus(local.lastStatus);
-    let steps: SteadfastTrackingStep[] = [];
-
-    const invoiceForSteps = local.invoice || (mode === "invoice" ? query : "");
-    if (invoiceForSteps) {
-      try {
-        const live = await getSteadfastTrackingStatus(
-          "invoice",
-          invoiceForSteps,
-        );
-        steps = live.steps;
-      } catch {
-        steps = [];
-      }
-    }
-
-    return {
-      query,
-      mode,
-      deliveryStatus: split.deliveryStatus,
-      returnStatus: split.returnStatus,
-      consignmentId: local.consignmentId ?? undefined,
-      trackingCode: local.trackingCode ?? undefined,
-      invoice: local.invoice ?? undefined,
-      steps,
-    };
-  }
-
-  if (mode === "invoice" && invoiceCandidates.length > 1) {
+  if (local) {
     try {
-      return await getSteadfastTrackingStatus("invoice", invoiceCandidates[1]);
+      const live = local.consignmentId
+        ? await getSteadfastTrackingStatus(
+            "cid",
+            local.consignmentId,
+            local.invoice,
+          )
+        : await getSteadfastTrackingStatus(mode, query, local.invoice);
+      const fullStatus = live.returnStatus || live.deliveryStatus;
+      await prisma.courierBooking
+        .update({
+          where: { id: local.id },
+          data: {
+            lastStatus: fullStatus,
+            lastSyncedAt: new Date(),
+            ...(live.trackingCode ? { trackingCode: live.trackingCode } : {}),
+          },
+        })
+        .catch(() => undefined);
+
+      return {
+        ...live,
+        query,
+        mode,
+        consignmentId: live.consignmentId ?? local.consignmentId ?? undefined,
+        trackingCode: live.trackingCode ?? local.trackingCode ?? undefined,
+        invoice: live.invoice ?? local.invoice ?? undefined,
+      };
     } catch {
-      // Fall through to the plain (old booking) invoice lookup.
+      if (local.lastStatus) {
+        const split = splitTrackingStatus(local.lastStatus);
+        return {
+          query,
+          mode,
+          deliveryStatus: split.deliveryStatus,
+          returnStatus: split.returnStatus,
+          consignmentId: local.consignmentId ?? undefined,
+          trackingCode: local.trackingCode ?? undefined,
+          invoice: local.invoice ?? undefined,
+          steps: [],
+        };
+      }
+      throw createAppError(
+        `Could not fetch live tracking status for "${query}".`,
+        502,
+      );
     }
   }
+
   return getSteadfastTrackingStatus(mode, query);
 }
 
