@@ -6,6 +6,11 @@ import {
   type AuthenticatedRequest,
 } from "../middlewares/auth";
 import { logActivity } from "../middlewares/activityLogger";
+import {
+  authFailureLimiter,
+  cronLimiter,
+  userApiLimiter,
+} from "../middlewares/rateLimiters";
 import { runWithStore } from "../utils/requestContext";
 import { listAccessibleWooStores } from "../modules/stores/stores.service";
 import * as storesController from "../modules/stores/stores.controller";
@@ -41,10 +46,10 @@ router.get("/health", (_req, res) => {
 // Signature-verified by the webhook controller; no user session is involved.
 router.use("/webhooks", webhooksRoutes);
 // Secret-verified by backup cron controller for Vercel/cPanel scheduled runs.
-router.all("/backups/cron", runCronBackup);
-router.all("/courier/reconcile", courierController.reconcileCron);
+router.all("/backups/cron", cronLimiter, runCronBackup);
+router.all("/courier/reconcile", cronLimiter, courierController.reconcileCron);
 
-router.use(requireAuth, requireRole("admin", "employee"));
+router.use(authFailureLimiter, requireAuth, userApiLimiter, requireRole("admin", "employee"));
 
 // Resolve the selected WooCommerce store for this request (cookie -> header).
 // Always lands on a store the user may access so the API never serves another.
