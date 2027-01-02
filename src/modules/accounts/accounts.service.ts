@@ -6,7 +6,13 @@ import {
   getSteadfastPayments,
 } from "../../utils/steadfast";
 import { getStoreCourierSummary } from "../courier/courier-summary.service";
-import { getOrdersPage, getProducts } from "../../utils/woocommerce";
+import {
+  anomalousWooOrderInfo,
+  formatAnomalousOrdersWarning,
+  getOrdersPage,
+  getProducts,
+  isAnomalousWooOrder,
+} from "../../utils/woocommerce";
 import { zonedDayRange } from "../../utils/timezone";
 import { getCurrentStoreId } from "../stores/stores.service";
 import { notifyEvent } from "../notifications/notifications.service";
@@ -17,6 +23,7 @@ import type {
   AccountsPaymentDetail,
   AccountsPayout,
   AccountsRangeKey,
+  AnomalousWooOrder,
   ProductProfitRow,
   WooOrder,
   WooProduct,
@@ -132,7 +139,12 @@ async function fetchOrdersPageWithRetry(
 async function loadOrders(
   startDate: string,
   endDate: string,
-): Promise<{ orders: WooOrder[]; truncated: boolean; failedPages: number }> {
+): Promise<{
+  orders: WooOrder[];
+  truncated: boolean;
+  failedPages: number;
+  excludedOrders: AnomalousWooOrder[];
+}> {
   // Cash events (paid/refunded/completed) can fall in the range for an order
   // created earlier, so load by modification and filter by event date.
   // Also widen to at least the last 12 months so the monthly trend is not
@@ -191,9 +203,17 @@ async function loadOrders(
   const uniqueOrders = Array.from(
     new Map(orders.map((order) => [order.id, order])).values(),
   );
+  const excludedOrders = uniqueOrders
+    .map(anomalousWooOrderInfo)
+    .filter((item): item is AnomalousWooOrder => item !== null);
   const failedPages = pageResults.filter((item) => item.result === null).length;
 
-  return { orders: uniqueOrders, truncated: false, failedPages };
+  return {
+    orders: uniqueOrders.filter((order) => !isAnomalousWooOrder(order)),
+    truncated: false,
+    failedPages,
+    excludedOrders,
+  };
 }
 
 export async function syncPayoutDetailAndParcels(paymentId: string) {
@@ -602,11 +622,19 @@ export async function getAccountsData(
   const orderData =
     ordersResult.status === "fulfilled"
       ? ordersResult.value
-      : { orders: [], truncated: false, failedPages: 0 };
+      : {
+          orders: [],
+          truncated: false,
+          failedPages: 0,
+          excludedOrders: [] as AnomalousWooOrder[],
+        };
   if (orderData.failedPages > 0) {
     warnings.push(
       `Some WooCommerce order pages could not be loaded (${orderData.failedPages}); profit may be understated.`,
     );
+  }
+  if (orderData.excludedOrders.length > 0) {
+    warnings.push(formatAnomalousOrdersWarning(orderData.excludedOrders));
   }
   const products =
     productsResult.status === "fulfilled" ? productsResult.value.products : [];

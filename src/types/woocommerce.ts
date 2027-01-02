@@ -63,10 +63,20 @@ export interface OrderStatusTotal {
   total: number;
 }
 
+export interface AnomalousWooOrder {
+  orderId: number;
+  orderNumber: string;
+  period?: string;
+  quantity: number;
+  total: number;
+  reason: string;
+}
+
 export interface SalesReport {
   totalSales: number;
   totalOrders: number;
   totals: Record<string, { sales: number; orders: number }>;
+  excludedOrders?: AnomalousWooOrder[];
 }
 
 export interface WooOrderMeta {

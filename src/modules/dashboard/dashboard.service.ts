@@ -6,11 +6,14 @@ import { getStoreCourierSummary } from "../courier/courier-summary.service";
 import { getAccountsData } from "../accounts/accounts.service";
 import type { AccountsRangeKey } from "../../types";
 import {
+  anomalousWooOrderInfo,
+  formatAnomalousOrdersWarning,
   getOrderStatusTotals,
   getOrdersPage,
   getProducts,
   getRecentOrders,
   getSalesReport,
+  isAnomalousWooOrder,
 } from "../../utils/woocommerce";
 import { getCurrentStoreId, resolveIntegrationAvailability } from "../stores/stores.service";
 import { getErpProductMetaMap } from "../products/products.stock";
@@ -402,6 +405,9 @@ function buildTopProducts(
   const products = new Map<number, TopProduct>();
 
   for (const order of orders) {
+    if (isAnomalousWooOrder(order)) {
+      continue;
+    }
     if (order.date_created.slice(0, 10) < startKey) {
       continue;
     }
@@ -479,7 +485,11 @@ function buildRecentOrders(
   }
 
   return orders
-    .filter((order) => order.date_created.slice(0, 10) >= startKey)
+    .filter(
+      (order) =>
+        !isAnomalousWooOrder(order) &&
+        order.date_created.slice(0, 10) >= startKey,
+    )
     .sort((a, b) => b.date_created.localeCompare(a.date_created))
     .slice(0, 6)
     .map((order) => ({
@@ -504,6 +514,9 @@ function buildTopCustomers(
   const customers = new Map<string, TopCustomer>();
 
   for (const order of orders) {
+    if (isAnomalousWooOrder(order)) {
+      continue;
+    }
     if (order.date_created.slice(0, 10) < startKey) {
       continue;
     }
@@ -886,9 +899,10 @@ export async function getWooRangeSnapshot(
   const todayKey = dateKeyInTimeZone(timeZone);
   const range = resolveRange(rangeKey, todayKey);
   const { orders } = await getRecentOrders(range.startDate, WOO_ORDER_PAGES);
-  const topProducts = buildTopProducts(orders, range.startDate);
-  const recentOrders = buildRecentOrders(orders, range.startDate, timeZone);
-  const topCustomers = buildTopCustomers(orders, range.startDate);
+  const safeOrders = orders.filter((order) => !isAnomalousWooOrder(order));
+  const topProducts = buildTopProducts(safeOrders, range.startDate);
+  const recentOrders = buildRecentOrders(safeOrders, range.startDate, timeZone);
+  const topCustomers = buildTopCustomers(safeOrders, range.startDate);
 
   const snapshot: WooRangeSnapshot = {
     range,
@@ -971,6 +985,22 @@ export async function getDashboardData(
       productsResult.status === "fulfilled"
         ? productsResult.value.products
         : [];
+    const excludedSalesOrders = [
+      ...(report?.excludedOrders ?? []),
+      ...(monthlyReport?.excludedOrders ?? []),
+    ];
+    if (excludedSalesOrders.length > 0) {
+      warnings.push(formatAnomalousOrdersWarning(excludedSalesOrders));
+    }
+    if (orders) {
+      const anomalousOrders = orders
+        .map(anomalousWooOrderInfo)
+        .filter((item): item is NonNullable<typeof item> => item !== null);
+      if (anomalousOrders.length > 0) {
+        warnings.push(formatAnomalousOrdersWarning(anomalousOrders));
+        orders = orders.filter((order) => !isAnomalousWooOrder(order));
+      }
+    }
     if (
       ordersResult.status === "fulfilled" &&
       ordersResult.value.truncated

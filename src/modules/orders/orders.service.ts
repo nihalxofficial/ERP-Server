@@ -19,6 +19,7 @@ import {
 } from "./orderTimeline.service";
 import { notifyEvent } from "../notifications/notifications.service";
 import {
+  formatAnomalousOrdersWarning,
   getOrderById,
   getOrderNotes,
   getOrdersPage,
@@ -533,6 +534,9 @@ export async function getOrdersPageData(
 
   const report =
     reportResult.status === "fulfilled" ? reportResult.value : null;
+  if (report?.excludedOrders?.length) {
+    warnings.push(formatAnomalousOrdersWarning(report.excludedOrders));
+  }
   const statusTotals: OrderStatusTotal[] =
     statusResult.status === "fulfilled" ? statusResult.value : [];
   const orders =

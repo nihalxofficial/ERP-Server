@@ -1,9 +1,14 @@
-﻿import { getCurrencyDisplay } from "../../config/env";
+import { getCurrencyDisplay } from "../../config/env";
 import { resolveSteadfastConfig } from "../stores/stores.service";
 import { createAppError } from "../../middlewares/errorHandler";
 import { prisma } from "../../prisma";
 import { serverFetch } from "../../utils/http";
-import { getOrdersPage } from "../../utils/woocommerce";
+import {
+  anomalousWooOrderInfo,
+  formatAnomalousOrdersWarning,
+  getOrdersPage,
+  isAnomalousWooOrder,
+} from "../../utils/woocommerce";
 import {
   assertAssigneeStoreAccess,
   getCurrentStoreId,
@@ -79,8 +84,14 @@ function mapOrderSummary(order: WooOrder): CustomerOrderSummary {
 async function loadAllRecentOrders(): Promise<{
   orders: WooOrder[];
   truncated: boolean;
+  excludedOrders: NonNullable<
+    ReturnType<typeof anomalousWooOrderInfo>
+  >[];
 }> {
   const orders: WooOrder[] = [];
+  const excludedOrders: NonNullable<
+    ReturnType<typeof anomalousWooOrderInfo>
+  >[] = [];
   let truncated = false;
 
   for (let page = 1; page <= SCAN_PAGES; page += 1) {
@@ -90,7 +101,14 @@ async function loadAllRecentOrders(): Promise<{
       status: "any",
     });
 
-    orders.push(...result.orders);
+    for (const order of result.orders) {
+      const anomaly = anomalousWooOrderInfo(order);
+      if (anomaly) {
+        excludedOrders.push(anomaly);
+      } else if (!isAnomalousWooOrder(order)) {
+        orders.push(order);
+      }
+    }
 
     if (result.orders.length < SCAN_PER_PAGE) {
       break;
@@ -101,7 +119,7 @@ async function loadAllRecentOrders(): Promise<{
     }
   }
 
-  return { orders, truncated };
+  return { orders, truncated, excludedOrders };
 }
 
 function buildCustomers(orders: WooOrder[]): Array<{
@@ -172,7 +190,7 @@ export async function getCustomersPageData(
   filters: CustomerListFilters,
 ): Promise<CustomersPageData> {
   const { currencySymbol } = getCurrencyDisplay();
-  const { orders, truncated } = await loadAllRecentOrders();
+  const { orders, truncated, excludedOrders } = await loadAllRecentOrders();
   const grouped = buildCustomers(orders).map((entry) => entry.customer);
   const warnings: string[] = [];
 
@@ -180,6 +198,9 @@ export async function getCustomersPageData(
     warnings.push(
       `Customers are built from the latest ${SCAN_PAGES * SCAN_PER_PAGE} WooCommerce orders.`,
     );
+  }
+  if (excludedOrders.length > 0) {
+    warnings.push(formatAnomalousOrdersWarning(excludedOrders));
   }
 
   const stats: CustomerStats = {

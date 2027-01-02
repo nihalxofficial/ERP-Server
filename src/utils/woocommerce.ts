@@ -4,6 +4,7 @@ import { createAppError } from "../middlewares/errorHandler";
 import { resolveWooCommerceConfig } from "../modules/stores/stores.service";
 import { serverFetch } from "./http";
 import type {
+  AnomalousWooOrder,
   OrderStatusTotal,
   SalesReport,
   WooOrder,
@@ -22,7 +23,85 @@ interface OrderTotalResponse {
 interface SalesReportResponse {
   total_sales?: number | string;
   total_orders: number;
-  totals: Record<string, { sales: string; orders: number }>;
+  totals_grouped_by?: string;
+  totals: Record<
+    string,
+    { sales: string; orders: number; items?: number }
+  >;
+}
+
+const REPORT_COUNTED_STATUSES = new Set(["processing", "completed", "on-hold"]);
+const MAX_REASONABLE_LINE_QUANTITY = 10_000;
+const MAX_REASONABLE_ORDER_TOTAL = 100_000_000;
+const SUSPICIOUS_ITEMS_PER_ORDER = 500;
+const SUSPICIOUS_AVERAGE_ORDER_VALUE = 10_000_000;
+const PERIOD_ORDER_CONCURRENCY = 5;
+const PERIOD_ORDER_RETRIES = 2;
+const PERIOD_CORRECTION_CACHE_MS = 5 * 60 * 1000;
+
+interface PeriodCorrection {
+  sales: number;
+  orders: number;
+  excluded: AnomalousWooOrder[];
+}
+
+const periodCorrectionCache = new Map<
+  string,
+  { expiresAt: number; value: PeriodCorrection }
+>();
+
+export function anomalousWooOrderInfo(
+  order: WooOrder,
+): AnomalousWooOrder | null {
+  const items = order.line_items ?? [];
+  const quantity = items.reduce(
+    (sum, item) => sum + Math.max(0, Number(item.quantity) || 0),
+    0,
+  );
+  const total = Number(order.total) || 0;
+  let reason = "";
+  for (const item of items) {
+    const lineQuantity = Math.max(0, Number(item.quantity) || 0);
+    if (lineQuantity > MAX_REASONABLE_LINE_QUANTITY) {
+      reason = `line quantity ${lineQuantity.toLocaleString("en-US")}`;
+      break;
+    }
+  }
+  if (!reason && Math.abs(total) > MAX_REASONABLE_ORDER_TOTAL) {
+    reason = `order total ${total.toLocaleString("en-US")}`;
+  }
+  if (!reason) return null;
+  return {
+    orderId: order.id,
+    orderNumber: String(order.number ?? order.id),
+    quantity,
+    total,
+    reason,
+  };
+}
+
+export function isAnomalousWooOrder(order: WooOrder): boolean {
+  return anomalousWooOrderInfo(order) !== null;
+}
+
+export function formatAnomalousOrdersWarning(
+  orders: AnomalousWooOrder[],
+): string {
+  const unique = Array.from(
+    new Map(orders.map((order) => [order.orderId, order])).values(),
+  );
+  const listed = unique
+    .slice(0, 5)
+    .map(
+      (order) =>
+        `#${order.orderNumber} (qty ${order.quantity.toLocaleString("en-US")})`,
+    )
+    .join(", ");
+  const more =
+    unique.length > 5 ? ` and ${unique.length - 5} more` : "";
+  return `Excluded ${unique.length} anomalous WooCommerce order${
+    unique.length === 1 ? "" : "s"
+  }: ${listed}${more}. Fix the order quantity/total in WooCommerce.`;
 }
 
 function headers(config: WooCommerceConfig): HeadersInit {
@@ -85,6 +164,158 @@ function isSalesEnvelope(
   );
 }
 
+function addDaysKey(dateKey: string, days: number): string {
+  const date = new Date(`${dateKey}T00:00:00.000Z`);
+  date.setUTCDate(date.getUTCDate() + days);
+  return date.toISOString().slice(0, 10);
+}
+
+function periodDateBounds(
+  key: string,
+  dateMin: string,
+  dateMax: string,
+): { start: string; endExclusive: string } | null {
+  const maxExclusive = addDaysKey(dateMax, 1);
+  const monthMatch = /^(\d{4})-(\d{2})$/.exec(key);
+  if (monthMatch) {
+    const year = Number(monthMatch[1]);
+    const month = Number(monthMatch[2]);
+    const start = `${key}-01`;
+    const nextMonth = new Date(Date.UTC(year, month, 1))
+      .toISOString()
+      .slice(0, 10);
+    const clampedStart = start < dateMin ? dateMin : start;
+    const clampedEnd = nextMonth < maxExclusive ? nextMonth : maxExclusive;
+    return clampedStart < clampedEnd
+      ? { start: clampedStart, endExclusive: clampedEnd }
+      : null;
+  }
+  const dayMatch = /^(\d{4})-(\d{2})-(\d{2})$/.exec(key);
+  if (dayMatch) {
+    const nextDay = addDaysKey(key, 1);
+    const clampedStart = key < dateMin ? dateMin : key;
+    const clampedEnd = nextDay < maxExclusive ? nextDay : maxExclusive;
+    return clampedStart < clampedEnd
+      ? { start: clampedStart, endExclusive: clampedEnd }
+      : null;
+  }
+  return null;
+}
+
+function isSuspiciousSalesPeriod(entry: {
+  sales?: number;
+  orders?: number;
+  items?: number;
+}): boolean {
+  const sales = Number(entry.sales) || 0;
+  const orders = Number(entry.orders) || 0;
+  const items = Number(entry.items) || 0;
+  if (orders <= 0) {
+    return items > MAX_REASONABLE_LINE_QUANTITY || sales > MAX_REASONABLE_ORDER_TOTAL;
+  }
+  return (
+    items > orders * SUSPICIOUS_ITEMS_PER_ORDER ||
+    sales > orders * SUSPICIOUS_AVERAGE_ORDER_VALUE
+  );
+}
+
+async function fetchPeriodOrderPage(
+  page: number,
+  after: string,
+  before: string,
+): Promise<WooOrder[]> {
+  let lastError: unknown;
+  for (let attempt = 0; attempt < PERIOD_ORDER_RETRIES; attempt += 1) {
+    try {
+      const { orders } = await getOrdersPage({
+        page,
+        perPage: 100,
+        status: "any",
+        after,
+        before,
+      });
+      return orders;
+    } catch (error) {
+      lastError = error;
+    }
+  }
+  throw lastError;
+}
+
+async function fetchAllOrdersForPeriod(
+  after: string,
+  before: string,
+): Promise<WooOrder[]> {
+  const { orders: firstOrders, totalPages } = await getOrdersPage({
+    page: 1,
+    perPage: 100,
+    status: "any",
+    after,
+    before,
+  });
+  const pageLimit = Math.min(Math.max(totalPages, 1), 100);
+  const orders: WooOrder[] = [...firstOrders];
+  for (
+    let startPage = 2;
+    startPage <= pageLimit;
+    startPage += PERIOD_ORDER_CONCURRENCY
+  ) {
+    const pages = Array.from(
+      {
+        length: Math.min(
+          PERIOD_ORDER_CONCURRENCY,
+          pageLimit - startPage + 1,
+        ),
+      },
+      (_, index) => startPage + index,
+    );
+    const batch = await Promise.all(
+      pages.map((page) => fetchPeriodOrderPage(page, after, before)),
+    );
+    orders.push(...batch.flat());
+  }
+  return Array.from(new Map(orders.map((order) => [order.id, order])).values());
+}
+
+async function sanitizeSalesPeriod(options: {
+  cacheKey: string;
+  period: string;
+  start: string;
+  endExclusive: string;
+}): Promise<PeriodCorrection> {
+  const cached = periodCorrectionCache.get(options.cacheKey);
+  if (cached && cached.expiresAt > Date.now()) return cached.value;
+
+  const orders = await fetchAllOrdersForPeriod(
+    `${options.start}T00:00:00`,
+    `${options.endExclusive}T00:00:00`,
+  );
+  const excluded: AnomalousWooOrder[] = [];
+  const anomalousIds = new Set<number>();
+  for (const order of orders) {
+    const info = anomalousWooOrderInfo(order);
+    if (info) {
+      excluded.push({ ...info, period: options.period });
+      anomalousIds.add(order.id);
+    }
+  }
+  const counted = orders.filter(
+    (order) =>
+      REPORT_COUNTED_STATUSES.has(order.status) &&
+      !anomalousIds.has(order.id),
+  );
+  const correction: PeriodCorrection = {
+    sales: counted.reduce((sum, order) => sum + (Number(order.total) || 0), 0),
+    orders: counted.length,
+    excluded,
+  };
+  periodCorrectionCache.set(options.cacheKey, {
+    expiresAt: Date.now() + PERIOD_CORRECTION_CACHE_MS,
+    value: correction,
+  });
+  return correction;
+}
+
 export async function getSalesReport(
   dateMin: string,
   dateMax: string,
@@ -111,18 +342,60 @@ export async function getSalesReport(
   }
 
   const totals: SalesReport["totals"] = {};
-  for (const [date, value] of Object.entries(report.totals ?? {})) {
-    const entry = value as { sales?: unknown; orders?: unknown };
-    totals[date] = {
-      sales: Number(entry.sales) || 0,
-      orders: Number(entry.orders) || 0,
+  const excludedOrders: AnomalousWooOrder[] = [];
+  const rawTotals = Object.entries(report.totals ?? {});
+  for (const [date, value] of rawTotals) {
+    const entry = value as {
+      sales?: unknown;
+      orders?: unknown;
+      items?: unknown;
     };
+    let sales = Number(entry.sales) || 0;
+    let orders = Number(entry.orders) || 0;
+    const items = Number(entry.items) || 0;
+    if (isSuspiciousSalesPeriod({ sales, orders, items })) {
+      const bounds = periodDateBounds(date, dateMin, dateMax);
+      if (bounds) {
+        try {
+          const correction = await sanitizeSalesPeriod({
+            cacheKey: `${config.storeUrl}|${bounds.start}|${bounds.endExclusive}`,
+            period: date,
+            start: bounds.start,
+            endExclusive: bounds.endExclusive,
+          });
+          if (correction.excluded.length > 0) {
+            sales = correction.sales;
+            orders = correction.orders;
+            excludedOrders.push(...correction.excluded);
+          }
+        } catch {
+          // Keep the raw WooCommerce totals if the period cannot be checked.
+        }
+      }
+    }
+    totals[date] = { sales, orders };
   }
 
+  const totalSales = Object.values(totals).reduce(
+    (sum, item) => sum + item.sales,
+    0,
+  );
+  const totalOrders = Object.values(totals).reduce(
+    (sum, item) => sum + item.orders,
+    0,
+  );
+
   return {
-    totalSales: Number(report.total_sales) || 0,
-    totalOrders: Number(report.total_orders) || 0,
+    totalSales:
+      Object.keys(totals).length > 0
+        ? totalSales
+        : Number(report.total_sales) || 0,
+    totalOrders:
+      Object.keys(totals).length > 0
+        ? totalOrders
+        : Number(report.total_orders) || 0,
     totals,
+    ...(excludedOrders.length > 0 ? { excludedOrders } : {}),
   };
 }
 
