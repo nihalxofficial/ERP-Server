@@ -83,6 +83,18 @@ export function extractScanCode(raw: string): string {
   return cleaned;
 }
 
+export function buildScanDedupeKey(input: {
+  storeId: number | string;
+  consignmentId?: string | null;
+  trackingCode?: string | null;
+  invoice?: string | null;
+}): string {
+  const identity = [input.consignmentId, input.trackingCode, input.invoice]
+    .map((value) => String(value ?? "").trim())
+    .find(Boolean);
+  return `${input.storeId}:${identity ?? ""}`;
+}
+
 export type ScanLookupField = "consignmentId" | "trackingCode" | "invoice";
 export type ScanRemoteMode = "cid" | "tracking" | "invoice";
 

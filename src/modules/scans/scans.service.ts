@@ -14,6 +14,7 @@ import {
 } from "../stores/stores.service";
 import { runWithStore } from "../../utils/requestContext";
 import {
+  buildScanDedupeKey,
   resolveScanBooking,
   type ScanLookupFailure,
   type ScanLookupField,
@@ -298,7 +299,12 @@ export async function scanParcel(input: {
   }
 
   const orderNumber = invoice || String(orderId);
-  const dedupeKey = `${storeId}:${consignmentId || trackingCode || orderNumber}`;
+  const dedupeKey = buildScanDedupeKey({
+    storeId,
+    consignmentId,
+    trackingCode,
+    invoice: orderNumber,
+  });
 
   const duplicate = await prisma.scanEvent.findFirst({
     where: {

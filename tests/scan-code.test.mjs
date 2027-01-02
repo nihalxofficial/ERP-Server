@@ -1,9 +1,42 @@
 import test from "node:test";
 import assert from "node:assert/strict";
 import {
+  buildScanDedupeKey,
   extractScanCode,
   resolveScanBooking,
 } from "../dist/modules/scans/scan-code.js";
+
+test("scan dedupe key blocks the same parcel but allows a resend with a new consignment", () => {
+  const first = buildScanDedupeKey({
+    storeId: 2,
+    consignmentId: "CID-1",
+    trackingCode: "TRK-1",
+    invoice: "INV-1",
+  });
+  const duplicate = buildScanDedupeKey({
+    storeId: 2,
+    consignmentId: "CID-1",
+    trackingCode: "TRK-1",
+    invoice: "INV-1",
+  });
+  assert.equal(first, duplicate);
+
+  const resend = buildScanDedupeKey({
+    storeId: 2,
+    consignmentId: "CID-2",
+    trackingCode: "TRK-2",
+    invoice: "INV-1-R-1",
+  });
+  assert.notEqual(first, resend);
+
+  const otherStore = buildScanDedupeKey({
+    storeId: 3,
+    consignmentId: "CID-1",
+    trackingCode: "TRK-1",
+    invoice: "INV-1",
+  });
+  assert.notEqual(first, otherStore);
+});
 
 test("extractScanCode trims whitespace and strips scanner control/zero-width chars", () => {
   assert.equal(extractScanCode("  \u200B123456789\r\n\t "), "123456789");
