@@ -32,7 +32,7 @@ test("size resolver falls back to variation attributes by variation_id", () => {
     orderMeta: [{ key: "size", value: "S" }],
     totalLineItems: 1,
   });
-  assert.equal(resolved.size, "XXL");
+  assert.equal(resolved.size, "2XL");
   assert.equal(resolved.source, "variation");
   assert.equal(resolved.needsReview, false);
 });
@@ -70,6 +70,18 @@ test("size resolver returns unsized for simple non-sized products and normalizes
   assert.equal(normalizeSize("  m "), "M");
   assert.equal(normalizeSize(" 2xl "), "2XL");
   assert.equal(normalizeSize("42"), "42");
+});
+
+test("normalizeSize canonicalizes display labels and XXL aliases", () => {
+  assert.equal(normalizeSize("Xl – (29-34)"), "XL");
+  assert.equal(normalizeSize("xl"), "XL");
+  assert.equal(normalizeSize("XL"), "XL");
+  assert.equal(normalizeSize("XXL"), "2XL");
+  assert.equal(normalizeSize("xxl"), "2XL");
+  assert.equal(normalizeSize("2XL"), "2XL");
+  assert.equal(normalizeSize("Size: XL"), "XL");
+  assert.equal(normalizeSize("XXL – (43-46)"), "2XL");
+  assert.equal(normalizeSize("m, l, xl"), "m, l, xl");
 });
 
 test("backup normalize handles new backup round trip with OrderStockLine and size", () => {

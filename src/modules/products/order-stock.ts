@@ -1,4 +1,4 @@
-import { SIZE_NEEDS_REVIEW } from "../../utils/size-resolver";
+import { normalizeSize, SIZE_NEEDS_REVIEW } from "../../utils/size-resolver";
 
 export function normalizeWooOrderStatus(status?: string | null): string {
   return String(status ?? "")
@@ -92,10 +92,23 @@ export function planOrderStockSync(params: {
   incomingLines: IncomingOrderStockLine[];
 }): OrderStockSyncPlan {
   const status = normalizeWooOrderStatus(params.status);
+  const normalizedExisting = params.existingLines.map((line) => ({
+    ...line,
+    size:
+      line.size === SIZE_NEEDS_REVIEW ? line.size : normalizeSize(line.size),
+  }));
+  const normalizedIncoming = params.incomingLines.map((line) => ({
+    ...line,
+    size: line.needsReview
+      ? SIZE_NEEDS_REVIEW
+      : normalizeSize(line.size),
+  }));
   const existingByLineId = new Map(
-    params.existingLines.map((line) => [line.lineItemId, line]),
+    normalizedExisting.map((line) => [line.lineItemId, line]),
   );
-  const incomingIds = new Set(params.incomingLines.map((line) => line.lineItemId));
+  const incomingIds = new Set(
+    normalizedIncoming.map((line) => line.lineItemId),
+  );
 
   const adjustments: PlannedStockAdjustment[] = [];
   const upserts: PlannedOrderLineUpsert[] = [];
@@ -108,7 +121,7 @@ export function planOrderStockSync(params: {
     UNCHANGED_ORDER_STATUSES.has(status) ||
     (RELEASE_BEFORE_DISPATCH_STATUSES.has(status) && params.isDispatched);
 
-  for (const incoming of params.incomingLines) {
+  for (const incoming of normalizedIncoming) {
     const existing = existingByLineId.get(incoming.lineItemId);
     const quantity = Math.max(0, Math.round(Number(incoming.quantity) || 0));
     const returnedQty = existing ? Math.max(0, existing.returnedQty) : 0;
@@ -200,7 +213,7 @@ export function planOrderStockSync(params: {
   }
 
   // Handle removed lines (present in OrderStockLine but absent from order.line_items).
-  for (const existing of params.existingLines) {
+  for (const existing of normalizedExisting) {
     if (incomingIds.has(existing.lineItemId)) continue;
     if (!params.isDispatched && !shouldLeaveUnchanged && existing.outQty > 0) {
       adjustments.push({

@@ -4,6 +4,7 @@ import { createAppError } from "../../middlewares/errorHandler";
 import { recordOrderTimeline } from "../orders/orderTimeline.service";
 import { getCurrentStoreId } from "../stores/stores.service";
 import { LOW_STOCK_FALLBACK } from "../../utils/product-options";
+import { normalizeSize } from "../../utils/size-resolver";
 import { recordStockMovement } from "../inventory/inventory.service";
 import {
   changeErpProductStock,
@@ -880,10 +881,12 @@ export async function restoreProductStocks(
         >`SELECT id, "lineItemId", "productId", size, "outQty", "returnedQty" FROM "OrderStockLine" WHERE "storeId" = ${storeId} AND "orderId" = ${orderId} AND "outQty" > 0 FOR UPDATE`;
 
         for (const reqItem of orderItems) {
+          const requestedSize = normalizeSize(reqItem.size);
           const targetLine = lines.find(
             (l) =>
               l.productId === Number(reqItem.productId) &&
-              (!reqItem.size || l.size === reqItem.size) &&
+              (!requestedSize ||
+                normalizeSize(l.size) === requestedSize) &&
               l.outQty > 0,
           );
           if (!targetLine) {
@@ -896,10 +899,13 @@ export async function restoreProductStocks(
           const qty = Math.min(targetLine.outQty, Math.max(0, Number(reqItem.quantity) || 0));
           if (qty <= 0) continue;
 
+          const targetSize = normalizeSize(targetLine.size);
           const metaRows = await tx.$queryRaw<
             Array<{ id: number; size: string; stock: number; cost: number }>
           >`SELECT id, size, stock, cost FROM "ErpProductMeta" WHERE "storeId" = ${storeId} AND "productId" = ${targetLine.productId} FOR UPDATE`;
-          const meta = metaRows.find((r) => r.size === targetLine.size);
+          const meta = metaRows.find(
+            (r) => normalizeSize(r.size) === targetSize,
+          );
           const before = meta?.stock ?? DEFAULT_ERP_STOCK;
           const after = before + qty;
 
@@ -913,7 +919,7 @@ export async function restoreProductStocks(
               data: {
                 storeId,
                 productId: targetLine.productId,
-                size: targetLine.size,
+                size: targetSize,
                 stock: after,
                 cost: metaRows[0]?.cost ?? 0,
                 source: "auto",
@@ -934,7 +940,7 @@ export async function restoreProductStocks(
             data: {
               storeId,
               productId: targetLine.productId,
-              size: targetLine.size,
+              size: targetSize,
               type: "return_restock",
               quantity: qty,
               beforeQty: before,

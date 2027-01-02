@@ -46,6 +46,7 @@ import {
   orderItemDescription,
   summarizeOrderForCourier,
 } from "../../utils/order-meta";
+import { normalizeSize } from "../../utils/size-resolver";
 import { dateKeyInTimeZone, zonedDayRange } from "../../utils/timezone";
 import { recordOrderTimeline } from "../orders/orderTimeline.service";
 import { syncOrderStock } from "../products/order-stock.service";
@@ -197,7 +198,7 @@ function parseItemDescription(raw?: string | null): {
   if (!match) return { productName: description, size: "" };
   return {
     productName: match[1].replace(/[·|]\s*$/, "").trim(),
-    size: match[2].trim(),
+    size: normalizeSize(match[2]),
   };
 }
 

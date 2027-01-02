@@ -36,20 +36,24 @@ export function summarizeProductMetaRows(
       sizes: [],
     };
   }
-  const sizedRows = rows
+  const normalizedRows = rows.map((row) => ({
+    ...row,
+    size: normalizeSize(row.size),
+  }));
+  const sizedRows = normalizedRows
     .filter((row) => row.size !== "")
     .sort((a, b) => a.size.localeCompare(b.size));
   const isSized = sizedRows.length > 0;
   // Never count the "" row of a sized product in totals.
-  const counted = isSized ? sizedRows : rows;
+  const counted = isSized ? sizedRows : normalizedRows;
   const totalStock = counted.reduce((sum, row) => sum + row.stock, 0);
-  const cost = counted[0]?.cost ?? rows[0]?.cost ?? 0;
+  const cost = counted[0]?.cost ?? normalizedRows[0]?.cost ?? 0;
 
   return {
     stock: totalStock,
     cost,
     isSized,
-    sizes: isSized ? sizedRows : rows,
+    sizes: isSized ? sizedRows : normalizedRows,
   };
 }
 
@@ -87,12 +91,11 @@ export async function getErpProductStock(
   const storeId = (await getCurrentStoreId()) ?? 0;
   const normalizedSize = normalizeSize(size);
   if (normalizedSize) {
-    const row = await prisma.erpProductMeta.findUnique({
-      where: {
-        storeId_productId_size: { storeId, productId, size: normalizedSize },
-      },
-      select: { stock: true },
+    const rows = await prisma.erpProductMeta.findMany({
+      where: { storeId, productId },
+      select: { size: true, stock: true },
     });
+    const row = rows.find((item) => normalizeSize(item.size) === normalizedSize);
     return row?.stock ?? DEFAULT_ERP_STOCK;
   }
 
@@ -169,7 +172,7 @@ export async function changeErpProductStock(input: {
         Array<{ id: number; size: string; stock: number; cost: number }>
       >`SELECT id, size, stock, cost FROM "ErpProductMeta" WHERE "storeId" = ${storeId} AND "productId" = ${productId} FOR UPDATE`;
 
-      const row = existingRows.find((r) => r.size === size);
+      const row = existingRows.find((r) => normalizeSize(r.size) === size);
       const siblingCost = existingRows[0]?.cost ?? 0;
       const previous = row?.stock ?? DEFAULT_ERP_STOCK;
       const next =
@@ -199,7 +202,7 @@ export async function changeErpProductStock(input: {
 
       // If a real size row is created/updated, keep the product's "" row at 0.
       if (size !== "") {
-        const blankRow = existingRows.find((r) => r.size === "");
+        const blankRow = existingRows.find((r) => normalizeSize(r.size) === "");
         if (blankRow && blankRow.stock !== 0) {
           await tx.erpProductMeta.update({
             where: { id: blankRow.id },

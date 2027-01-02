@@ -1,6 +1,7 @@
 import { prisma } from "../../prisma";
 import { LOW_STOCK_FALLBACK } from "../../utils/product-options";
 import {
+  normalizeSize,
   resolveAllOrderLineSizes,
   type VariationAttribute,
 } from "../../utils/size-resolver";
@@ -164,7 +165,9 @@ export async function syncOrderStock(
           Array<{ id: number; size: string; stock: number; cost: number }>
         >`SELECT id, size, stock, cost FROM "ErpProductMeta" WHERE "storeId" = ${storeId} AND "productId" = ${adj.productId} FOR UPDATE`;
 
-        const row = metaRows.find((r) => r.size === adj.size);
+        const row = metaRows.find(
+          (r) => normalizeSize(r.size) === adj.size,
+        );
         const siblingCost = metaRows[0]?.cost ?? 0;
         const before = row?.stock ?? DEFAULT_ERP_STOCK;
         // delta > 0 means deduct; delta < 0 means restore.

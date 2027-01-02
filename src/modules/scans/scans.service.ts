@@ -1,6 +1,7 @@
 import { prisma } from "../../prisma";
 import { createAppError } from "../../middlewares/errorHandler";
 import { getSteadfastTrackingStatus } from "../../utils/steadfast";
+import { normalizeSize } from "../../utils/size-resolver";
 import { LOW_STOCK_FALLBACK } from "../../utils/product-options";
 import { getOrderById } from "../../utils/woocommerce";
 import { recordOrderTimeline } from "../orders/orderTimeline.service";
@@ -365,7 +366,7 @@ export async function scanParcel(input: {
       nameByLineId.get(line.lineItemId) ||
       nameByProductId.get(line.productId) ||
       `Product #${line.productId}`,
-    size: line.size,
+    size: normalizeSize(line.size),
     outQty: line.outQty,
   }));
 
@@ -432,13 +433,14 @@ export async function scanParcel(input: {
           data: selection.selected.map((item) => ({
             scanId: created.id,
             productId: item.productId,
-            size: item.size,
+            size: normalizeSize(item.size),
             name: item.name,
             quantity: item.quantity,
           })),
         });
 
         for (const item of selection.selected) {
+          const normalizedSize = normalizeSize(item.size);
           const lockedLines = await tx.$queryRaw<
             Array<{ id: number; outQty: number; returnedQty: number }>
           >`SELECT id, "outQty", "returnedQty" FROM "OrderStockLine" WHERE "storeId" = ${storeId} AND "orderId" = ${orderId} AND "lineItemId" = ${item.lineItemId} FOR UPDATE`;
@@ -446,11 +448,13 @@ export async function scanParcel(input: {
           if (!lockedLine || lockedLine.outQty <= 0) continue;
           const restockQty = Math.min(item.quantity, lockedLine.outQty);
 
-          await tx.$executeRaw`SELECT pg_advisory_xact_lock(hashtext(${`${storeId}:${item.productId}:${item.size}`}))`;
+          await tx.$executeRaw`SELECT pg_advisory_xact_lock(hashtext(${`${storeId}:${item.productId}:${normalizedSize}`}))`;
           const metaRows = await tx.$queryRaw<
             Array<{ id: number; size: string; stock: number; cost: number }>
           >`SELECT id, size, stock, cost FROM "ErpProductMeta" WHERE "storeId" = ${storeId} AND "productId" = ${item.productId} FOR UPDATE`;
-          const meta = metaRows.find((r) => r.size === item.size);
+          const meta = metaRows.find(
+            (r) => normalizeSize(r.size) === normalizedSize,
+          );
           const before = meta?.stock ?? DEFAULT_ERP_STOCK;
           const after = before + restockQty;
 
@@ -464,7 +468,7 @@ export async function scanParcel(input: {
               data: {
                 storeId,
                 productId: item.productId,
-                size: item.size,
+                size: normalizedSize,
                 stock: after,
                 cost: metaRows[0]?.cost ?? 0,
                 source: "auto",
@@ -484,7 +488,7 @@ export async function scanParcel(input: {
             data: {
               storeId,
               productId: item.productId,
-              size: item.size,
+              size: normalizedSize,
               productName: item.name,
               type: "return_restock",
               quantity: restockQty,
@@ -498,7 +502,7 @@ export async function scanParcel(input: {
 
           postTxAlerts.push({
             productId: item.productId,
-            size: item.size,
+            size: normalizedSize,
             productName: item.name,
             stock: after,
           });
@@ -628,7 +632,7 @@ export async function listScanHistory(input: {
     const list = itemsByScan.get(item.scanId) ?? [];
     list.push({
       productId: item.productId,
-      size: item.size || "",
+      size: normalizeSize(item.size),
       name: item.name,
       quantity: item.quantity,
     });

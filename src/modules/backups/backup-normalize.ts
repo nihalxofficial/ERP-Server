@@ -1,3 +1,5 @@
+import { normalizeSize } from "../../utils/size-resolver";
+
 function asRows(value: unknown): Array<Record<string, unknown>> {
   return Array.isArray(value)
     ? (value as Array<Record<string, unknown>>)
@@ -7,7 +9,8 @@ function asRows(value: unknown): Array<Record<string, unknown>> {
 function withDefaultSize(value: unknown): Array<Record<string, unknown>> {
   return asRows(value).map((row) => ({
     ...row,
-    size: typeof row.size === "string" ? row.size : "",
+    size:
+      typeof row.size === "string" ? normalizeSize(row.size) : "",
   }));
 }
 
@@ -44,7 +47,7 @@ export function normalizeStockBackupTables(
       ? asRows(rawTables.orderStockLines).map((row) => ({
           ...row,
           storeId: Number(row.storeId ?? 0) || 0,
-          size: typeof row.size === "string" ? row.size : "",
+          size: typeof row.size === "string" ? normalizeSize(row.size) : "",
           outQty: Number(row.outQty ?? 0) || 0,
           returnedQty: Number(row.returnedQty ?? 0) || 0,
           needsReview: Boolean(row.needsReview),
