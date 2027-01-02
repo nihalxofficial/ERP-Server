@@ -2,7 +2,11 @@ import { getCurrentStoreId, resolveIntegrationAvailability } from "../stores/sto
 import { getStoreCourierSummary } from "../courier/courier-summary.service";
 import { formatAnomalousOrdersWarning, getSalesReport } from "../../utils/woocommerce";
 import { prisma } from "../../prisma";
-import { buildDelivery, getDashboardData } from "../dashboard/dashboard.service";
+import {
+  buildDelivery,
+  buildSales,
+  getDashboardData,
+} from "../dashboard/dashboard.service";
 import type {
   DashboardRangeKey,
   DeliveryRatioMetric,
@@ -415,6 +419,29 @@ export async function getReportsData(
     rangeKey as DashboardRangeKey,
     { isAdmin: options.isAdmin },
   ).catch(() => null);
+  let sales = dashboard?.sales ?? {
+    daily: [],
+    weekly: [],
+    monthly: [],
+  };
+  let salesAvailable = dashboard?.salesAvailable ?? false;
+  let salesNote = dashboard?.salesNote;
+  if (!salesAvailable && salesReport) {
+    const [dailySalesRes, monthlySalesRes] = await Promise.allSettled([
+      getSalesReport(addDaysToKey(to, -89), to),
+      getSalesReport(firstDayMonthsAgo(to, 5), to),
+    ]);
+    const fallbackSales = buildSales(
+      dailySalesRes.status === "fulfilled" ? dailySalesRes.value : null,
+      monthlySalesRes.status === "fulfilled"
+        ? monthlySalesRes.value
+        : salesReport,
+      to,
+    );
+    sales = fallbackSales.sales;
+    salesAvailable = fallbackSales.available;
+    salesNote = fallbackSales.note;
+  }
 
   const delivery = sfSummary
     ? buildDelivery(sfSummary.stats, range.label)
@@ -444,9 +471,9 @@ export async function getReportsData(
     totalOrders,
     topProducts: dashboard?.topProducts ?? [],
     topCustomers: dashboard?.topCustomers ?? [],
-    sales: dashboard?.sales ?? { daily: [], weekly: [], monthly: [] },
-    salesAvailable: dashboard?.salesAvailable ?? false,
-    salesNote: dashboard?.salesNote,
+    sales,
+    salesAvailable,
+    salesNote,
     delivery,
     deliveryNote,
     salesSeries,

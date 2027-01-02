@@ -336,7 +336,7 @@ function parcelRecipientPhone(order: WooOrder): string {
   return String(billing.phone || shipping.phone || "").trim();
 }
 
-function buildSales(
+export function buildSales(
   dailyReport: SalesReport | null,
   monthlyReport: SalesReport | null,
   todayKey: string,
