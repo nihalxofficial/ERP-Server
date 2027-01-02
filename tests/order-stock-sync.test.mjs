@@ -4,7 +4,10 @@ import {
   isDispatchedCourierStatus,
   planOrderStockSync,
 } from "../dist/modules/products/order-stock.js";
-import { SIZE_NEEDS_REVIEW } from "../dist/utils/size-resolver.js";
+import {
+  resolveAllOrderLineSizes,
+  SIZE_NEEDS_REVIEW,
+} from "../dist/utils/size-resolver.js";
 
 test("isDispatchedCourierStatus treats only non-empty statuses past in_review as dispatched", () => {
   assert.equal(isDispatchedCourierStatus(null), false);
@@ -110,6 +113,38 @@ test("unknown size triggers zero stock change and marks line needsReview", () =>
   assert.deepEqual(plan.skippedReviewLineIds, [1]);
   assert.equal(plan.upserts[0].needsReview, true);
   assert.equal(plan.upserts[0].outQty, 0);
+});
+
+test("'XL' stock and 'Xl – (29-34)' order resolve and deduct the same XL size", () => {
+  const resolved = resolveAllOrderLineSizes(
+    {
+      id: 900,
+      meta_data: [{ key: "_billing_size", value: "Xl – (29-34)" }],
+      line_items: [
+        { id: 1, product_id: 10, name: "Shirt", quantity: 2, meta_data: [] },
+      ],
+    },
+    { sizedProductIds: new Set([10]) },
+  );
+  const plan = planOrderStockSync({
+    status: "processing",
+    isDispatched: false,
+    existingLines: [],
+    incomingLines: [
+      {
+        lineItemId: 1,
+        productId: 10,
+        name: "Shirt",
+        quantity: 2,
+        size: resolved[0].resolved.size,
+        needsReview: resolved[0].resolved.needsReview,
+      },
+    ],
+  });
+  assert.equal(plan.adjustments.length, 1);
+  assert.equal(plan.adjustments[0].size, "XL");
+  assert.equal(plan.adjustments[0].delta, 2);
+  assert.equal(plan.upserts[0].size, "XL");
 });
 
 test("staff-resolved size overrides needsReview on later syncs", () => {
