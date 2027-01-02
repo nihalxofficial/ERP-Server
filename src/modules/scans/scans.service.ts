@@ -19,6 +19,7 @@ import {
   type ScanLookupField,
 } from "./scan-code";
 import {
+  calculateReturnRestockState,
   checkReturnScanEligibility,
   selectReturnScanLines,
   type ReturnLineCandidate,
@@ -446,7 +447,6 @@ export async function scanParcel(input: {
           >`SELECT id, "outQty", "returnedQty" FROM "OrderStockLine" WHERE "storeId" = ${storeId} AND "orderId" = ${orderId} AND "lineItemId" = ${item.lineItemId} FOR UPDATE`;
           const lockedLine = lockedLines[0];
           if (!lockedLine || lockedLine.outQty <= 0) continue;
-          const restockQty = Math.min(item.quantity, lockedLine.outQty);
 
           await tx.$executeRaw`SELECT pg_advisory_xact_lock(hashtext(${`${storeId}:${item.productId}:${normalizedSize}`}))`;
           const metaRows = await tx.$queryRaw<
@@ -456,7 +456,15 @@ export async function scanParcel(input: {
             (r) => normalizeSize(r.size) === normalizedSize,
           );
           const before = meta?.stock ?? DEFAULT_ERP_STOCK;
-          const after = before + restockQty;
+          const restock = calculateReturnRestockState({
+            stockBefore: before,
+            outQty: lockedLine.outQty,
+            returnedQty: lockedLine.returnedQty,
+            quantity: item.quantity,
+          });
+          if (restock.restockQty <= 0) continue;
+          const restockQty = restock.restockQty;
+          const after = restock.stockAfter;
 
           if (meta) {
             await tx.erpProductMeta.update({
@@ -470,7 +478,7 @@ export async function scanParcel(input: {
                 productId: item.productId,
                 size: normalizedSize,
                 stock: after,
-                cost: metaRows[0]?.cost ?? 0,
+                cost: metaRows.find((r) => r.cost > 0)?.cost ?? metaRows[0]?.cost ?? 0,
                 source: "auto",
               },
             });
@@ -479,8 +487,8 @@ export async function scanParcel(input: {
           await tx.orderStockLine.update({
             where: { id: lockedLine.id },
             data: {
-              outQty: Math.max(0, lockedLine.outQty - restockQty),
-              returnedQty: lockedLine.returnedQty + restockQty,
+              outQty: restock.outQtyAfter,
+              returnedQty: restock.returnedQtyAfter,
             },
           });
 

@@ -1,6 +1,7 @@
 import test from "node:test";
 import assert from "node:assert/strict";
 import {
+  calculateReturnRestockState,
   checkReturnScanEligibility,
   selectReturnScanLines,
 } from "../dist/modules/scans/return-scan.js";
@@ -51,6 +52,13 @@ test("selectReturnScanLines restocks all outQty on full return and prompts on pa
   });
   assert.equal(partialPrompt.requiresSelection, true);
 
+  const partialEmpty = selectReturnScanLines({
+    candidates,
+    isPartialDelivery: true,
+    requestedItems: [],
+  });
+  assert.equal(partialEmpty.requiresSelection, true);
+
   const partialChosen = selectReturnScanLines({
     candidates,
     isPartialDelivery: true,
@@ -61,6 +69,34 @@ test("selectReturnScanLines restocks all outQty on full return and prompts on pa
     partialChosen.selected.map((s) => [s.lineItemId, s.size, s.quantity]),
     [[2, "L", 1]],
   );
+});
+
+test("return restock updates stock, outQty and returnedQty together (including 0 stock)", () => {
+  const partial = calculateReturnRestockState({
+    stockBefore: 0,
+    outQty: 3,
+    returnedQty: 0,
+    quantity: 2,
+  });
+  assert.deepEqual(partial, {
+    restockQty: 2,
+    stockAfter: 2,
+    outQtyAfter: 1,
+    returnedQtyAfter: 2,
+  });
+
+  const second = calculateReturnRestockState({
+    stockBefore: partial.stockAfter,
+    outQty: partial.outQtyAfter,
+    returnedQty: partial.returnedQtyAfter,
+    quantity: 5,
+  });
+  assert.deepEqual(second, {
+    restockQty: 1,
+    stockAfter: 3,
+    outQtyAfter: 0,
+    returnedQtyAfter: 3,
+  });
 });
 
 test("Task 6: return -> webhook -> no deduction; rebook resets returnedQty -> deducted once", () => {

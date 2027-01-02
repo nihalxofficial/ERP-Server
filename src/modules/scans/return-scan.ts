@@ -62,7 +62,10 @@ export function selectReturnScanLines(params: {
   }>;
 } {
   const open = params.candidates.filter((c) => c.outQty > 0);
-  if (params.isPartialDelivery && !params.requestedItems) {
+  const hasRequestedItems = Boolean(
+    params.requestedItems && params.requestedItems.length > 0,
+  );
+  if (params.isPartialDelivery && !hasRequestedItems) {
     return { requiresSelection: true, selected: [] };
   }
 
@@ -104,5 +107,23 @@ export function selectReturnScanLines(params: {
       size: line.size,
       quantity: line.outQty,
     })),
+  };
+}
+
+export function calculateReturnRestockState(params: {
+  stockBefore: number;
+  outQty: number;
+  returnedQty: number;
+  quantity: number;
+}) {
+  const restockQty = Math.min(
+    Math.max(0, Math.trunc(Number(params.outQty) || 0)),
+    Math.max(0, Math.round(Number(params.quantity) || 0)),
+  );
+  return {
+    restockQty,
+    stockAfter: Number(params.stockBefore || 0) + restockQty,
+    outQtyAfter: Math.max(0, Number(params.outQty || 0) - restockQty),
+    returnedQtyAfter: Number(params.returnedQty || 0) + restockQty,
   };
 }
