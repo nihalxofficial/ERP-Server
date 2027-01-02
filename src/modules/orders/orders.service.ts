@@ -9,6 +9,7 @@ import {
   listPendingParcelInvoices,
   listReturnRequests,
 } from "../courier/courier.service";
+import { syncOrderStock } from "../products/order-stock.service";
 import {
   assertAssigneeStoreAccess,
   getCurrentStoreId,
@@ -715,9 +716,35 @@ export async function updateOrder(
     payload.meta_data = metaData;
   }
 
-  await wooWrite<WooOrder>(`/orders/${id}`, "PUT", payload);
+  const updatedOrder = await wooWrite<WooOrder>(`/orders/${id}`, "PUT", payload);
 
   const storeId = (await getCurrentStoreId()) ?? 0;
+  if (input.status) {
+    try {
+      await syncOrderStock(updatedOrder, {
+        storeId,
+        actorName: actor?.name ?? "System",
+        note: `Order update #${updatedOrder.number ?? id} → ${updatedOrder.status}`,
+      });
+    } catch (error) {
+      await prisma.activityLog
+        .create({
+          data: {
+            storeId: storeId || null,
+            actor: actor?.name ?? "System",
+            action: "stock_sync_failed",
+            entity: "order",
+            entityId: String(id),
+            meta: {
+              status: updatedOrder.status,
+              error:
+                error instanceof Error ? error.message : "Stock sync failed.",
+            },
+          },
+        })
+        .catch(() => undefined);
+    }
+  }
   if (input.customerNote !== undefined || (input.invoice !== undefined && input.invoice.trim())) {
     const bookingUpdate: { note?: string | null; invoice?: string } = {};
     if (input.customerNote !== undefined) {
@@ -798,7 +825,7 @@ export async function bulkUpdateOrders(
   await Promise.all(
     ids.map(async (id) => {
       try {
-        await wooWrite<WooOrder>(`/orders/${id}`, "PUT", {
+        const updatedOrder = await wooWrite<WooOrder>(`/orders/${id}`, "PUT", {
           status: input.status,
         });
         result.updated.push(id);
@@ -807,6 +834,31 @@ export async function bulkUpdateOrders(
           type: "status",
           actor: "System",
           message: `Bulk status changed to ${input.status}.`,
+        });
+        const storeId = (await getCurrentStoreId()) ?? 0;
+        await syncOrderStock(updatedOrder, {
+          storeId,
+          actorName: "System",
+          note: `Bulk order update #${updatedOrder.number ?? id} → ${updatedOrder.status}`,
+        }).catch((error) => {
+          return prisma.activityLog
+            .create({
+              data: {
+                storeId: storeId || null,
+                actor: "System",
+                action: "stock_sync_failed",
+                entity: "order",
+                entityId: String(id),
+                meta: {
+                  status: updatedOrder.status,
+                  error:
+                    error instanceof Error
+                      ? error.message
+                      : "Stock sync failed.",
+                },
+              },
+            })
+            .catch(() => undefined);
         });
 
         if (input.status === "processing") {

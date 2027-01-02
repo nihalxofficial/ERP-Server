@@ -164,3 +164,62 @@ test("pending and checkout-draft leave stock unchanged", () => {
     assert.equal(plan.adjustments.length, 0);
   }
 });
+
+test("processing, on-hold, completed and wcf-main-order deduct stock", () => {
+  for (const status of ["processing", "on-hold", "completed", "wcf-main-order", "wc-processing"]) {
+    const plan = planOrderStockSync({
+      status,
+      isDispatched: false,
+      existingLines: [],
+      incomingLines: [{ lineItemId: 1, productId: 10, name: "Tee", quantity: 3, size: "XL", needsReview: false }],
+    });
+    assert.equal(plan.adjustments.length, 1, status);
+    assert.equal(plan.adjustments[0].delta, 3, status);
+    assert.equal(plan.adjustments[0].size, "XL", status);
+  }
+});
+
+test("failed, refunded and trash restore only before dispatch", () => {
+  for (const status of ["failed", "refunded", "trash"]) {
+    const before = planOrderStockSync({
+      status,
+      isDispatched: false,
+      existingLines: [{ lineItemId: 1, productId: 10, size: "M", outQty: 2, returnedQty: 0, needsReview: false }],
+      incomingLines: [{ lineItemId: 1, productId: 10, name: "Tee", quantity: 2, size: "M", needsReview: false }],
+    });
+    assert.equal(before.adjustments.length, 1, status);
+    assert.equal(before.adjustments[0].delta, -2, status);
+    assert.equal(before.upserts[0].outQty, 0, status);
+
+    const after = planOrderStockSync({
+      status,
+      isDispatched: true,
+      existingLines: [{ lineItemId: 1, productId: 10, size: "M", outQty: 2, returnedQty: 0, needsReview: false }],
+      incomingLines: [{ lineItemId: 1, productId: 10, name: "Tee", quantity: 2, size: "M", needsReview: false }],
+    });
+    assert.equal(after.adjustments.length, 0, status);
+    assert.equal(after.upserts[0].outQty, 2, status);
+  }
+});
+
+test("order line quantity edits apply only the delta", () => {
+  const increase = planOrderStockSync({
+    status: "processing",
+    isDispatched: false,
+    existingLines: [{ lineItemId: 1, productId: 10, size: "M", outQty: 2, returnedQty: 1, needsReview: false }],
+    incomingLines: [{ lineItemId: 1, productId: 10, name: "Tee", quantity: 4, size: "M", needsReview: false }],
+  });
+  assert.equal(increase.adjustments.length, 1);
+  assert.equal(increase.adjustments[0].delta, 1);
+  assert.equal(increase.upserts[0].outQty, 3);
+
+  const decrease = planOrderStockSync({
+    status: "processing",
+    isDispatched: false,
+    existingLines: [{ lineItemId: 1, productId: 10, size: "M", outQty: 2, returnedQty: 1, needsReview: false }],
+    incomingLines: [{ lineItemId: 1, productId: 10, name: "Tee", quantity: 1, size: "M", needsReview: false }],
+  });
+  assert.equal(decrease.adjustments.length, 1);
+  assert.equal(decrease.adjustments[0].delta, -2);
+  assert.equal(decrease.upserts[0].outQty, 0);
+});
