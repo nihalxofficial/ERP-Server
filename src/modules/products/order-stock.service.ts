@@ -2,6 +2,7 @@ import { prisma } from "../../prisma";
 import { createAppError } from "../../middlewares/errorHandler";
 import { LOW_STOCK_FALLBACK } from "../../utils/product-options";
 import { runWithStore } from "../../utils/requestContext";
+import { getContextStoreId } from "../../utils/requestContext";
 import {
   normalizeSize,
   resolveAllOrderLineSizes,
@@ -11,12 +12,44 @@ import {
 import { getOrderById, getProductVariations } from "../../utils/woocommerce";
 import type { WooOrder } from "../../types";
 import { recordStockMovement, syncLowStock } from "../inventory/inventory.service";
-import { getCurrentStoreId } from "../stores/stores.service";
+import { canAccessStore, getCurrentStoreId } from "../stores/stores.service";
 import { DEFAULT_ERP_STOCK } from "./products.stock";
 import {
   isDispatchedCourierStatus,
   planOrderStockSync,
+  resolveSizeReviewStoreId,
 } from "./order-stock";
+
+async function resolveReviewStoreId(actor?: {
+  id?: string;
+  role?: string;
+}): Promise<number | null> {
+  const selectedStoreId = getContextStoreId() ?? null;
+  if (!selectedStoreId) return null;
+  const role = actor?.role ?? "staff";
+  if (role === "admin") {
+    return resolveSizeReviewStoreId({
+      selectedStoreId,
+      role,
+      accessibleStoreIds: [],
+    });
+  }
+  if (!actor?.id) {
+    return resolveSizeReviewStoreId({
+      selectedStoreId,
+      role,
+      accessibleStoreIds: [],
+    });
+  }
+  const allowed = await canAccessStore(actor.id, role, selectedStoreId).catch(
+    () => false,
+  );
+  return resolveSizeReviewStoreId({
+    selectedStoreId,
+    role,
+    accessibleStoreIds: allowed ? [selectedStoreId] : [],
+  });
+}
 
 export interface SizeReviewRow {
   id: number;
@@ -31,12 +64,16 @@ export interface SizeReviewRow {
   availableSizes: string[];
 }
 
-export async function listSizeReviewLines(): Promise<SizeReviewRow[]> {
-  const storeId = await getCurrentStoreId();
+export async function listSizeReviewLines(actor?: {
+  id?: string;
+  role?: string;
+}): Promise<SizeReviewRow[]> {
+  const storeId = await resolveReviewStoreId(actor);
+  if (!storeId) return [];
   const lines = await prisma.orderStockLine.findMany({
     where: {
       needsReview: true,
-      ...(storeId ? { storeId } : {}),
+      storeId,
     },
     orderBy: { createdAt: "desc" },
     take: 100,
@@ -46,7 +83,7 @@ export async function listSizeReviewLines(): Promise<SizeReviewRow[]> {
   const productIds = Array.from(new Set(lines.map((line) => line.productId)));
   const metaRows = await prisma.erpProductMeta.findMany({
     where: {
-      ...(storeId ? { storeId } : {}),
+      storeId,
       productId: { in: productIds },
     },
     select: { storeId: true, productId: true, size: true },
@@ -104,7 +141,12 @@ export async function listSizeReviewLines(): Promise<SizeReviewRow[]> {
 
 export async function resolveSizeReviewLine(
   lineId: number,
-  input: { size: string; actorName?: string },
+  input: {
+    size: string;
+    actorName?: string;
+    actorId?: string;
+    actorRole?: string;
+  },
 ): Promise<{
   id: number;
   orderId: number;
@@ -113,8 +155,15 @@ export async function resolveSizeReviewLine(
   size: string;
   adjustments: number;
 }> {
-  const line = await prisma.orderStockLine.findUnique({
-    where: { id: lineId },
+  const storeId = await resolveReviewStoreId({
+    id: input.actorId,
+    role: input.actorRole,
+  });
+  if (!storeId) {
+    throw createAppError("Size review line not found.", 404);
+  }
+  const line = await prisma.orderStockLine.findFirst({
+    where: { id: lineId, storeId },
   });
   if (!line) {
     throw createAppError("Size review line not found.", 404);

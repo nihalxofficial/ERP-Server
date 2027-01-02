@@ -79,6 +79,21 @@ export interface PlannedOrderLineUpsert {
   needsReview: boolean;
 }
 
+export interface SizeReviewScopeInput {
+  selectedStoreId?: number | null;
+  role?: string | null;
+  accessibleStoreIds: number[];
+}
+
+export function resolveSizeReviewStoreId(
+  input: SizeReviewScopeInput,
+): number | null {
+  const selected = Number(input.selectedStoreId) || 0;
+  if (selected <= 0) return null;
+  if (input.role === "admin") return selected;
+  return input.accessibleStoreIds.includes(selected) ? selected : null;
+}
+
 export interface OrderStockSyncPlan {
   adjustments: PlannedStockAdjustment[];
   upserts: PlannedOrderLineUpsert[];

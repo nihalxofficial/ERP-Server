@@ -66,8 +66,13 @@ export const deleteCategory = asyncHandler(async (req, res) => {
   success(res, data);
 });
 
-export const getSizeReview = asyncHandler(async (_req, res) => {
-  const data = await orderStockService.listSizeReviewLines();
+export const getSizeReview = asyncHandler(async (req, res) => {
+  const actor = (req as import("../../middlewares/auth").AuthenticatedRequest)
+    .user;
+  const data = await orderStockService.listSizeReviewLines({
+    id: actor?.id,
+    role: actor?.role,
+  });
   success(res, { items: data });
 });
 
@@ -78,6 +83,8 @@ export const resolveSizeReview = asyncHandler(async (req, res) => {
   const data = await orderStockService.resolveSizeReviewLine(id, {
     size: String(req.body.size ?? ""),
     actorName: actor?.name,
+    actorId: actor?.id,
+    actorRole: actor?.role,
   });
   success(res, data);
 });
