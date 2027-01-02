@@ -103,6 +103,10 @@ export const stockAdjustmentBodySchema = z.object({
   note: z.string().trim().max(500).optional(),
 });
 
+export const sizeReviewResolveBodySchema = z.object({
+  size: z.string().trim().min(1, "Choose a size.").max(50),
+});
+
 export const bulkStockBodySchema = z.object({
   ids: z
     .array(z.coerce.number().int().positive())

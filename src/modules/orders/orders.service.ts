@@ -1,6 +1,6 @@
 import { getCurrencyDisplay, getStoreTimeZone } from "../../config/env";
 import { fromPaisa, orderCodCapPaisa } from "../../utils/money";
-import { lineItemSize, sizeFromMeta } from "../../utils/order-meta";
+import { lineItemSize } from "../../utils/order-meta";
 import { createAppError } from "../../middlewares/errorHandler";
 import { prisma } from "../../prisma";
 import {
@@ -236,30 +236,20 @@ function mapOrderDetail(
     .filter(Boolean)
     .join(", ");
 
-  const items: OrderLineItemView[] = (order.line_items ?? []).map(
-    (item, index) => ({
-      id: index,
-      name: item.name ?? `Product #${item.product_id}`,
-      sku: item.sku ?? "",
-      size: lineItemSize(item),
-      quantity: item.quantity ?? 0,
-      price: toNumber(item.price),
-      subtotal: toNumber(item.subtotal ?? item.total),
-      total: toNumber(item.total),
-    }),
-  );
-  const orderMetaSize = sizeFromMeta(order.meta_data);
-  const resolvedItems = items.map((item) =>
-    item.size || !orderMetaSize ? item : { ...item, size: orderMetaSize },
-  );
+  const lineItems = order.line_items ?? [];
+  const items: OrderLineItemView[] = lineItems.map((item, index) => ({
+    id: index,
+    name: item.name ?? `Product #${item.product_id}`,
+    sku: item.sku ?? "",
+    size: lineItemSize(item, order.meta_data, lineItems.length, index),
+    quantity: item.quantity ?? 0,
+    price: toNumber(item.price),
+    subtotal: toNumber(item.subtotal ?? item.total),
+    total: toNumber(item.total),
+  }));
   const orderSize = Array.from(
-    new Set([
-      ...resolvedItems.map((item) => item.size).filter(Boolean),
-      ...(orderMetaSize ? [orderMetaSize] : []),
-    ]),
-  )
-    .filter(Boolean)
-    .join(", ");
+    new Set(items.map((item) => item.size).filter(Boolean)),
+  ).join(", ");
 
   const refundedTotal = (order.refunds ?? []).reduce(
     (sum, refund) => sum + Math.abs(toNumber(refund?.total)),
@@ -320,7 +310,7 @@ function mapOrderDetail(
     productName: metaValue(order, "_erp_product_name") || items[0]?.name || "",
     invoice: metaValue(order, "_erp_invoice") || order.number || String(order.id),
     size: orderSize,
-    items: resolvedItems,
+    items,
     courier: {
       consignmentId:
         metaValue(order, "_steadfast_consignment_id") ||

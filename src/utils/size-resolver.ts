@@ -149,6 +149,8 @@ export function resolveOrderLineSize(params: {
   };
   orderMeta?: Array<WooOrderMeta | SizeMetaEntry>;
   totalLineItems?: number;
+  lineItemIndex?: number;
+  isMainItem?: boolean;
   variationAttributes?: VariationAttribute[];
   productHasSizes?: boolean;
 }): ResolvedSize {
@@ -168,9 +170,15 @@ export function resolveOrderLineSize(params: {
     }
   }
 
-  // 3. Order meta (single-item orders only)
-  const isSingleItemOrder = (params.totalLineItems ?? 1) === 1;
-  if (isSingleItemOrder) {
+  // 3. Order meta (`_billing_size`) applies to the main product only.
+  // The main product is the first line item; bump/upsell items never reuse it.
+  const totalLineItems = Math.max(1, params.totalLineItems ?? 1);
+  const isMainItem =
+    params.isMainItem ??
+    (params.lineItemIndex !== undefined
+      ? params.lineItemIndex === 0
+      : totalLineItems === 1);
+  if (isMainItem) {
     const fromOrder = sizeFromMeta(params.orderMeta as SizeMetaEntry[]);
     if (fromOrder) {
       return { size: fromOrder, source: "order_meta", needsReview: false };
@@ -214,6 +222,8 @@ export function resolveAllOrderLineSizes(
       lineItem: item,
       orderMeta: order.meta_data,
       totalLineItems: lineItems.length,
+      lineItemIndex: index,
+      isMainItem: index === 0,
       variationAttributes:
         variationId > 0
           ? options?.variationAttributesById?.get(variationId)

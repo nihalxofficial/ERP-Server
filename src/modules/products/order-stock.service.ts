@@ -1,11 +1,14 @@
 import { prisma } from "../../prisma";
+import { createAppError } from "../../middlewares/errorHandler";
 import { LOW_STOCK_FALLBACK } from "../../utils/product-options";
+import { runWithStore } from "../../utils/requestContext";
 import {
   normalizeSize,
   resolveAllOrderLineSizes,
+  SIZE_NEEDS_REVIEW,
   type VariationAttribute,
 } from "../../utils/size-resolver";
-import { getProductVariations } from "../../utils/woocommerce";
+import { getOrderById, getProductVariations } from "../../utils/woocommerce";
 import type { WooOrder } from "../../types";
 import { recordStockMovement, syncLowStock } from "../inventory/inventory.service";
 import { getCurrentStoreId } from "../stores/stores.service";
@@ -14,6 +17,159 @@ import {
   isDispatchedCourierStatus,
   planOrderStockSync,
 } from "./order-stock";
+
+export interface SizeReviewRow {
+  id: number;
+  storeId: number;
+  orderId: number;
+  orderNumber: string;
+  orderStatus: string;
+  lineItemId: number;
+  productId: number;
+  productName: string;
+  quantity: number;
+  availableSizes: string[];
+}
+
+export async function listSizeReviewLines(): Promise<SizeReviewRow[]> {
+  const storeId = await getCurrentStoreId();
+  const lines = await prisma.orderStockLine.findMany({
+    where: {
+      needsReview: true,
+      ...(storeId ? { storeId } : {}),
+    },
+    orderBy: { createdAt: "desc" },
+    take: 100,
+  });
+  if (lines.length === 0) return [];
+
+  const productIds = Array.from(new Set(lines.map((line) => line.productId)));
+  const metaRows = await prisma.erpProductMeta.findMany({
+    where: {
+      ...(storeId ? { storeId } : {}),
+      productId: { in: productIds },
+    },
+    select: { storeId: true, productId: true, size: true },
+  });
+  const sizesByProduct = new Map<string, Set<string>>();
+  for (const row of metaRows) {
+    const size = normalizeSize(row.size);
+    if (!size) continue;
+    const key = `${row.storeId ?? 0}:${row.productId}`;
+    const set = sizesByProduct.get(key) ?? new Set<string>();
+    set.add(size);
+    sizesByProduct.set(key, set);
+  }
+
+  const orderCache = new Map<string, Promise<WooOrder | null>>();
+  const loadOrder = (lineStoreId: number, orderId: number) => {
+    const key = `${lineStoreId}:${orderId}`;
+    const cached = orderCache.get(key);
+    if (cached) return cached;
+    const pending = runWithStore(
+      lineStoreId > 0 ? lineStoreId : undefined,
+      () => getOrderById(orderId),
+    ).catch(() => null);
+    orderCache.set(key, pending);
+    return pending;
+  };
+
+  const rows = await Promise.all(
+    lines.map(async (line) => {
+      const order = await loadOrder(line.storeId, line.orderId);
+      const orderItem = order?.line_items?.find(
+        (item) => Number(item.id) === line.lineItemId,
+      );
+      const productName =
+        String(orderItem?.name ?? "").trim() || `Product #${line.productId}`;
+      const availableSizes = Array.from(
+        sizesByProduct.get(`${line.storeId}:${line.productId}`) ?? [],
+      ).sort((a, b) => a.localeCompare(b, undefined, { numeric: true }));
+      return {
+        id: line.id,
+        storeId: line.storeId,
+        orderId: line.orderId,
+        orderNumber: String(order?.number ?? line.orderId),
+        orderStatus: String(order?.status ?? ""),
+        lineItemId: line.lineItemId,
+        productId: line.productId,
+        productName,
+        quantity: Math.max(0, Math.round(Number(orderItem?.quantity) || 0)),
+        availableSizes,
+      } satisfies SizeReviewRow;
+    }),
+  );
+  return rows;
+}
+
+export async function resolveSizeReviewLine(
+  lineId: number,
+  input: { size: string; actorName?: string },
+): Promise<{
+  id: number;
+  orderId: number;
+  lineItemId: number;
+  productId: number;
+  size: string;
+  adjustments: number;
+}> {
+  const line = await prisma.orderStockLine.findUnique({
+    where: { id: lineId },
+  });
+  if (!line) {
+    throw createAppError("Size review line not found.", 404);
+  }
+  if (!line.needsReview) {
+    throw createAppError("This order line already has a resolved size.", 409);
+  }
+  const size = normalizeSize(input.size);
+  if (!size || size === SIZE_NEEDS_REVIEW) {
+    throw createAppError(
+      "Choose a valid size (for example S, M, L, XL or 2XL).",
+      422,
+    );
+  }
+
+  const order = await runWithStore(
+    line.storeId > 0 ? line.storeId : undefined,
+    () => getOrderById(line.orderId),
+  ).catch(() => null);
+  if (!order) {
+    throw createAppError(
+      `Order #${line.orderId} could not be loaded from WooCommerce.`,
+      404,
+    );
+  }
+
+  await prisma.orderStockLine.update({
+    where: { id: line.id },
+    data: { size, needsReview: false },
+  });
+
+  try {
+    const sync = await syncOrderStock(order, {
+      storeId: line.storeId,
+      actorName: input.actorName ?? "Staff",
+      note: `Size review: order #${order.number ?? line.orderId} line ${line.lineItemId} → ${size}`,
+    });
+    return {
+      id: line.id,
+      orderId: line.orderId,
+      lineItemId: line.lineItemId,
+      productId: line.productId,
+      size,
+      adjustments: sync.adjustments,
+    };
+  } catch (error) {
+    await prisma.orderStockLine
+      .update({
+        where: { id: line.id },
+        data: { size: line.size, needsReview: true },
+      })
+      .catch(() => undefined);
+    throw error;
+  }
+}
 
 export async function loadVariationAttributesForOrder(
   order: WooOrder,

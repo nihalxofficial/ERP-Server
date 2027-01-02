@@ -11,6 +11,7 @@ import {
   createProductBodySchema,
   productsQuerySchema,
   restockBodySchema,
+  sizeReviewResolveBodySchema,
   stockAdjustmentBodySchema,
   updateProductBodySchema,
   variationBodySchema,
@@ -64,6 +65,18 @@ router.delete(
   "/categories/:id",
   requirePermission("deleteCategory"),
   productsController.deleteCategory,
+);
+
+router.get(
+  "/size-review",
+  requirePermission("viewProducts"),
+  productsController.getSizeReview,
+);
+router.patch(
+  "/size-review/:id",
+  requirePermission("adjustStock"),
+  validateBody(sizeReviewResolveBodySchema),
+  productsController.resolveSizeReview,
 );
 
 router.get(

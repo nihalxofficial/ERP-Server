@@ -455,12 +455,13 @@ interface CourierOrderSummary {
 
 function buildCourierOrderSummary(order: WooOrder): CourierOrderSummary {
   const lineItems = (order.line_items ?? [])
-    .map((line) => ({
+    .map((line, index) => ({
       name: String(line.name ?? `Product #${line.product_id}`).trim(),
       size: lineItemSize(
         line,
         order.meta_data,
         (order.line_items ?? []).length,
+        index,
       ),
       quantity: Number(line.quantity) || 0,
     }))

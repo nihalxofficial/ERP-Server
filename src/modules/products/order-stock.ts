@@ -127,23 +127,35 @@ export function planOrderStockSync(params: {
     const returnedQty = existing ? Math.max(0, existing.returnedQty) : 0;
 
     if (incoming.needsReview) {
-      skippedReviewLineIds.push(incoming.lineItemId);
-      upserts.push({
-        lineItemId: incoming.lineItemId,
-        productId: incoming.productId,
-        size: SIZE_NEEDS_REVIEW,
-        outQty: existing?.outQty ?? 0,
-        returnedQty,
-        needsReview: true,
-      });
-      continue;
+      const staffResolved =
+        existing &&
+        !existing.needsReview &&
+        existing.size &&
+        existing.size !== SIZE_NEEDS_REVIEW;
+      if (!staffResolved) {
+        skippedReviewLineIds.push(incoming.lineItemId);
+        upserts.push({
+          lineItemId: incoming.lineItemId,
+          productId: incoming.productId,
+          size: SIZE_NEEDS_REVIEW,
+          outQty: existing?.outQty ?? 0,
+          returnedQty,
+          needsReview: true,
+        });
+        continue;
+      }
     }
+
+    const effectiveIncoming =
+      incoming.needsReview && existing
+        ? { ...incoming, size: existing.size, needsReview: false }
+        : incoming;
 
     if (shouldLeaveUnchanged) {
       upserts.push({
-        lineItemId: incoming.lineItemId,
-        productId: incoming.productId,
-        size: incoming.size,
+        lineItemId: effectiveIncoming.lineItemId,
+        productId: effectiveIncoming.productId,
+        size: effectiveIncoming.size,
         outQty: existing?.outQty ?? 0,
         returnedQty,
         needsReview: false,
@@ -158,8 +170,8 @@ export function planOrderStockSync(params: {
     if (
       existing &&
       currentOutQty > 0 &&
-      (existing.productId !== incoming.productId ||
-        existing.size !== incoming.size)
+      (existing.productId !== effectiveIncoming.productId ||
+        existing.size !== effectiveIncoming.size)
     ) {
       if (params.isDispatched) {
         // After dispatch, do not shift stock automatically on line edit.
@@ -175,8 +187,8 @@ export function planOrderStockSync(params: {
       }
       adjustments.push({
         productId: existing.productId,
-        productName: incoming.name,
-        sku: incoming.sku,
+        productName: effectiveIncoming.name,
+        sku: effectiveIncoming.sku,
         size: existing.size,
         delta: -currentOutQty,
         reason: "order_edit_restore",
@@ -193,19 +205,19 @@ export function planOrderStockSync(params: {
     const delta = targetOutQty - currentOutQty;
     if (delta !== 0) {
       adjustments.push({
-        productId: incoming.productId,
-        productName: incoming.name,
-        sku: incoming.sku,
-        size: incoming.size,
+        productId: effectiveIncoming.productId,
+        productName: effectiveIncoming.name,
+        sku: effectiveIncoming.sku,
+        size: effectiveIncoming.size,
         delta,
         reason: delta > 0 ? "order_deduct" : "order_restock",
       });
     }
 
     upserts.push({
-      lineItemId: incoming.lineItemId,
-      productId: incoming.productId,
-      size: incoming.size,
+      lineItemId: effectiveIncoming.lineItemId,
+      productId: effectiveIncoming.productId,
+      size: effectiveIncoming.size,
       outQty: targetOutQty,
       returnedQty,
       needsReview: false,

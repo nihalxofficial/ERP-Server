@@ -1,6 +1,7 @@
 import type { WooOrder } from "../types";
 import {
   metaText,
+  normalizeSize,
   resolveOrderLineSize,
   sizeFromMeta,
   type SizeMetaEntry,
@@ -15,13 +16,15 @@ export function lineItemSize(
   },
   orderMeta?: SizeMetaEntry[],
   totalLineItems?: number,
+  lineItemIndex?: number,
 ): string {
   const resolved = resolveOrderLineSize({
     lineItem: item,
     orderMeta,
     totalLineItems,
+    lineItemIndex,
   });
-  return resolved.needsReview ? "" : resolved.size;
+  return resolved.needsReview ? "" : normalizeSize(resolved.size);
 }
 
 export function summarizeOrderForCourier(order: WooOrder): {
@@ -32,7 +35,9 @@ export function summarizeOrderForCourier(order: WooOrder): {
   const sizes = Array.from(
     new Set(
       items
-        .map((item) => lineItemSize(item, order.meta_data, items.length))
+        .map((item, index) =>
+          lineItemSize(item, order.meta_data, items.length, index),
+        )
         .filter((size) => Boolean(size)),
     ),
   );

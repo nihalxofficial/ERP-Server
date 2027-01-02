@@ -2,6 +2,7 @@ import test from "node:test";
 import assert from "node:assert/strict";
 import {
   normalizeSize,
+  resolveAllOrderLineSizes,
   resolveOrderLineSize,
   SIZE_NEEDS_REVIEW,
 } from "../dist/utils/size-resolver.js";
@@ -56,6 +57,38 @@ test("size resolver uses order meta ONLY for single-item orders", () => {
   assert.equal(multi.size, SIZE_NEEDS_REVIEW);
   assert.equal(multi.source, "needs_review");
   assert.equal(multi.needsReview, true);
+});
+
+test("bump orders apply _billing_size only to the main product line", () => {
+  const resolved = resolveAllOrderLineSizes(
+    {
+      id: 500,
+      meta_data: [{ key: "_billing_size", value: "Xl – (29-34)" }],
+      line_items: [
+        { id: 1, product_id: 10, name: "Shirt", quantity: 1, meta_data: [] },
+        { id: 2, product_id: 20, name: "Cap", quantity: 1, meta_data: [] },
+      ],
+    },
+    { sizedProductIds: new Set([10, 20]) },
+  );
+  assert.equal(resolved.length, 2);
+  assert.equal(resolved[0].resolved.size, "XL");
+  assert.equal(resolved[0].resolved.source, "order_meta");
+  assert.equal(resolved[0].resolved.needsReview, false);
+  assert.equal(resolved[1].resolved.size, SIZE_NEEDS_REVIEW);
+  assert.equal(resolved[1].resolved.needsReview, true);
+});
+
+test("XXL order meta normalizes to 2XL on the main product", () => {
+  const resolved = resolveOrderLineSize({
+    lineItem: { product_id: 10, meta_data: [] },
+    orderMeta: [{ key: "_billing_size", value: "xxl" }],
+    totalLineItems: 1,
+    lineItemIndex: 0,
+  });
+  assert.equal(resolved.size, "2XL");
+  assert.equal(resolved.source, "order_meta");
+  assert.equal(resolved.needsReview, false);
 });
 
 test("size resolver returns unsized for simple non-sized products and normalizes tokens", () => {

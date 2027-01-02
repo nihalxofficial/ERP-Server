@@ -112,6 +112,25 @@ test("unknown size triggers zero stock change and marks line needsReview", () =>
   assert.equal(plan.upserts[0].outQty, 0);
 });
 
+test("staff-resolved size overrides needsReview on later syncs", () => {
+  const plan = planOrderStockSync({
+    status: "processing",
+    isDispatched: false,
+    existingLines: [
+      { lineItemId: 1, productId: 10, size: "XL", outQty: 0, returnedQty: 0, needsReview: false },
+    ],
+    incomingLines: [
+      { lineItemId: 1, productId: 10, name: "Tee", quantity: 2, size: SIZE_NEEDS_REVIEW, needsReview: true },
+    ],
+  });
+  assert.deepEqual(plan.skippedReviewLineIds, []);
+  assert.equal(plan.adjustments.length, 1);
+  assert.equal(plan.adjustments[0].size, "XL");
+  assert.equal(plan.adjustments[0].delta, 2);
+  assert.equal(plan.upserts[0].size, "XL");
+  assert.equal(plan.upserts[0].needsReview, false);
+});
+
 test("edited size before dispatch restores old size and deducts new size; removed line restores", () => {
   const edited = planOrderStockSync({
     status: "processing",

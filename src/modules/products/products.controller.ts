@@ -2,6 +2,7 @@ import { createAppError } from "../../middlewares/errorHandler";
 import asyncHandler from "../../utils/asyncHandler";
 import { success } from "../../utils/apiResponse";
 import * as productsService from "./products.service";
+import * as orderStockService from "./order-stock.service";
 import type { ProductListFilters } from "../../types";
 
 function parseId(raw: string, label = "id"): number {
@@ -62,6 +63,22 @@ export const updateCategory = asyncHandler(async (req, res) => {
 export const deleteCategory = asyncHandler(async (req, res) => {
   const id = parseId(String(req.params.id), "category id");
   const data = await productsService.deleteProductCategory(id);
+  success(res, data);
+});
+
+export const getSizeReview = asyncHandler(async (_req, res) => {
+  const data = await orderStockService.listSizeReviewLines();
+  success(res, { items: data });
+});
+
+export const resolveSizeReview = asyncHandler(async (req, res) => {
+  const id = parseId(String(req.params.id), "size review id");
+  const actor = (req as import("../../middlewares/auth").AuthenticatedRequest)
+    .user;
+  const data = await orderStockService.resolveSizeReviewLine(id, {
+    size: String(req.body.size ?? ""),
+    actorName: actor?.name,
+  });
   success(res, data);
 });
 
