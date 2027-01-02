@@ -92,7 +92,7 @@ function mapProductListItem(
 ): ProductListItem {
   const type: WooProductType = product.type ?? "simple";
   const rawPrice = toNumber(product.price || product.regular_price);
-  const stock = Math.max(0, Math.trunc(meta?.stock ?? erpStock));
+  const stock = Math.trunc(meta?.stock ?? erpStock);
 
   return {
     id: product.id,
@@ -921,7 +921,7 @@ export async function restoreProductStocks(
                 productId: targetLine.productId,
                 size: targetSize,
                 stock: after,
-                cost: metaRows[0]?.cost ?? 0,
+                cost: metaRows.find((r) => r.cost > 0)?.cost ?? metaRows[0]?.cost ?? 0,
                 source: "auto",
               },
             });

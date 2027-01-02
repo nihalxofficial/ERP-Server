@@ -98,7 +98,7 @@ export const updateProductBodySchema = z.object({
 
 export const stockAdjustmentBodySchema = z.object({
   direction: z.enum(["in", "out", "set"]),
-  quantity: z.coerce.number().int().min(0, "Quantity must be 0 or more."),
+  quantity: z.coerce.number().int("Quantity must be a whole number."),
   size: z.string().trim().max(50).optional(),
   note: z.string().trim().max(500).optional(),
 });

@@ -324,10 +324,14 @@ export async function syncOrderStock(
         const row = metaRows.find(
           (r) => normalizeSize(r.size) === adj.size,
         );
-        const siblingCost = metaRows[0]?.cost ?? 0;
+        const siblingCost =
+          metaRows.find((r) => r.cost > 0)?.cost ??
+          metaRows[0]?.cost ??
+          0;
         const before = row?.stock ?? DEFAULT_ERP_STOCK;
         // delta > 0 means deduct; delta < 0 means restore.
-        const after = Math.max(0, before - adj.delta);
+        // Negative stock is allowed and intentionally never clamped to 0.
+        const after = before - adj.delta;
 
         if (row) {
           await tx.erpProductMeta.update({
@@ -345,17 +349,6 @@ export async function syncOrderStock(
               source: "auto",
             },
           });
-        }
-
-        // Update 1: sized product's "" row stays at 0.
-        if (adj.size !== "") {
-          const blankRow = metaRows.find((r) => r.size === "");
-          if (blankRow && blankRow.stock !== 0) {
-            await tx.erpProductMeta.update({
-              where: { id: blankRow.id },
-              data: { stock: 0 },
-            });
-          }
         }
 
         postTxLogs.push({

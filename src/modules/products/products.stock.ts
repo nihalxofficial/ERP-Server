@@ -1,4 +1,5 @@
 import { prisma } from "../../prisma";
+import { createAppError } from "../../middlewares/errorHandler";
 import { LOW_STOCK_FALLBACK } from "../../utils/product-options";
 import { normalizeSize } from "../../utils/size-resolver";
 import {
@@ -43,17 +44,28 @@ export function summarizeProductMetaRows(
   const sizedRows = normalizedRows
     .filter((row) => row.size !== "")
     .sort((a, b) => a.size.localeCompare(b.size));
+  const legacyUnsizedRows = normalizedRows.filter(
+    (row) => row.size === "" && row.stock !== 0,
+  );
   const isSized = sizedRows.length > 0;
-  // Never count the "" row of a sized product in totals.
-  const counted = isSized ? sizedRows : normalizedRows;
+  const counted = isSized
+    ? [...sizedRows, ...legacyUnsizedRows]
+    : normalizedRows;
   const totalStock = counted.reduce((sum, row) => sum + row.stock, 0);
-  const cost = counted[0]?.cost ?? normalizedRows[0]?.cost ?? 0;
+  const cost =
+    counted.find((row) => row.cost > 0)?.cost ??
+    normalizedRows.find((row) => row.cost > 0)?.cost ??
+    counted[0]?.cost ??
+    0;
+  const sizes = (isSized ? counted : normalizedRows)
+    .map((row) => ({ ...row, cost }))
+    .sort((a, b) => a.size.localeCompare(b.size));
 
   return {
     stock: totalStock,
     cost,
     isSized,
-    sizes: isSized ? sizedRows : normalizedRows,
+    sizes,
   };
 }
 
@@ -121,10 +133,7 @@ export async function getErpOutOfStockProductIds(): Promise<number[]> {
   const outIds: number[] = [];
   for (const [productId, group] of grouped.entries()) {
     const summary = summarizeProductMetaRows(group);
-    const counted = summary.isSized
-      ? group.filter((r) => r.size !== "")
-      : group;
-    if (summary.stock <= 0 || counted.some((r) => r.stock <= 0)) {
+    if (summary.stock <= 0 || summary.sizes.some((r) => r.stock <= 0)) {
       outIds.push(productId);
     }
   }
@@ -150,7 +159,7 @@ export async function changeErpProductStock(input: {
   const rawQty = Number(input.quantity);
   const quantity =
     input.mode === "set"
-      ? Math.max(0, Math.round(Number.isFinite(rawQty) ? rawQty : 0))
+      ? Math.round(Number.isFinite(rawQty) ? rawQty : 0)
       : Math.abs(Math.round(Number.isFinite(rawQty) ? rawQty : 0));
 
   if (!productId || productId <= 0 || (input.mode !== "set" && quantity <= 0)) {
@@ -173,14 +182,27 @@ export async function changeErpProductStock(input: {
       >`SELECT id, size, stock, cost FROM "ErpProductMeta" WHERE "storeId" = ${storeId} AND "productId" = ${productId} FOR UPDATE`;
 
       const row = existingRows.find((r) => normalizeSize(r.size) === size);
-      const siblingCost = existingRows[0]?.cost ?? 0;
+      const blankRow = existingRows.find(
+        (r) => normalizeSize(r.size) === "",
+      );
+      if (size !== "" && blankRow && blankRow.stock !== 0) {
+        throw createAppError(
+          `This product has ${blankRow.stock} unsized unit(s). Split that stock across the real sizes and set the unsized row to 0 before saving size stock.`,
+          409,
+        );
+      }
+      const siblingCost =
+        existingRows.find((r) => r.cost > 0)?.cost ??
+        existingRows[0]?.cost ??
+        0;
       const previous = row?.stock ?? DEFAULT_ERP_STOCK;
+      // Negative stock is allowed; never clamp a deduction to 0.
       const next =
         input.mode === "set"
           ? quantity
           : input.mode === "in"
             ? previous + quantity
-            : Math.max(0, previous - quantity);
+            : previous - quantity;
 
       if (row) {
         await tx.erpProductMeta.update({
@@ -198,17 +220,6 @@ export async function changeErpProductStock(input: {
             source: "manual",
           },
         });
-      }
-
-      // If a real size row is created/updated, keep the product's "" row at 0.
-      if (size !== "") {
-        const blankRow = existingRows.find((r) => normalizeSize(r.size) === "");
-        if (blankRow && blankRow.stock !== 0) {
-          await tx.erpProductMeta.update({
-            where: { id: blankRow.id },
-            data: { stock: 0 },
-          });
-        }
       }
 
       return { before: previous, after: next };
