@@ -1694,11 +1694,24 @@ async function enrichTrackingIdentity(
         );
       });
     if (!match) return result;
+    let steps = result.steps;
+    if (steps.length === 0 && match.invoice) {
+      try {
+        const detailed = await getSteadfastTrackingStatus(
+          "invoice",
+          match.invoice,
+        );
+        if (detailed.steps.length > 0) steps = detailed.steps;
+      } catch {
+        // Keep the live status even when timeline fetch fails.
+      }
+    }
     return {
       ...result,
       consignmentId: result.consignmentId ?? (match.consignmentId || undefined),
       trackingCode: result.trackingCode ?? (match.trackingCode || undefined),
       invoice: result.invoice ?? (match.invoice || undefined),
+      steps,
     };
   } catch {
     return result;

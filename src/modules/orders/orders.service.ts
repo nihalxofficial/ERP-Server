@@ -587,19 +587,24 @@ export async function getOrdersPageData(
             ...(chipStoreId ? { storeId: chipStoreId } : {}),
           },
           orderBy: { updatedAt: "desc" },
-          select: { orderId: true, consignmentId: true, trackingCode: true },
+          select: { orderId: true, consignmentId: true, trackingCode: true, invoice: true },
         })
         .catch(() => [])
     : [];
   const bookingByOrder = new Map<
     number,
-    { consignmentId: string | null; trackingCode: string | null }
+    {
+      consignmentId: string | null;
+      trackingCode: string | null;
+      invoice: string | null;
+    }
   >();
   for (const booking of bookings) {
     if (booking.orderId && !bookingByOrder.has(booking.orderId)) {
       bookingByOrder.set(booking.orderId, {
         consignmentId: booking.consignmentId,
         trackingCode: booking.trackingCode,
+        invoice: booking.invoice,
       });
     }
   }
@@ -617,6 +622,7 @@ export async function getOrdersPageData(
         assigneeName: assigneeByOrder.get(item.id) ?? "",
         courierConsignmentId: booking?.consignmentId ?? null,
         courierTrackingCode: booking?.trackingCode ?? null,
+        courierInvoice: booking?.invoice ?? null,
         ...(dupCount ? { isDuplicate: true, duplicateCount: dupCount } : {}),
       };
     }),

@@ -31,7 +31,7 @@ export const courierBookingsQuerySchema = z.object({
 });
 
 export const courierTrackQuerySchema = z.object({
-  mode: z.enum(["cid", "invoice", "tracking"]).optional().default("cid"),
+  mode: z.enum(["cid", "invoice", "tracking"]).optional().default("invoice"),
   q: z.string().trim().min(1, "Tracking query is required."),
 });
 
