@@ -28,3 +28,10 @@ test("label renders one line per item with name, size, qty for 1, 5, and 10 item
   assert.match(src, /class="p-qty"/);
   assert.match(src, /×\$\{item\.quantity\}/);
 });
+
+test("label uses the shared size normalizer and shrinks fonts further when needed", () => {
+  assert.match(src, /import \{ normalizeSize \} from "@\/lib\/size"/);
+  assert.match(src, /normalizeSize\(item\.size\)/);
+  assert.match(src, /normalizeSize\(booking\.size\)/);
+  assert.match(src, /item: 3\.9,\s*addr: 4\.2,\s*meta: 4\.8/);
+});
