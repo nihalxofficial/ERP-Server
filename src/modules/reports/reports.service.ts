@@ -1,6 +1,6 @@
 import { getCurrentStoreId, resolveIntegrationAvailability } from "../stores/stores.service";
 import { getStoreCourierSummary } from "../courier/courier-summary.service";
-import { getSalesReport } from "../../utils/woocommerce";
+import { formatAnomalousOrdersWarning, getSalesReport } from "../../utils/woocommerce";
 import { prisma } from "../../prisma";
 import { buildDelivery, getDashboardData } from "../dashboard/dashboard.service";
 import type {
@@ -192,6 +192,7 @@ const RANGE_LABELS: Record<ReportRangeKey, string> = {
   "30days": "Last 30 days",
   "6months": "Last 6 months",
   "1year": "Last 12 months",
+  all: "All time",
 };
 
 function addDaysToKey(dateKey: string, days: number): string {
@@ -213,13 +214,15 @@ function resolveReportRange(
 ): { label: string; from: string; to: string } {
   const to = dateKeyInZone(timeZone);
   const from =
-    rangeKey === "7days"
-      ? addDaysToKey(to, -6)
-      : rangeKey === "30days"
-        ? addDaysToKey(to, -29)
-        : rangeKey === "6months"
-          ? firstDayMonthsAgo(to, 5)
-          : addDaysToKey(to, -364);
+    rangeKey === "all"
+      ? "2020-01-01"
+      : rangeKey === "7days"
+        ? addDaysToKey(to, -6)
+        : rangeKey === "30days"
+          ? addDaysToKey(to, -29)
+          : rangeKey === "6months"
+            ? firstDayMonthsAgo(to, 5)
+            : addDaysToKey(to, -364);
   return { label: RANGE_LABELS[rangeKey], from, to };
 }
 
@@ -319,6 +322,9 @@ export async function getReportsData(
   }
 
   const salesReport = salesRes.status === "fulfilled" ? salesRes.value : null;
+  if (salesReport?.excludedOrders?.length) {
+    warnings.push(formatAnomalousOrdersWarning(salesReport.excludedOrders));
+  }
   const salesEntries = Object.entries(salesReport?.totals ?? {}).sort(
     ([a], [b]) => a.localeCompare(b),
   );
@@ -420,8 +426,8 @@ export async function getReportsData(
   const deliveryNote = !sfSummary
     ? "Store courier stats could not be loaded."
     : resolvedForDelivery > 0
-      ? `${resolvedForDelivery} resolved of ${sfSummary.stats.total.count} booked in ${range.label} (booking date). Pending and approval parcels are excluded.`
-      : `No delivered, partial, or cancelled parcels in ${range.label} (booking date).`;
+      ? `${resolvedForDelivery} resolved of ${sfSummary.stats.total.count} booked for ${range.label} (booking date). Pending and approval parcels are excluded.`
+      : `No delivered, partial, or cancelled parcels for ${range.label} (booking date).`;
 
   return {
     storeId,
